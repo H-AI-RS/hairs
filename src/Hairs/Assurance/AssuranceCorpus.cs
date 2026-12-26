@@ -82,6 +82,8 @@ public sealed record AssuranceCorpusUnit(string File, string Assembly, Assurance
 {
     public string Name => Candidate.Unit.Name;
 
+    public string Kind => Candidate.Unit.Kind;
+
     public string Fingerprint => Candidate.Unit.Fingerprint;
 
     /// <summary>The 1-based line of the declaration's first token, attributes included.</summary>

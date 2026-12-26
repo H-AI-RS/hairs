@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "Hairs.Cli": {
+      "commandName": "Project",
+      "commandLineArgs": "review wizard --review --root d:\\Broiler\\Broiler.Native"
+    }
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "totalAssets": 11,
+  "verified": 0,
+  "stale": 0,
+  "flagged": 0,
+  "unreviewed": 11,
+  "coveragePercent": 0,
+  "isCompliant": false,
+  "assets": [
+    {
+      "path": ".github/workflows/hairs-nuget.yml",
+      "type": "BuildPipeline",
+      "description": "GitHub Actions CI/CD workflow definition",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:e1d58d86edf2824519878007eb8954e89d183fd169b7f15728a33ab80c67e0f1"
+    },
+    {
+      "path": "src/Hairs/Hairs.csproj",
+      "type": "PackageManifest",
+      "description": "Project and solution structure specification",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:9bb1db9447885acbd017b0b43e8c3f46fe1c2a3d1035e8a477cd214ee1bad2a1"
+    },
+    {
+      "path": "src/Hairs.Cli/Hairs.Cli.csproj",
+      "type": "PackageManifest",
+      "description": "Project and solution structure specification",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:0b090a8b2412e43c8e0122d4a9a95836a10dacf89a2b221ff30a4c4b6db8a332"
+    },
+    {
+      "path": "tests/Hairs.Tests/Hairs.Tests.csproj",
+      "type": "PackageManifest",
+      "description": "Project and solution structure specification",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:53f69519ac1295ea75540a74a591b1f193eeb6ecf1e21f81844372a1b315f5b5"
+    },
+    {
+      "path": ".gitattributes",
+      "type": "Configuration",
+      "description": "Repository security, assurance, or environment configuration",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:51c85180e94ef6fc76897c2e3d53b08e54f02c2f98503ec1fcd72e8a04fa0798"
+    },
+    {
+      "path": ".gitignore",
+      "type": "Configuration",
+      "description": "Repository security, assurance, or environment configuration",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:9f7541cb66b78973ab8022a53199b002d3b2f0b2761cfb2998394a066e4bafc1"
+    },
+    {
+      "path": "Directory.Build.props",
+      "type": "PackageManifest",
+      "description": "Central package management / dependency manifest",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:34f341d759e12a9a2a36e3366ccafe40b767d3238d6fc3bc53995379cca87650"
+    },
+    {
+      "path": "Directory.Packages.props",
+      "type": "PackageManifest",
+      "description": "Central package management / dependency manifest",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:695e3c70830ba7624d5cc7142c463e997925a91d2cfb6c513713b493e75e75dd"
+    },
+    {
+      "path": "hairs.config.json",
+      "type": "Configuration",
+      "description": "Repository security, assurance, or environment configuration",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:f0851f140beacd9f2b66a503cd29ddab36157ea9be2ce69df941994dec64557a"
+    },
+    {
+      "path": "Hairs.slnx",
+      "type": "PackageManifest",
+      "description": "Project and solution structure specification",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:dc3a8ecbcab35b66f443f9077302c39a66cb0ca899109232108ea7f379243e7d"
+    },
+    {
+      "path": "pack.ps1",
+      "type": "BuildPipeline",
+      "description": "Build and packaging automation script",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:313eee69d3b169ff801f50357b85ca83c8b1f12618b2c06d9fafdee51bcc1d23"
+    }
+  ]
+}

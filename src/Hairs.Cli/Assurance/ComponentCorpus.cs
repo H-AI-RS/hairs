@@ -1,5 +1,19 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// HAIRS Code Assurance
+// --------------------
+// Relevant units:   8
+// Annotated:        0/8
+// Exempt:           6
+// Human-reviewed:   0/8
+// IP risk:          not assessed
+// Security risk:    not assessed
+// Criteria:         0/0
+// Resource impact:  not assessed
+// Unverified:       8
+//
+// GENERATED - DO NOT EDIT MANUALLY
 
 using System;
 using System.Collections.Generic;
@@ -118,7 +132,7 @@ internal sealed class ComponentCorpus
         return new ComponentCorpus(corpus, set, sources, artefacts, problems);
     }
 
-    private static void CheckWritable(string root, string relative, string full)
+    internal static void CheckWritable(string root, string relative, string full)
     {
         string? directory = Path.GetDirectoryName(relative.Replace('/', Path.DirectorySeparatorChar))?.Replace('\\', '/');
         if (directory is { Length: > 0 } && ComponentSources.Unenterable(root, directory) is { } barrier)
@@ -168,19 +182,19 @@ internal sealed class ComponentCorpus
             .ToHashSet(StringComparer.Ordinal);
     }
 
-    public bool TryWrite(AssuranceArtefact artefact, out string? problem)
+    public bool TryWrite(AssuranceArtefact artefact, out string? problem, bool atomic = false)
     {
         ArgumentNullException.ThrowIfNull(artefact);
 
         if (artefact.Kind == AssuranceArtefactKind.Source)
         {
             (ComponentSourceFile file, AssuranceSourceText text) = Sources[artefact.RelativePath];
-            return text.TryWrite(file.FullPath, artefact.Desired, out problem);
+            return text.TryWrite(file.FullPath, artefact.Desired, out problem, atomic);
         }
 
         ComponentArtefact target = Artefacts[artefact.RelativePath];
         if (target.Source is not null)
-            return target.Source.TryWrite(target.FullPath, target.Restyle(artefact.Desired), out problem);
+            return target.Source.TryWrite(target.FullPath, target.Restyle(artefact.Desired), out problem, atomic);
 
         problem = null;
         try
@@ -195,7 +209,11 @@ internal sealed class ComponentCorpus
             if (directory is { Length: > 0 })
                 Directory.CreateDirectory(directory);
 
-            File.WriteAllBytes(target.FullPath, AssuranceSourceText.Encode(target.Restyle(artefact.Desired), false));
+            byte[] bytes = AssuranceSourceText.Encode(target.Restyle(artefact.Desired), false);
+            if (atomic)
+                AssuranceSourceText.WriteAtomically(target.FullPath, bytes, expected: null);
+            else
+                File.WriteAllBytes(target.FullPath, bytes);
             return true;
         }
         catch (IOException exception)

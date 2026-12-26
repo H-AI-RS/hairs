@@ -1,0 +1,44 @@
+{
+  "overall": {
+    "name": "HAIRS",
+    "total": 78,
+    "verified": 0,
+    "staleApprovals": 0,
+    "flagged": 0,
+    "unreviewed": 78,
+    "openNotes": 0,
+    "verifiedPercent": 0
+  },
+  "components": [
+    {
+      "name": "Hairs",
+      "total": 47,
+      "verified": 0,
+      "staleApprovals": 0,
+      "flagged": 0,
+      "unreviewed": 47,
+      "openNotes": 0,
+      "verifiedPercent": 0
+    },
+    {
+      "name": "Hairs.Cli",
+      "total": 10,
+      "verified": 0,
+      "staleApprovals": 0,
+      "flagged": 0,
+      "unreviewed": 10,
+      "openNotes": 0,
+      "verifiedPercent": 0
+    },
+    {
+      "name": "tests",
+      "total": 21,
+      "verified": 0,
+      "staleApprovals": 0,
+      "flagged": 0,
+      "unreviewed": 21,
+      "openNotes": 0,
+      "verifiedPercent": 0
+    }
+  ]
+}

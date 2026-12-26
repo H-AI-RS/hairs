@@ -1,5 +1,19 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// HAIRS Code Assurance
+// --------------------
+// Relevant units:   12
+// Annotated:        0/12
+// Exempt:           1
+// Human-reviewed:   0/12
+// IP risk:          not assessed
+// Security risk:    not assessed
+// Criteria:         0/0
+// Resource impact:  not assessed
+// Unverified:       12
+//
+// GENERATED - DO NOT EDIT MANUALLY
 
 using System;
 using System.Collections.Generic;

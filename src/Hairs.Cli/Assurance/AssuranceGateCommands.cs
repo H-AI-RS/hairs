@@ -1,5 +1,19 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// HAIRS Code Assurance
+// --------------------
+// Relevant units:   15
+// Annotated:        0/15
+// Exempt:           0
+// Human-reviewed:   0/15
+// IP risk:          not assessed
+// Security risk:    not assessed
+// Criteria:         0/0
+// Resource impact:  not assessed
+// Unverified:       15
+//
+// GENERATED - DO NOT EDIT MANUALLY
 
 using System;
 using System.Collections.Generic;
@@ -17,20 +31,25 @@ namespace Hairs.Cli.Assurance;
 /// </summary>
 internal static partial class AssuranceCommand
 {
-    private static int Generate(Options options, TextWriter output, TextWriter error)
+    private static int Generate(Options options, TextWriter output, TextWriter error, bool bindPendingApprovals = true)
     {
         string root = RootOf(options);
         AssuranceComponentConfig config = OwnedConfig(root, "generate");
         RequireSpdx(config);
 
         ComponentCorpus loaded = ComponentCorpus.Load(root, config);
-        AssurancePlan plan = AssuranceGenerator.Plan(loaded.Corpus, ScannerFor(config), config);
+        AssurancePlan plan = AssuranceGenerator.Plan(loaded.Corpus, ScannerFor(config), config, bindPendingApprovals);
         string component = ComponentName(root, config);
 
-        List<AssuranceViolation> refusals = [.. loaded.Problems, .. plan.Problems];
-        List<AssuranceArtefact> changes = [.. plan.Changes];
+        return ApplyGeneration(loaded, plan, [.. plan.Changes], component, options.Has("--dry-run"),
+            options.Has("--adopt"), atomic: !bindPendingApprovals, output, error);
+    }
 
-        List<AssuranceArtefact> handWritten = options.Has("--adopt")
+    private static int ApplyGeneration(ComponentCorpus loaded, AssurancePlan plan, IReadOnlyList<AssuranceArtefact> changes,
+        string component, bool dryRun, bool adopt, bool atomic, TextWriter output, TextWriter error)
+    {
+        List<AssuranceViolation> refusals = [.. loaded.Problems, .. plan.Problems];
+        List<AssuranceArtefact> handWritten = adopt
             ? []
             : [.. changes.Where(static artefact =>
                 artefact.Kind != AssuranceArtefactKind.Source &&
@@ -60,7 +79,6 @@ internal static partial class AssuranceCommand
             return Refused;
         }
 
-        bool dryRun = options.Has("--dry-run");
         int sources = changes.Count(static artefact => artefact.Kind == AssuranceArtefactKind.Source);
         output.WriteLine(Invariant(
             $"{component}: {plan.Files.Count} covered files; {changes.Count} artefacts ") +
@@ -79,7 +97,7 @@ internal static partial class AssuranceCommand
         var failed = new List<string>();
         foreach (AssuranceArtefact artefact in changes.OrderBy(static artefact => artefact.Kind))
         {
-            if (loaded.TryWrite(artefact, out string? problem))
+            if (loaded.TryWrite(artefact, out string? problem, atomic))
             {
                 output.WriteLine($"  wrote {artefact.RelativePath}");
                 continue;

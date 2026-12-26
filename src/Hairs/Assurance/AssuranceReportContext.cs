@@ -64,12 +64,12 @@ public sealed record AssuranceReportContext(
     public bool CriteriaBelowHighRefused { get; init; }
 
     /// <summary>The generate command the tool names when the configuration names none.</summary>
-    // Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=6951B9
+    // Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=FA5716
     // Hairs-Human:        PENDING
     public const string DefaultGenerateCommand = "hairs assurance generate";
 
     /// <summary>The check command the tool names when it cannot derive one.</summary>
-    // Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=0FBCE6
+    // Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=2E4AEC
     // Hairs-Human:        PENDING
     public const string DefaultCheckCommand = "hairs assurance check";
 
@@ -97,7 +97,7 @@ public sealed record AssuranceReportContext(
     /// <paramref name="verb"/> when it occurs exactly once, and
     /// <c>hairs assurance &lt;verb&gt;</c> otherwise.
     /// </summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=2; Fingerprint=9240D8
+    // Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=2; Fingerprint=683256
     // Hairs-Falsified-If: a command naming generate twice has one of them replaced instead of falling back to the default command
     // Hairs-Human:        PENDING
     public static string Sibling(string generateCommand, string verb)

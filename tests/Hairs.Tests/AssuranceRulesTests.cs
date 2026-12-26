@@ -184,4 +184,52 @@ public sealed class AssuranceRulesTests
 
         Assert.Equal(("EB", "112233"), annotation.Previous);
     }
+
+    [Fact(Timeout = 600000)]
+    public void Type_Criterion_Rejects_Member_Scoped_Or_Copied_Criteria_On_Multi_Member_Types()
+    {
+        AssuranceRules.AssuranceMemberCriterion[] twoMembers =
+        [
+            new("GlReadPixelsProc", "differs from void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels) in GL/glcorearb.h"),
+            new("GetError", "differs from GLenum glGetError(void) in GL/glcorearb.h"),
+        ];
+
+        Assert.NotEmpty(AssuranceRules.TypeCriterionProblems(
+            "Ns.LinuxOpenGlFunctions",
+            "class",
+            "GlReadPixelsProc differs from void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels) in GL/glcorearb.h",
+            twoMembers));
+
+        Assert.NotEmpty(AssuranceRules.TypeCriterionProblems(
+            "Ns.LinuxOpenGlFunctions",
+            "class",
+            "differs from void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels) in GL/glcorearb.h",
+            twoMembers));
+
+        Assert.NotEmpty(AssuranceRules.TypeCriterionProblems(
+            "Ns.WindowNative",
+            "class",
+            "GetWindowText(IntPtr, Span<char>) passes a wrong count",
+            [new("GetWindowText", "passes a wrong count"), new("SetWindowText", "passes a wrong string")]));
+
+        // Single-member wrapper type is allowed to name its one member.
+        Assert.Empty(AssuranceRules.TypeCriterionProblems(
+            "Ns.Direct2DDeviceApi",
+            "class",
+            "CreateD2DDeviceProc, the one delegate here, is not slot 17 of ID2D1Factory1 in d2d1_1.h",
+            [new("CreateD2DDeviceProc", "CreateD2DDeviceProc is not slot 17 of ID2D1Factory1 in d2d1_1.h")]));
+
+        // Multi-member class criterion covering multiple members or stating a type invariant is allowed.
+        Assert.Empty(AssuranceRules.TypeCriterionProblems(
+            "Ns.ComNative",
+            "class",
+            "ReleaseIUnknown lowers a non-null count by other than one, or CoTaskMemFree binds another export",
+            [new("ReleaseIUnknown", null), new("CoTaskMemFree", "differs from void CoTaskMemFree(LPVOID pv) in combaseapi.h")]));
+
+        Assert.Empty(AssuranceRules.TypeCriterionProblems(
+            "Ns.LinuxOpenGlFunctions",
+            "class",
+            "an OpenGL delegate signature or entry-point binding here differs from GL/glcorearb.h",
+            twoMembers));
+    }
 }

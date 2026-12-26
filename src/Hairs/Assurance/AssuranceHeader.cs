@@ -45,7 +45,7 @@ public static class AssuranceHeader
     /// <summary>
     /// The summary vocabulary, matched case-insensitively anywhere in a comment line.
     /// </summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=1; Fingerprint=DAF119
+    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=1; Fingerprint=3D36BB
     // Hairs-Falsified-If: a term holds an upper-case letter, so IsSummaryComment, which compares terms ordinally against lower-cased text, never matches it
     // Hairs-Human:        PENDING
     public static readonly IReadOnlyList<string> StrictVocabulary =
@@ -100,7 +100,7 @@ public static class AssuranceHeader
     /// How many assurance banners a text carries, at any indentation and in any
     /// case. A generated file carries exactly one.
     /// </summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=AF95F5
+    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=25B548
     // Hairs-Falsified-If: an indented or lower-case copy of the banner line is not counted
     // Hairs-Human:        PENDING
     public static int BannerCount(string text)
@@ -146,7 +146,7 @@ public static class AssuranceHeader
     /// <summary>
     /// True for one line of comment text that reads like part of a generated summary.
     /// </summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=E77B11
+    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=3A1280
     // Hairs-Falsified-If: a comment 'Relevant-Units : 3', with a hyphen and a space before the colon, is not reported under the narrow vocabulary
     // Hairs-Human:        PENDING
     public static bool IsSummaryComment(string comment, AssuranceForgeryVocabulary vocabulary)

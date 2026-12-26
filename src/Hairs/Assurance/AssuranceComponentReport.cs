@@ -32,7 +32,7 @@ namespace Hairs.Assurance;
 public static class AssuranceComponentReport
 {
     /// <summary>The report for <paramref name="units"/>, the post-generation units of every covered file.</summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=0EE6F4
+    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=2BDD4C
     // Hairs-Falsified-If: the report's count of decided units exceeds the number of relevant units whose human line binds a decision to their current fingerprint
     // Hairs-Human:        PENDING
     public static string Render(AssuranceReportContext context, IReadOnlyList<AssuranceCorpusUnit> units)

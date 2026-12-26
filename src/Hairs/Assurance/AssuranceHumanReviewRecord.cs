@@ -149,7 +149,7 @@ public static class AssuranceHumanReviewRecord
         return record.ToString();
     }
 
-    // Hairs-AI:           Origin=AI; IP=Low; Security=None; Resources=0; Fingerprint=CA068A
+    // Hairs-AI:           Origin=AI; IP=Low; Security=None; Resources=0; Fingerprint=F0ECAF
     // Hairs-Human:        PENDING
     private static string HowToUseThisFile() =>
         "## 1. How To Use This File\n" +
@@ -159,7 +159,7 @@ public static class AssuranceHumanReviewRecord
         "to fill in and nothing here to leave blank.\n" +
         "\n";
 
-    // Hairs-AI:           Origin=AI; IP=Low; Security=None; Resources=0; Fingerprint=1409FD
+    // Hairs-AI:           Origin=AI; IP=Low; Security=None; Resources=0; Fingerprint=933FB6
     // Hairs-Human:        PENDING
     private static string HowAReviewIsRecorded() =>
         "## 2. How A Review Is Recorded\n" +

@@ -332,4 +332,34 @@ public sealed class AssuranceCheckTests
 
     private static string Generated(string fields = "Origin=AI; IP=Low; Security=Low; Resources=1") =>
         $"{fields}; Fingerprint={Fingerprint(Folds(), ".Fold(int[])")}";
+
+    [Fact(Timeout = 600000)]
+    public void J2_Type_Criterion_Cannot_Scope_Or_Copy_One_Member_Of_A_Multi_Member_Type()
+    {
+        const string source =
+            "namespace Probe;\n" +
+            "\n" +
+            "// Hairs-AI:           Origin=AI; IP=Low; Security=Critical; Resources=6; Fingerprint=TBF\n" +
+            "// Hairs-Falsified-If: GlReadPixelsProc differs from void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels) in GL/glcorearb.h\n" +
+            "// Hairs-Human:        PENDING\n" +
+            "public sealed class GlBindings\n" +
+            "{\n" +
+            "    // Hairs-AI:           Origin=AI; IP=Low; Security=Critical; Resources=6; Fingerprint=TBF\n" +
+            "    // Hairs-Falsified-If: differs from void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels) in GL/glcorearb.h\n" +
+            "    // Hairs-Human:        PENDING\n" +
+            "    private delegate void GlReadPixelsProc(int x, int y, int width, int height, int format, int type, nint pixels);\n" +
+            "\n" +
+            "    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=0; Fingerprint=TBF\n" +
+            "    // Hairs-Falsified-If: differs from unsigned int glGetError(void) in GL/glcorearb.h\n" +
+            "    // Hairs-Human:        PENDING\n" +
+            "    private delegate uint GlGetErrorProc();\n" +
+            "}\n";
+
+        IReadOnlyList<AssuranceViolation> found = CheckGenerated(Config(), null, ("x.cs", source));
+
+        Assert.Contains(found, static violation =>
+            violation.Rule == "J2" &&
+            violation.Message.Contains("Probe.GlBindings", StringComparison.Ordinal) &&
+            violation.Message.Contains("GlReadPixelsProc", StringComparison.Ordinal));
+    }
 }

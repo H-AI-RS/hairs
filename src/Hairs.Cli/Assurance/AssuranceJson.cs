@@ -1,5 +1,19 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// HAIRS Code Assurance
+// --------------------
+// Relevant units:   19
+// Annotated:        0/19
+// Exempt:           0
+// Human-reviewed:   0/19
+// IP risk:          not assessed
+// Security risk:    not assessed
+// Criteria:         0/0
+// Resource impact:  not assessed
+// Unverified:       19
+//
+// GENERATED - DO NOT EDIT MANUALLY
 
 using System;
 using System.Collections.Generic;
@@ -23,7 +37,8 @@ internal sealed class AssuranceInputException : Exception
 /// <summary>The entries of an assessments file, and those refused before any file was read.</summary>
 internal sealed record AssessmentInput(
     IReadOnlyList<AssuranceAssessment> Entries,
-    IReadOnlyList<AssuranceInsertEntryResult> Refused);
+    IReadOnlyList<AssuranceInsertEntryResult> Refused,
+    string? Component = null);
 
 /// <summary>One covered file as <c>assurance list</c> reports it.</summary>
 internal sealed record ListedFile(
@@ -39,11 +54,11 @@ internal static class AssuranceJson
     public const int Schema = 1;
 
     private static readonly string[] AssessmentFields =
-        ["file", "unit", "fingerprint", "origin", "spec", "ip", "security", "resources", "cs", "cl", "CS", "CL", "falsifiedIf", "exempt"];
+        ["file", "unit", "fingerprint", "origin", "spec", "ip", "security", "resources", "cs", "cl", "CS", "CL", "falsifiedIf", "exempt", "component"];
 
     /// <summary>
     /// Reads an assessments file:
-    /// <c>{ "schema": 1, "assessments": [ { "file", "unit", "fingerprint", "origin",
+    /// <c>{ "schema": 1, "component"?, "assessments": [ { "file", "unit", "fingerprint", "origin",
     /// "spec"?, "ip", "security", "resources", "cs"?, "cl"?, "falsifiedIf"? } ] }</c>, or an
     /// entry of the form <c>{ "file", "unit", "fingerprint"?, "exempt": "reason" }</c>.
     /// </summary>
@@ -72,6 +87,7 @@ internal static class AssuranceJson
                 throw new AssuranceInputException("the assessments file must be an object");
 
             JsonElement? assessments = null;
+            string? component = null;
             bool schema = false;
             foreach (JsonProperty property in root.EnumerateObject())
             {
@@ -85,6 +101,20 @@ internal static class AssuranceJson
                         }
 
                         schema = true;
+                        break;
+
+                    case "component":
+                        if (property.Value.ValueKind != JsonValueKind.String)
+                        {
+                            throw new AssuranceInputException("\"component\" must be a string");
+                        }
+
+                        component = property.Value.GetString()?.Trim();
+                        if (string.IsNullOrEmpty(component))
+                        {
+                            throw new AssuranceInputException("\"component\" must not be empty");
+                        }
+
                         break;
 
                     case "assessments":
@@ -119,7 +149,7 @@ internal static class AssuranceJson
                     refused.Add(new AssuranceInsertEntryResult(entry, false, problem));
             }
 
-            return new AssessmentInput(entries, refused);
+            return new AssessmentInput(entries, refused, component);
         }
     }
 
@@ -284,12 +314,13 @@ internal static class AssuranceJson
     public static IEnumerable<AssuranceCandidate> Listed(ListedFile file, bool allUnits) =>
         allUnits ? file.Candidates : file.Candidates.Where(static candidate => candidate.IsRelevant && !candidate.IsAnnotated);
 
-    public static string InsertReport(IReadOnlyList<AssuranceInsertEntryResult> results, bool dryRun)
+    public static string InsertReport(string component, IReadOnlyList<AssuranceInsertEntryResult> results, bool dryRun)
     {
         return Write(writer =>
         {
             writer.WriteStartObject();
             writer.WriteNumber("schema", Schema);
+            writer.WriteString("component", component);
             writer.WriteBoolean("dryRun", dryRun);
             writer.WriteNumber("applied", results.Count(static result => result.Applied));
             writer.WriteNumber("refused", results.Count(static result => !result.Applied));

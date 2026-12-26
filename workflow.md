@@ -61,6 +61,38 @@ When a dependency is updated in `Directory.Packages.props`, or a workflow step i
 
 ## 3. Declaration Code Assurance Workflow
 
+### Review wizard
+
+Run these commands from the configured component root:
+
+```powershell
+hairs review wizard --preview
+hairs review wizard --prepare
+hairs review wizard --review
+hairs review wizard --finalize
+```
+
+Pass `--root <dir>` to work from another directory. Preview and preparation accept
+`--assessments <file.json>` in the same format as `assurance insert`. Preparation
+generates the configured artifacts and saves the review queue in
+`.hairs-wizard/session.json`.
+Each assessment supplied to the wizard must include the declaration fingerprint.
+If preparation stops before the session is saved, rerun `--prepare` with the
+same assessment file. The wizard recognizes matching annotations already written
+and completes the remaining artifacts and session.
+
+Run `--review` again to resume. Use `--revisit` for findings, questions and deferred
+items, and `--editor <program>` to open the current file. Keep the session file
+while the review is active.
+When the component configuration changes, resume review to rebuild the queue and
+review the affected scope again before finalizing.
+
+Finalization checks each approval against the current declaration and signs matching
+approvals. It reports the regular assurance check and the release check separately.
+If a declaration needs another review, resume the session and then rerun finalization.
+If a write fails, address the reported file error and rerun finalization. The wizard
+recognizes matching signatures already on disk.
+
 Declaration assurance provides unit-level confidence tracking directly inside source code.
 
 ### Step 1: Configuration Opt-In
@@ -94,10 +126,29 @@ hairs assurance list --root . --json unannotated.json
 
 ### Step 3: Insert AI Assessments
 
-Insert initial assessments using an assessments JSON file:
+Assess the unannotated units with an AI model or tool according to the assurance rubric, and format the results into an assessments JSON file (e.g. `assessments.json`):
+
+```json
+{
+  "schema": 1,
+  "component": "CoreEngine",
+  "assessments": [
+    {
+      "file": "src/CoreEngine/TaxService.cs",
+      "unit": "CoreEngine.TaxService.CalculateTax(decimal)",
+      "origin": "AI",
+      "ip": "Low",
+      "security": "Low",
+      "resources": 1
+    }
+  ]
+}
+```
+
+Then insert the assessments:
 
 ```powershell
-hairs assurance insert --root . --assessments unannotated.json
+hairs assurance insert --root . --assessments assessments.json
 ```
 
 This inserts blocks in the source with `// Hairs-Human: PENDING`:

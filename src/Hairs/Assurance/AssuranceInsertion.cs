@@ -298,7 +298,17 @@ public static class AssuranceInsertion
         IAssuranceFileScanner scanner,
         IReadOnlyList<AssuranceAssessment> entries,
         bool closedToEscapeHatch = false,
-        string? assembly = null)
+        string? assembly = null) =>
+        Apply(text, path, scanner, entries, closedToEscapeHatch, assembly, acceptMatchingAnnotations: false);
+
+    public static AssuranceInsertFileResult Apply(
+        string text,
+        string path,
+        IAssuranceFileScanner scanner,
+        IReadOnlyList<AssuranceAssessment> entries,
+        bool closedToEscapeHatch,
+        string? assembly,
+        bool acceptMatchingAnnotations)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(path);
@@ -339,7 +349,7 @@ public static class AssuranceInsertion
             }
 
             AssuranceCandidate candidate = candidates[found];
-            if (!candidate.Insertable)
+            if (!candidate.Insertable && !(acceptMatchingAnnotations && MatchesAssessment(candidate, entry)))
             {
                 results[index] = Refused(entry, candidate.Reason switch
                 {
@@ -359,11 +369,50 @@ public static class AssuranceInsertion
 
         // Two entries for one unit: neither is chosen.
         var inserts = new List<(int Unit, int Entry)>();
+        var plannedCriteria = new Dictionary<int, string?>(targets.Count);
+        foreach ((int unit, List<int> claimants) in targets)
+        {
+            if (claimants.Count == 1)
+                plannedCriteria[unit] = entries[claimants[0]].FalsifiedIf;
+        }
+
         foreach ((int unit, List<int> claimants) in targets)
         {
             if (claimants.Count == 1)
             {
-                inserts.Add((unit, claimants[0]));
+                int claimant = claimants[0];
+                AssuranceCandidate candidate = candidates[unit];
+                if (candidate.Insertable)
+                {
+                    if (!entries[claimant].IsExemption &&
+                        entries[claimant].FalsifiedIf is { } criterion &&
+                        AssuranceRules.IsTypeKind(candidate.Unit.Kind))
+                    {
+                        IReadOnlyList<AssuranceRules.AssuranceMemberCriterion> members = AssuranceRules.MemberCriteriaFor(
+                            candidate.Unit.Name,
+                            Enumerable.Range(0, candidates.Count),
+                            index => candidates[index].Unit.Name,
+                            index => candidates[index].IsRelevant,
+                            index => plannedCriteria.TryGetValue(index, out string? pending)
+                                ? pending
+                                : candidates[index].Annotation?.FalsifiedIf);
+
+                        string[] typeProblems = [.. AssuranceRules.TypeCriterionProblems(
+                            candidate.Unit.Name, candidate.Unit.Kind, criterion, members)];
+                        if (typeProblems.Length > 0)
+                        {
+                            results[claimant] = Refused(entries[claimant], string.Join("; ", typeProblems));
+                            continue;
+                        }
+                    }
+
+                    inserts.Add((unit, claimant));
+                }
+                else
+                {
+                    results[claimant] = new AssuranceInsertEntryResult(entries[claimant], true,
+                        "matching assessment already present", candidate.Unit.DeclarationLine + 1);
+                }
                 continue;
             }
 
@@ -418,6 +467,18 @@ public static class AssuranceInsertion
         }
 
         return new AssuranceInsertFileResult(inserted, Complete(results, entries));
+    }
+
+    private static bool MatchesAssessment(AssuranceCandidate candidate, AssuranceAssessment entry)
+    {
+        if (candidate.Annotation is not { } annotation)
+            return false;
+
+        string[] expected = [.. Render(entry, string.Empty)];
+        string actual = AssuranceAnnotation.RenderAiLine(string.Empty,
+            AssuranceGenerator.RefreshedFields(annotation, AssuranceVocabulary.ToBeFilled));
+        return actual == expected[0] &&
+            string.Equals(annotation.FalsifiedIf, entry.FalsifiedIf?.Trim(), StringComparison.Ordinal);
     }
 
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=34BB23

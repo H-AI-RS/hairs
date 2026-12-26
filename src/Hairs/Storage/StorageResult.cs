@@ -1,5 +1,19 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// HAIRS Code Assurance
+// --------------------
+// Relevant units:   10
+// Annotated:        0/10
+// Exempt:           7
+// Human-reviewed:   0/10
+// IP risk:          not assessed
+// Security risk:    not assessed
+// Criteria:         0/0
+// Resource impact:  not assessed
+// Unverified:       10
+//
+// GENERATED - DO NOT EDIT MANUALLY
 
 namespace Hairs.Storage;
 

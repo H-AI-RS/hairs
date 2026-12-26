@@ -115,6 +115,22 @@ public static class AssuranceChecks
 
                 foreach (string problem in AssuranceRules.VocabularyProblems(annotation))
                     violations.Add(At("J2", unit, $"{unit.Where}: {problem}"));
+
+                if (annotation.HasCriterion && AssuranceRules.IsTypeKind(unit.Kind))
+                {
+                    IReadOnlyList<AssuranceRules.AssuranceMemberCriterion> members = AssuranceRules.MemberCriteriaFor(
+                        unit.Name,
+                        units,
+                        static candidate => candidate.Name,
+                        static candidate => candidate.IsRelevant,
+                        static candidate => candidate.Annotation?.FalsifiedIf);
+
+                    foreach (string problem in AssuranceRules.TypeCriterionProblems(
+                        unit.Name, unit.Kind, annotation.FalsifiedIf, members))
+                    {
+                        violations.Add(At("J2", unit, $"{unit.Where}: {problem}"));
+                    }
+                }
             }
 
             if (options.AdrRecords is { } records)

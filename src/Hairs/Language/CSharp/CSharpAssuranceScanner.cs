@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // HAIRS Code Assurance
-// ----------------------
+// --------------------
 // Relevant units:   62
 // Annotated:        62/62
 // Exempt:           13

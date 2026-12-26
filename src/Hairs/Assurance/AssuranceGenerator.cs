@@ -136,6 +136,13 @@ public static class AssuranceGenerator
     // Hairs-Falsified-If: a plan in which a file was refused carries for that file a desired text other than the text as read
     // Hairs-Human:        PENDING
     public static AssurancePlan Plan(AssuranceCorpus corpus, IAssuranceFileScanner scanner, AssuranceComponentConfig config)
+        => Plan(corpus, scanner, config, bindPendingApprovals: true);
+
+    public static AssurancePlan Plan(
+        AssuranceCorpus corpus,
+        IAssuranceFileScanner scanner,
+        AssuranceComponentConfig config,
+        bool bindPendingApprovals)
     {
         ArgumentNullException.ThrowIfNull(corpus);
         ArgumentNullException.ThrowIfNull(scanner);
@@ -164,7 +171,7 @@ public static class AssuranceGenerator
 
         foreach (AssuranceSource source in sources)
         {
-            AssurancePlannedFile file = PlanFile(source, scanner, config, problems);
+            AssurancePlannedFile file = PlanFile(source, scanner, config, problems, bindPendingApprovals);
             files.Add(file);
             artefacts.Add(new AssuranceArtefact(source.RelativePath, AssuranceArtefactKind.Source, true, source.Text, file.Desired));
         }
@@ -310,7 +317,8 @@ public static class AssuranceGenerator
         AssuranceSource source,
         IAssuranceFileScanner scanner,
         AssuranceComponentConfig config,
-        List<AssuranceViolation> problems)
+        List<AssuranceViolation> problems,
+        bool bindPendingApprovals)
     {
         string path = source.RelativePath;
         string text = source.Text;
@@ -345,7 +353,7 @@ public static class AssuranceGenerator
             return Unchanged();
         }
 
-        string? refreshed = Refresh(text, before, problems);
+        string? refreshed = Refresh(text, before, problems, bindPendingApprovals);
         if (refreshed is null)
             return Unchanged();
 
@@ -396,7 +404,8 @@ public static class AssuranceGenerator
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=FF9BF1
     // Hairs-Falsified-If: a file with a human line that Refreshed or RefuseInventedApproval refuses comes back as text instead of null
     // Hairs-Human:        PENDING
-    private static string? Refresh(string text, IReadOnlyList<AssuranceCorpusUnit> units, List<AssuranceViolation> problems)
+    private static string? Refresh(
+        string text, IReadOnlyList<AssuranceCorpusUnit> units, List<AssuranceViolation> problems, bool bindPendingApprovals)
     {
         var lines = new AssuranceLines(text);
         bool refused = false;
@@ -404,6 +413,11 @@ public static class AssuranceGenerator
         foreach (AssuranceCorpusUnit unit in units)
         {
             if (unit.Annotation is not { } annotation)
+                continue;
+
+            // Keep the machine fingerprint that an unbound approval refers to.
+            if (!bindPendingApprovals && annotation.Reviewer is not null &&
+                annotation.HumanFingerprint is null or AssuranceVocabulary.ToBeFilled)
                 continue;
 
             string indent = AssuranceLines.IndentOf(lines[annotation.AiLine]);

@@ -331,4 +331,194 @@ public static partial class AssuranceRules
     // Hairs-Human:        PENDING
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRun();
+
+    /// <summary>One relevant member of a type declaration, for checking type-level falsification criteria.</summary>
+    public readonly record struct AssuranceMemberCriterion(string SimpleName, string? FalsifiedIf);
+
+    /// <summary>True when <paramref name="kind"/> names a type declaration (<c>class</c>, <c>struct</c>, <c>interface</c>, <c>record</c>).</summary>
+    public static bool IsTypeKind(string kind) =>
+        kind is "class" or "struct" or "interface" or "record" or "record struct";
+
+    /// <summary>
+    /// Extracts the direct or nested members of <paramref name="typeName"/> from <paramref name="units"/>,
+    /// pairing each with its simple identifier and criterion.
+    /// </summary>
+    public static IReadOnlyList<AssuranceMemberCriterion> MemberCriteriaFor<T>(
+        string typeName,
+        IEnumerable<T> units,
+        Func<T, string> nameOf,
+        Func<T, bool> isRelevantOf,
+        Func<T, string?> criterionOf)
+    {
+        ArgumentNullException.ThrowIfNull(typeName);
+        ArgumentNullException.ThrowIfNull(units);
+        ArgumentNullException.ThrowIfNull(nameOf);
+        ArgumentNullException.ThrowIfNull(isRelevantOf);
+        ArgumentNullException.ThrowIfNull(criterionOf);
+
+        string stripped = StripTypeSuffix(typeName);
+        string exactPrefix = StripDisambiguation(typeName) + ".";
+        string strippedPrefix = stripped + ".";
+
+        var members = new List<AssuranceMemberCriterion>();
+        foreach (T unit in units)
+        {
+            if (!isRelevantOf(unit))
+                continue;
+
+            string name = nameOf(unit);
+            string? relative = name.StartsWith(exactPrefix, StringComparison.Ordinal)
+                ? name[exactPrefix.Length..]
+                : name.StartsWith(strippedPrefix, StringComparison.Ordinal)
+                    ? name[strippedPrefix.Length..]
+                    : null;
+
+            if (relative is null)
+                continue;
+
+            string simple = SimpleMemberName(relative);
+            if (simple.Length > 0)
+                members.Add(new AssuranceMemberCriterion(simple, criterionOf(unit)));
+        }
+
+        return members;
+    }
+
+    /// <summary>
+    /// Problems with a type declaration's falsification criterion when it merely copies or scopes
+    /// itself to one of the type's own members despite declaring multiple relevant members.
+    /// </summary>
+    public static IEnumerable<string> TypeCriterionProblems(
+        string typeName,
+        string typeKind,
+        string? criterion,
+        IReadOnlyList<AssuranceMemberCriterion> members)
+    {
+        ArgumentNullException.ThrowIfNull(typeName);
+        ArgumentNullException.ThrowIfNull(typeKind);
+        ArgumentNullException.ThrowIfNull(members);
+
+        if (string.IsNullOrWhiteSpace(criterion) || !IsTypeKind(typeKind) || members.Count < 2)
+            yield break;
+
+        string trimmed = criterion.Trim();
+        string typeSimpleName = SimpleTypeName(typeName);
+        int membersWithCriteria = members.Count(static member => !string.IsNullOrWhiteSpace(member.FalsifiedIf));
+
+        if (membersWithCriteria >= 2)
+        {
+            foreach (AssuranceMemberCriterion member in members)
+            {
+                if (!string.IsNullOrWhiteSpace(member.FalsifiedIf) &&
+                    string.Equals(trimmed, member.FalsifiedIf.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return $"{AssuranceVocabulary.FalsifiedIfMarker} copies member '{member.SimpleName}' onto " +
+                        $"{typeKind} '{typeSimpleName}', which declares {membersWithCriteria.ToString(CultureInfo.InvariantCulture)} " +
+                        $"members with criteria; state a {typeKind}-level invariant";
+                    yield break;
+                }
+            }
+        }
+
+        foreach (AssuranceMemberCriterion member in members)
+        {
+            if (!StartsWithMemberName(trimmed, member.SimpleName, typeSimpleName, out string remainder))
+                continue;
+
+            string afterTrimmed = remainder.TrimStart();
+            bool hasSignature = remainder.Length > 0 && remainder[0] == '(';
+            bool isSingleMemberForm =
+                afterTrimmed.StartsWith("differs from ", StringComparison.OrdinalIgnoreCase) ||
+                afterTrimmed.StartsWith("is not slot ", StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(member.FalsifiedIf) &&
+                 string.Equals(afterTrimmed, member.FalsifiedIf.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            if ((hasSignature || isSingleMemberForm) &&
+                !MentionsAnotherMember(trimmed, member.SimpleName, typeSimpleName, members))
+            {
+                yield return $"{AssuranceVocabulary.FalsifiedIfMarker} names only member '{member.SimpleName}' on " +
+                    $"{typeKind} '{typeSimpleName}', which declares {members.Count.ToString(CultureInfo.InvariantCulture)} " +
+                    $"relevant members; state a {typeKind}-level invariant";
+                yield break;
+            }
+        }
+    }
+
+    private static string StripDisambiguation(string name)
+    {
+        int hash = name.LastIndexOf('#');
+        if (hash > 0 && int.TryParse(name[(hash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            return name[..hash];
+
+        return name;
+    }
+
+    private static string StripTypeSuffix(string name)
+    {
+        string bare = StripDisambiguation(name);
+        int angle = bare.IndexOf('<');
+        return angle >= 0 ? bare[..angle] : bare;
+    }
+
+    private static string SimpleTypeName(string qualifiedName)
+    {
+        string bare = StripTypeSuffix(qualifiedName);
+        int dot = bare.LastIndexOf('.');
+        return dot >= 0 ? bare[(dot + 1)..] : bare;
+    }
+
+    private static string SimpleMemberName(string relativeName)
+    {
+        int cut = relativeName.IndexOfAny(['(', '<', '[', '#']);
+        string head = cut >= 0 ? relativeName[..cut] : relativeName;
+        int dot = head.LastIndexOf('.');
+        string simple = dot >= 0 ? head[(dot + 1)..] : head;
+        return simple.Length > 0 && (char.IsLetter(simple[0]) || simple[0] == '_') ? simple : string.Empty;
+    }
+
+    private static bool StartsWithMemberName(
+        string criterion, string memberSimpleName, string typeSimpleName, out string remainder)
+    {
+        remainder = string.Empty;
+        if (!criterion.StartsWith(memberSimpleName, StringComparison.Ordinal) ||
+            criterion.Length <= memberSimpleName.Length)
+        {
+            return false;
+        }
+
+        char next = criterion[memberSimpleName.Length];
+        if (string.Equals(memberSimpleName, typeSimpleName, StringComparison.Ordinal))
+        {
+            if (next != '(')
+                return false;
+        }
+        else if (next != '(' && !char.IsWhiteSpace(next))
+        {
+            return false;
+        }
+
+        remainder = criterion[memberSimpleName.Length..];
+        return true;
+    }
+
+    private static bool MentionsAnotherMember(
+        string criterion,
+        string primaryMember,
+        string typeSimpleName,
+        IReadOnlyList<AssuranceMemberCriterion> members)
+    {
+        foreach (AssuranceMemberCriterion other in members)
+        {
+            if (string.Equals(other.SimpleName, primaryMember, StringComparison.Ordinal) ||
+                string.Equals(other.SimpleName, typeSimpleName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (Regex.IsMatch(criterion, $@"\b{Regex.Escape(other.SimpleName)}\b", RegexOptions.CultureInvariant))
+                return true;
+        }
+
+        return false;
+    }
 }

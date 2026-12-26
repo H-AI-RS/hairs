@@ -623,6 +623,8 @@ public sealed class AssuranceInsertTests
     [InlineData("""{ "assessments": [] }""", "has no \"schema\": 1")]
     [InlineData("""{ "schema": 1, "assessments": [], "approve": true }""", "\"approve\" is not a property of an assessments file")]
     [InlineData("""{ "schema": 1 }""", "no \"assessments\" array")]
+    [InlineData("""{ "schema": 1, "component": 123, "assessments": [] }""", "\"component\" must be a string")]
+    [InlineData("""{ "schema": 1, "component": "   ", "assessments": [] }""", "\"component\" must not be empty")]
     public void A_Malformed_Assessments_File_Is_A_Usage_Error(string json, string expected)
     {
         using var component = new TemporaryComponent();
@@ -635,6 +637,61 @@ public sealed class AssuranceInsertTests
 
         Assert.Equal(2, exit);
         Assert.Contains(expected, error, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void An_Assessments_File_With_Matching_Component_Is_Accepted_And_Emits_Component_In_Report()
+    {
+        using var component = new TemporaryComponent();
+        component.Project("src/A/A.csproj");
+        component.Write("src/A/C.cs", Source);
+        component.Write("hairs.config.json", """{ "component": "CompA", "projects": [ "src/A/A.csproj" ] }""");
+
+        string assessJson = $$"""
+            {
+              "schema": 1,
+              "component": "CompA",
+              "assessments": [
+                {
+                  "component": "CompA",
+                  "file": "src/A/C.cs",
+                  "unit": "N.C.Run()",
+                  "fingerprint": "{{Fingerprint(Source, "N.C.Run()")}}",
+                  "origin": "AI",
+                  "ip": "Low",
+                  "security": "Low",
+                  "resources": 1
+                }
+              ]
+            }
+            """;
+        component.Write("assess.json", assessJson);
+
+        (int exit, string output, _) = component.Run(
+            "insert", "--root", component.Root, "--assessments", component.PathOf("assess.json"), "--json", component.PathOf("report.json"));
+
+        Assert.Equal(0, exit);
+        Assert.Contains("#0 inserted  src/A/C.cs:10  N.C.Run()", output, StringComparison.Ordinal);
+
+        string reportJson = component.Read("report.json");
+        Assert.Contains("\"component\": \"CompA\"", reportJson, StringComparison.Ordinal);
+        Assert.Contains("\"schema\": 1", reportJson, StringComparison.Ordinal);
+        Assert.Contains("\"applied\": 1", reportJson, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void An_Assessments_File_With_Mismatched_Component_Is_Refused()
+    {
+        using var component = new TemporaryComponent();
+        component.Project("src/A/A.csproj");
+        component.Write("hairs.config.json", """{ "component": "CompA", "projects": [ "src/A/A.csproj" ] }""");
+        component.Write("assess.json", """{ "schema": 1, "component": "OtherComp", "assessments": [] }""");
+
+        (int exit, _, string error) = component.Run(
+            "insert", "--root", component.Root, "--assessments", component.PathOf("assess.json"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("is for component 'OtherComp', but this tree is 'CompA'", error, StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 600000)]
@@ -670,5 +727,32 @@ public sealed class AssuranceInsertTests
 
         Assert.Equal(0, exit);
         Assert.Contains("Origin=AI; IP=Low; Security=Low; Resources=1; CS=9; CL=1; Fingerprint=TBF", component.Read("src/A/C.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Insert_Refuses_Member_Scoped_Criterion_On_Multi_Member_Class()
+    {
+        const string glSource =
+            "namespace Probe;\n" +
+            "\n" +
+            "public sealed class GlBindings\n" +
+            "{\n" +
+            "    private delegate void GlReadPixelsProc(int x);\n" +
+            "    private delegate uint GlGetErrorProc();\n" +
+            "}\n";
+
+        AssuranceInsertFileResult result = Apply(
+            glSource,
+            Assess(glSource, "Probe.GlBindings", security: "Critical",
+                criterion: "GlReadPixelsProc differs from void glReadPixels(GLint x) in GL/glcorearb.h", index: 0),
+            Assess(glSource, "Probe.GlBindings.GlReadPixelsProc", security: "Critical",
+                criterion: "differs from void glReadPixels(GLint x) in GL/glcorearb.h", index: 1),
+            Assess(glSource, "Probe.GlBindings.GlGetErrorProc", security: "High",
+                criterion: "differs from GLenum glGetError(void) in GL/glcorearb.h", index: 2));
+
+        Assert.False(result.Entries[0].Applied);
+        Assert.Contains("GlReadPixelsProc", result.Entries[0].Message, StringComparison.Ordinal);
+        Assert.True(result.Entries[1].Applied, result.Entries[1].Message);
+        Assert.True(result.Entries[2].Applied, result.Entries[2].Message);
     }
 }

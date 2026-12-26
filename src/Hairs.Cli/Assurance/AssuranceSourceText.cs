@@ -1,5 +1,19 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// HAIRS Code Assurance
+// --------------------
+// Relevant units:   8
+// Annotated:        0/8
+// Exempt:           4
+// Human-reviewed:   0/8
+// IP risk:          not assessed
+// Security risk:    not assessed
+// Criteria:         0/0
+// Resource impact:  not assessed
+// Unverified:       8
+//
+// GENERATED - DO NOT EDIT MANUALLY
 
 using System;
 using System.IO;
@@ -106,12 +120,18 @@ internal sealed class AssuranceSourceText
     /// byte-order mark. Refuses when the file changed on disk since it was read,
     /// so an edit made meanwhile is not overwritten.
     /// </summary>
-    public bool TryWrite(string path, string text, out string? problem)
+    public bool TryWrite(string path, string text, out string? problem, bool atomic = false)
     {
         problem = null;
 
         try
         {
+            if (atomic)
+            {
+                WriteAtomically(path, Encode(text, HasByteOrderMark), Original);
+                return true;
+            }
+
             if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(Original))
             {
                 problem = "changed on disk since it was read; nothing was written to it";
@@ -130,6 +150,31 @@ internal sealed class AssuranceSourceText
         {
             problem = $"could not be written: {exception.Message}";
             return false;
+        }
+    }
+
+    internal static void WriteAtomically(string path, byte[] desired, byte[]? expected)
+    {
+        string temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
+        try
+        {
+            using (stream)
+            {
+                stream.Write(desired);
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (expected is not null && !File.ReadAllBytes(path).AsSpan().SequenceEqual(expected))
+                throw new IOException("changed on disk since it was read; nothing was written to it");
+
+            File.Move(temporary, path, overwrite: expected is not null);
+            if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(desired))
+                throw new IOException("changed after writing; the result could not be verified");
+        }
+        finally
+        {
+            File.Delete(temporary);
         }
     }
 }

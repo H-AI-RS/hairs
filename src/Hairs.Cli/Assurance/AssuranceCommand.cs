@@ -1,5 +1,19 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// HAIRS Code Assurance
+// --------------------
+// Relevant units:   35
+// Annotated:        0/35
+// Exempt:           0
+// Human-reviewed:   0/35
+// IP risk:          not assessed
+// Security risk:    not assessed
+// Criteria:         0/0
+// Resource impact:  not assessed
+// Unverified:       35
+//
+// GENERATED - DO NOT EDIT MANUALLY
 
 using System;
 using System.Collections.Generic;
@@ -60,6 +74,7 @@ internal static partial class AssuranceCommand
                 "check" => Check(Parse(args, CheckOptions, CheckFlags), output, error),
                 "status" => Status(Parse(args, StatusOptions, []), output, error),
                 "prune" => Prune(Parse(args, PruneOptions, PruneFlags), output, error),
+                "migrate" => Migrate(Parse(args, ["--root"], ["--dry-run"]), output, error),
                 _ => throw new UsageException($"unknown assurance command '{args[0]}'"),
             };
         }
@@ -179,7 +194,8 @@ internal static partial class AssuranceCommand
             output.WriteLine($"{excluded.RelativePath}  not covered: {excluded.Reason}");
     }
 
-    private static int Insert(Options options, TextWriter output, TextWriter error)
+    private static int Insert(Options options, TextWriter output, TextWriter error,
+        IDictionary<string, string>? plannedSources = null, ComponentCorpus? snapshot = null)
     {
         string root = RootOf(options);
         string assessmentsPath = options.Value("--assessments")
@@ -189,12 +205,18 @@ internal static partial class AssuranceCommand
         PrepareOut(jsonPath);
 
         AssuranceComponentConfig config = OwnedConfig(root, "insert");
+        string component = ComponentName(root, config);
 
         if (!File.Exists(assessmentsPath))
             throw new UsageException($"--assessments: '{assessmentsPath}' does not exist");
 
         AssessmentInput input = AssuranceJson.ReadAssessments(File.ReadAllText(assessmentsPath));
-        ComponentSourceSet set = ComponentSources.Discover(root, config);
+        if (plannedSources is not null &&
+            input.Entries.Any(entry => !AssuranceVocabulary.IsWellFormedFingerprint(entry.Fingerprint)))
+            throw new UsageException("wizard assessment entries require a valid declaration fingerprint");
+        if (input.Component is not null && !string.Equals(input.Component, component, StringComparison.Ordinal))
+            throw new UsageException($"--assessments: '{assessmentsPath}' is for component '{input.Component}', but this tree is '{component}'");
+        ComponentSourceSet set = snapshot?.Set ?? ComponentSources.Discover(root, config);
         bool dryRun = options.Has("--dry-run");
 
         var closed = new HashSet<string>(config.ClosedToEscapeHatch, StringComparer.Ordinal);
@@ -221,7 +243,12 @@ internal static partial class AssuranceCommand
             ComponentSourceFile file = group.Key;
             List<AssuranceAssessment> entries = [.. group.Select(static entry => entry.Entry).OrderBy(static entry => entry.Index)];
 
-            if (!AssuranceSourceText.TryRead(file.FullPath, out AssuranceSourceText? source, out string? problem))
+            AssuranceSourceText? source = null;
+            string? problem = "could not be read in the preparation snapshot";
+            bool read = snapshot is null
+                ? AssuranceSourceText.TryRead(file.FullPath, out source, out problem)
+                : snapshot.Sources.TryGetValue(file.RelativePath, out var captured) && (source = captured.Text) is not null;
+            if (!read)
             {
                 results.AddRange(entries.Select(entry =>
                     new AssuranceInsertEntryResult(entry, false, $"the file {problem}")));
@@ -234,10 +261,13 @@ internal static partial class AssuranceCommand
                 scanner,
                 entries,
                 closed.Contains(file.Project.AssemblyName),
-                file.Project.AssemblyName);
+                file.Project.AssemblyName,
+                acceptMatchingAnnotations: plannedSources is not null);
 
             if (dryRun)
             {
+                if (applied.Changed && plannedSources is not null)
+                    plannedSources.Add(file.RelativePath, applied.Text);
                 results.AddRange(applied.Entries.Select(static entry => entry.Applied
                     ? entry with { Message = entry.Message + " (dry run: not written)" }
                     : entry));
@@ -260,7 +290,7 @@ internal static partial class AssuranceCommand
         WriteInsertText(results, dryRun, jsonPath == "-" ? error : output);
 
         int exit = results.All(static result => result.Applied) ? Done : Refused;
-        if (jsonPath is not null && !WriteOut(jsonPath, AssuranceJson.InsertReport(results, dryRun), output, error))
+        if (jsonPath is not null && !WriteOut(jsonPath, AssuranceJson.InsertReport(component, results, dryRun), output, error))
         {
             if (!dryRun && results.Any(static result => result.Applied))
                 error.WriteLine("hairs assurance: the blocks reported above as inserted were written to the sources.");
@@ -420,6 +450,7 @@ internal static partial class AssuranceCommand
                                  [--annotation-prefix <path>] [--annotation-limit <n>]
           hairs assurance status --root <dir> [--config <file>]
           hairs assurance prune  --root <dir> [--dry-run] [--json <out>|-]
+          hairs assurance migrate --root <dir> [--dry-run]
 
         list    Relevant units that carry no annotation block, with the file, line, column, indent,
                 qualified name, kind, fingerprint and extent a tool needs to write one, and whether
@@ -429,7 +460,7 @@ internal static partial class AssuranceCommand
                 A path that is not a covered file is reported (unknownFiles in JSON), and with
                 --strict fails the run. A covered file that cannot be read always does.
         insert  Writes machine assessments above those units:
-                  { "schema": 1, "assessments": [ { "file", "unit", "fingerprint", "origin",
+                  { "schema": 1, "component"?, "assessments": [ { "file", "unit", "fingerprint", "origin",
                     "spec"?, "ip", "security", "resources", "cs"?, "cl"?, "falsifiedIf"? } ] }
                 or { "file", "unit", "fingerprint"?, "exempt": "<reason>" } for the EXEMPT form.
                 Each block records Fingerprint=TBF and a human line of PENDING. The input has no
@@ -456,6 +487,10 @@ internal static partial class AssuranceCommand
                 reviewer or reading STALE is left in place and reported. Whole lines only; each
                 written file is scanned again and must keep every fingerprint. Run generate
                 afterwards. Needs hairs.config.json at the root and refuses in external mode.
+
+        migrate Renames legacy Broiler AI, Human and Falsified-If markers in covered C#
+                source comments. Preserves their payloads. Uses the component assurance
+                configuration and refuses in external mode.
 
         Exit codes: 0 done, 1 something was refused, check found a violation, list could
         not read a covered file (or, with --strict, was named a path that is not one),
