@@ -98,7 +98,7 @@ When a dependency is updated in `Directory.Packages.props`, or a workflow step i
 3. The review is [recorded](#recording-a-review) under `.hairs-review/<path>.review.json` and committed with the change.
 4. CI verifies that all supply chain assets are reviewed and fresh before allowing a release.
 
-`--fail-on-stale` exits with code 1 if any asset is unreviewed, still in review, stale, unreadable, or marked with a question or a needed change. Run it on a clean checkout before the build, because build output below `vendor/` or `third_party/` counts as an asset too. `--minimum` exits with code 1 below a percentage of verified assets. [Which files are assets, and what the gate does not catch yet](concepts.md#supply-chain-integrity-review).
+`--fail-on-stale` exits with code 1 if any asset is unreviewed, still in review, stale, unreadable, or marked with a question or a needed change. Run it on a clean checkout before the build, because build output below `vendor/` or `third_party/` counts as an asset too. If shell scripts are stale only on Windows, [check them out with LF](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw). `--minimum` exits with code 1 below a percentage of verified assets. [Which files are assets, and what the gate does not catch yet](concepts.md#supply-chain-integrity-review).
 
 ---
 

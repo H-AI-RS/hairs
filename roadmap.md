@@ -16,14 +16,14 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 | Review wizard | Complete for declarations and piloted on Broiler.Native. |
 | Deterministic verification | Literal constants can satisfy the release gate. P/Invoke checks are advisory. |
 | Packages | A manually started workflow publishes `Hairs` and `Hairs.Cli` as `0.1.0` previews. |
-| HAIRS checked by HAIRS | The gate fails. 285 of 1,054 relevant units are assessed, and none is human-reviewed. |
+| HAIRS checked by HAIRS | The gate fails. 285 of 1,055 relevant units are assessed, and none is human-reviewed. |
 
 ---
 
 ## Done
 
 - **A changed binary makes its review stale.** A file that is not valid UTF-8 is hashed over its bytes, and an asset that cannot be read is reported and fails the gate. Existing reviews of text files stay valid. A review of a file that is not UTF-8 has to be recorded again.
-- **The review gates fail in four cases that used to pass.** These are assets still in review, vendored files in directories named like build output, reviewed source files that cannot be read, and line endings that change what a file does. LF and CRLF checkouts of a file still share one hash. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
+- **The review gates fail in four cases that used to pass.** These are assets still in review, vendored files in directories named like build output, reviewed source files that cannot be read, and line endings that change what a file does. LF and CRLF checkouts of a file still share one hash, except for shell scripts, which are compared byte for byte. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
 
 ---
 
@@ -32,6 +32,7 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 ### 1. Close the gaps in the supply chain audit
 
 - [ ] Audit build scripts that the repository keeps in directories named like build output, such as `bin/deploy.sh`. Outside vendored code, the auditor skips these directories at any depth. Asking Git which files it tracks would tell the scripts from real build output.
+- [ ] Decide whether Dockerfiles are compared byte for byte, like shell scripts. BuildKit keeps the carriage returns in a here-document, so in a Dockerfile converted to CRLF, bash ignores the `set -e` there.
 - [ ] Pick up declarations marked `Origin=ThirdParty` or `Origin=Ported`. The comment on `SupplyChainAssetType.ThirdPartyCode` promises this, but only paths are checked.
 - [ ] Recognize `vendor/` and `third_party/` below the repository root.
 - [ ] Stop marking assets that nobody has reviewed as `STALE` in the report's last column.
@@ -40,7 +41,7 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 
 ### 2. Get HAIRS through its own gate
 
-`hairs assurance check --root .` reports 1,252 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 772: 769 units without an assessment (412 in the CLI, 357 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
+`hairs assurance check --root .` reports 1,257 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 773: 770 units without an assessment (412 in the CLI, 358 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
 
 - [ ] Reassess the seven units in `AssuranceChecks`, `AssuranceGenerator` and `AssuranceInsertion` whose code changed after their assessment. Do this first, because `generate` stamps the new fingerprint on the old assessment.
 - [ ] Run `generate`, refresh `unannotated.json`, which lists 468 units, and commit the result.

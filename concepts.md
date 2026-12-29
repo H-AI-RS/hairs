@@ -25,7 +25,7 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 ## The Three Layers of Evidence
 
 1. **Component Record (`HUMAN_REVIEW.md`):** Generated from the human lines in the source: which declarations carry a decision, by whom, and for which version. It is not edited by hand.
-2. **File Review (`.hairs-review/<path>.review.json`):** Content-addressed decision over an entire source file based on normalized full-text SHA-256 (`sha256-nlf:`), or on its raw bytes when it is not valid UTF-8 (`sha256-raw:`).
+2. **File Review (`.hairs-review/<path>.review.json`):** Content-addressed decision over an entire source file based on normalized full-text SHA-256 (`sha256-nlf:`), or on its raw bytes (`sha256-raw:`) if normalizing could hide a change.
 3. **Declaration Code Assurance (In-source `// Hairs-*`):** Fine-grained unit-level assessment and human review attached directly to code symbols (classes, methods, properties).
 
 A release engineer who also wants to attest the scope and conditions of a release writes that down in a separate document. To keep it at `HUMAN_REVIEW.md`, point `artefacts.humanReview` in `hairs.config.json` at another file. The generated `CODE-ASSURANCE.md` then names the hand-written record and says that it is not counted.
@@ -55,13 +55,13 @@ Assets are recognized by path and file name only. A source file whose declaratio
 
 All supply chain assets are tracked with the same content-addressed SHA-256 mechanism as source code (see [File Content Hash](#file-content-hash-sha256-nlf-and-sha256-raw)):
 - Stored as human review records under `.hairs-review/<path>.review.json`.
-- Any edit to a CI/CD workflow, build script, package version, or tool configuration alters the content hash and moves the asset from `Current` to `Stale`. So does any changed byte in a vendored binary. Only harmless differences in line endings are ignored.
+- Any edit to a CI/CD workflow, build script, package version, or tool configuration alters the content hash and moves the asset from `Current` to `Stale`. So does any changed byte in a vendored binary or a shell script. In other text, converting all line endings between LF and CRLF is ignored, because Git does that on Windows.
 - An asset that cannot be read is reported as unreadable. No review of it can be confirmed, so it never counts as verified.
 - An asset marked `in-review` counts as unreviewed until its review is finished.
 - Directories named `bin`, `obj`, `artifacts`, `.vs` or `node_modules` are left out as build output, except below `vendor/` and `third_party/`, where binaries are often shipped in them.
 - `hairs supply-chain --fail-on-stale` exits with code 1 unless every asset is reviewed and current, so a pipeline that runs it stops there.
 
-> **Known limits:** A build script that the repository keeps in one of the directories above, such as `bin/deploy.sh`, is not audited ([roadmap](roadmap.md#1-close-the-gaps-in-the-supply-chain-audit)). A shell script whose line endings are all changed to CRLF keeps its review, because a Windows checkout looks the same, although a Linux shell runs it differently.
+> **Known limits:** A build script that the repository keeps in one of the directories above, such as `bin/deploy.sh`, is not audited ([roadmap](roadmap.md#1-close-the-gaps-in-the-supply-chain-audit)). A Dockerfile keeps its review when all its line endings are converted to CRLF, although that changes a here-document that bash runs.
 
 ---
 
@@ -81,12 +81,13 @@ If a file is edited and later reverted to its exact previous normalized content,
 Any other file, such as a binary or a UTF-16 or Windows-1252 source, is hashed over its raw bytes (`sha256-raw:`). The value equals the output of `sha256sum`. Line endings count here, so a review holds only for checkouts that use the same ones.
 
 Text is hashed that way too when normalizing could hide a change in what it does:
-- **A carriage return that no line feed follows**, in any file. Behind a comment, it makes the next line part of that comment for a shell, Git, make and Perl. No checkout produces one.
-- **A shell script that mixes CRLF and LF or starts with a BOM.** A single CRLF line can disable `set -e` and leave the rest of the script working. A file counts as a shell script if it is named `*.sh` or starts with `#!`.
+- **Any file that mixes line endings**, or has a carriage return that no line feed follows. Git converts either all line endings of a file or none, so these come from an edit. Behind a comment, a lone carriage return makes the next line part of that comment for a shell, Git, make and Perl.
+- **A shell script with a carriage return or a BOM.** Even if every line ending is converted, bash ignores `set -e` and continues after a failed check. A shell script is recognized by its extension (`.sh`, `.bash`, `.zsh`, `.ksh`, `.dash`, `.ash`, `.mksh`, `.csh`, `.tcsh`) or by a `#!` line that names one of these shells.
 
 For existing and future reviews, this means:
-- **Older records:** Earlier versions recorded `sha256-nlf:` for every file. That value cannot confirm a file that is now hashed over its raw bytes, so such a review is stale until a human renews it. For text, it is enough to give the file uniform line endings and remove the BOM, because then the old value applies again.
-- **Limitation:** A binary that happens to be valid UTF-8, for example one with only ASCII bytes, is hashed as text. A change between CRLF and LF, or a leading BOM, goes undetected in it.
+- **Shell scripts on Windows:** Check them out with LF there too, or their reviews are stale. The line `*.sh text eol=lf` in `.gitattributes` does this. Scripts with another name need a line of their own.
+- **Older records:** Earlier versions recorded `sha256-nlf:` for every file. That value cannot confirm a file that is now hashed over its raw bytes, so such a review is stale until a human renews it. For text, it is enough to convert all line endings to LF and remove the BOM, because then the old value applies again.
+- **Limitation:** A binary that happens to be valid UTF-8, for example one with only ASCII bytes, is hashed as text. Converting all its line endings or adding a leading BOM goes undetected.
 
 ### Unit Structural Fingerprints
 
