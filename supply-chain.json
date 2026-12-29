@@ -1,9 +1,9 @@
 {
-  "totalAssets": 16,
+  "totalAssets": 17,
   "verified": 0,
   "stale": 0,
   "flagged": 0,
-  "unreviewed": 16,
+  "unreviewed": 17,
   "unreadable": 0,
   "coveragePercent": 0,
   "isCompliant": false,
@@ -16,6 +16,15 @@
       "isFresh": false,
       "reviewer": "",
       "contentHash": "sha256-nlf:e1d58d86edf2824519878007eb8954e89d183fd169b7f15728a33ab80c67e0f1"
+    },
+    {
+      "path": ".github/workflows/hairs-tests.yml",
+      "type": "BuildPipeline",
+      "description": "GitHub Actions CI/CD workflow definition",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:b0789309a52f37a855cbff5b9520656e22b863121dd341b4e8a65e928ec58c84"
     },
     {
       "path": "src/Hairs/Hairs.csproj",

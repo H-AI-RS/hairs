@@ -90,6 +90,8 @@ dotnet run --project tests/Hairs.Tests -c Release
 
 Some tests compare HAIRS with the installed SDK by starting `dotnet msbuild`, and they take most of the run. A few need [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped without it.
 
+Every pull request and every push to `main` is built and tested on Linux and Windows by a [workflow](workflow.md#automatic-tests).
+
 ### CLI Commands
 
 The CLI executable is `Hairs.Cli.exe` (tool command name `hairs`). All options and exit codes are in the [command reference](workflow.md#7-command-reference).
