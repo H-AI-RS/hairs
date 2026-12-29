@@ -63,7 +63,7 @@ Content-addressed verification and note tracking over entire source files.
 | Review Decisions | [FileReview.cs](src/Hairs/FileReview.cs) | Decisions (`Reviewed`, `Question`, `NeedsChange`, `InReview`, `Unreviewed`). |
 | Review Freshness | [ReviewStatus.cs](src/Hairs/ReviewStatus.cs) | Freshness evaluation (`Current`, `Stale`, `NotReviewed`, `Unknown`). |
 | Freshness Evaluator | [ReviewStateEvaluator.cs](src/Hairs/ReviewStateEvaluator.cs) | Compares the current content hash with the recorded review hash. |
-| Content Hash | [ReviewContentHash.cs](src/Hairs/ReviewContentHash.cs) | Computes `sha256-nlf:` over normalized LF content (stripping BOM) of UTF-8 files, and `sha256-raw:` over the bytes of any other file. |
+| Content Hash | [ReviewContentHash.cs](src/Hairs/ReviewContentHash.cs) | Computes `sha256-nlf:` over normalized LF content (stripping BOM) of UTF-8 files, and `sha256-raw:` over the bytes of any other file and of text in which normalizing could hide a change. |
 | Review Persistence | [ReviewStore.cs](src/Hairs/ReviewStore.cs) | JSON serialization under `.hairs-review/`. |
 | Deterministic JSON | [ReviewJson.cs](src/Hairs/ReviewJson.cs) | Canonical JSON writer without key sorting differences. |
 | Anchored Notes | [ReviewNote.cs](src/Hairs/ReviewNote.cs) | Structured questions, concerns, todos, and observations. |
@@ -162,7 +162,7 @@ Runs inside `assurance check` when `hairs.config.json` names a `verificationPoli
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 258 test methods, which expand to 616 test cases. 15 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it.
+The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 266 test methods, which expand to 645 test cases. 15 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.

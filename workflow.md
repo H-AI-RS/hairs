@@ -45,7 +45,7 @@ The record names the reviewer, the time and the content that was reviewed:
 }
 ```
 
-The hash starts with `sha256-raw:` for a file that is not valid UTF-8, such as a binary. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
+The hash starts with `sha256-raw:` for a file that is hashed byte for byte, such as a binary. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
 
 `status` is `in-review`, `reviewed`, `question` or `needs-change`. A record can also hold notes, which are attached to a piece of code or to the whole file.
 
@@ -65,7 +65,7 @@ Options:
 - `--root <path>`: The base directory of the repository or component.
 - `--extensions <list>`: Comma-separated extensions to count as source. Defaults to `.cs`.
 - `--changed <path>`: For `check`, a list of changed files or directories to verify (e.g. from `git diff --name-only`). If the list file does not exist, every file is checked.
-- `--fail-on-stale`: For `check`, exits with code 1 if a reviewed file has changed since its review or a file is marked as needing a change. Open questions do not fail the check; `hairs list` shows them.
+- `--fail-on-stale`: For `check`, exits with code 1 if a reviewed file has changed since its review, cannot be read or has no usable hash in its record, or if a file is marked as needing a change. Open questions do not fail the check; `hairs list` shows them.
 - `--minimum <0-100>`: For `coverage`, exits with code 1 below this percentage of reviewed files.
 
 ### Files the Numbers Leave Out
@@ -98,7 +98,7 @@ When a dependency is updated in `Directory.Packages.props`, or a workflow step i
 3. The review is [recorded](#recording-a-review) under `.hairs-review/<path>.review.json` and committed with the change.
 4. CI verifies that all supply chain assets are reviewed and fresh before allowing a release.
 
-`--fail-on-stale` exits with code 1 if any asset is unreviewed, stale, unreadable, or marked with a question or a needed change. `--minimum` exits with code 1 below a percentage of verified assets. [Which files are assets, and what the gate does not catch yet](concepts.md#supply-chain-integrity-review).
+`--fail-on-stale` exits with code 1 if any asset is unreviewed, still in review, stale, unreadable, or marked with a question or a needed change. Run it on a clean checkout before the build, because build output below `vendor/` or `third_party/` counts as an asset too. `--minimum` exits with code 1 below a percentage of verified assets. [Which files are assets, and what the gate does not catch yet](concepts.md#supply-chain-integrity-review).
 
 ---
 

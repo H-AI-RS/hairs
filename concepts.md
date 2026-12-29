@@ -55,11 +55,13 @@ Assets are recognized by path and file name only. A source file whose declaratio
 
 All supply chain assets are tracked with the same content-addressed SHA-256 mechanism as source code (see [File Content Hash](#file-content-hash-sha256-nlf-and-sha256-raw)):
 - Stored as human review records under `.hairs-review/<path>.review.json`.
-- Any edit to a CI/CD workflow, build script, package version, or tool configuration alters the content hash, except a change of line endings, and moves the asset from `Current` to `Stale`. The same applies to any changed byte in a vendored binary.
+- Any edit to a CI/CD workflow, build script, package version, or tool configuration alters the content hash and moves the asset from `Current` to `Stale`. So does any changed byte in a vendored binary. Only harmless differences in line endings are ignored.
 - An asset that cannot be read is reported as unreadable. No review of it can be confirmed, so it never counts as verified.
-- `hairs supply-chain --fail-on-stale` exits with code 1 when any asset is unreviewed, modified, flagged or unreadable, so a pipeline that runs it stops there.
+- An asset marked `in-review` counts as unreviewed until its review is finished.
+- Directories named `bin`, `obj`, `artifacts`, `.vs` or `node_modules` are left out as build output, except below `vendor/` and `third_party/`, where binaries are often shipped in them.
+- `hairs supply-chain --fail-on-stale` exits with code 1 unless every asset is reviewed and current, so a pipeline that runs it stops there.
 
-> **Known gaps:** An asset marked `in-review` passes the gate. Vendored files in a directory named `bin`, `obj`, `artifacts`, `.vs` or `node_modules` are not audited. A change that only swaps line endings in a text file goes unnoticed. See the [roadmap](roadmap.md#1-close-the-gaps-in-the-review-gates).
+> **Known limits:** A build script that the repository keeps in one of the directories above, such as `bin/deploy.sh`, is not audited ([roadmap](roadmap.md#1-close-the-gaps-in-the-supply-chain-audit)). A shell script whose line endings are all changed to CRLF keeps its review, because a Windows checkout looks the same, although a Linux shell runs it differently.
 
 ---
 
@@ -71,15 +73,20 @@ File reviews compute SHA-256 over the file. The prefix of the recorded value nam
 
 A file that is valid UTF-8 is hashed over normalized content (`sha256-nlf:`):
 - Strips any leading Byte Order Mark (BOM).
-- Normalizes all line endings (`\r\n`, `\r`) to standard Unix line feeds (`\n`).
+- Normalizes Windows line endings (`\r\n`) to standard Unix line feeds (`\n`), so Windows and Linux checkouts have the same hash.
 - Retains all other whitespace, comments, and character tokens verbatim.
 
 If a file is edited and later reverted to its exact previous normalized content, HAIRS recognizes that the review is current again without human intervention.
 
 Any other file, such as a binary or a UTF-16 or Windows-1252 source, is hashed over its raw bytes (`sha256-raw:`). The value equals the output of `sha256sum`. Line endings count here, so a review holds only for checkouts that use the same ones.
 
-- **Older records:** Earlier versions recorded `sha256-nlf:` for every file. That value cannot confirm a file that is not valid UTF-8, so such a review is stale until a human renews it.
-- **Limitation:** Line endings and a leading BOM do not count in a file that is valid UTF-8, even if it is a binary that happens to be one. In a shell script, a line ending can change what runs: replacing the line feed after a comment with a carriage return makes the next command part of the comment, and the review stays current.
+Text is hashed that way too when normalizing could hide a change in what it does:
+- **A carriage return that no line feed follows**, in any file. Behind a comment, it makes the next line part of that comment for a shell, Git, make and Perl. No checkout produces one.
+- **A shell script that mixes CRLF and LF or starts with a BOM.** A single CRLF line can disable `set -e` and leave the rest of the script working. A file counts as a shell script if it is named `*.sh` or starts with `#!`.
+
+For existing and future reviews, this means:
+- **Older records:** Earlier versions recorded `sha256-nlf:` for every file. That value cannot confirm a file that is now hashed over its raw bytes, so such a review is stale until a human renews it. For text, it is enough to give the file uniform line endings and remove the BOM, because then the old value applies again.
+- **Limitation:** A binary that happens to be valid UTF-8, for example one with only ASCII bytes, is hashed as text. A change between CRLF and LF, or a leading BOM, goes undetected in it.
 
 ### Unit Structural Fingerprints
 
