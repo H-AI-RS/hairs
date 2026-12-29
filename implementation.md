@@ -2,38 +2,41 @@
 
 The HAIRS project is structured as a standalone multi-project solution in `Hairs.slnx`.
 
-All components are written in modern C# (.NET 10, C# 13, `TreatWarningsAsErrors=true`) and strictly isolated under the `Hairs` namespace hierarchy.
+All components are written in modern C# (.NET 10, C# 14, `TreatWarningsAsErrors=true`) and strictly isolated under the `Hairs` namespace hierarchy.
 
 ---
 
 ## Architecture Overview
 
 ```
-                      +-----------------------------+
-                      |         Hairs.Cli           |
-                      | (hairs tool / executable)   |
-                      +--------------+--------------+
-                                     |
-                                     v
-                      +-----------------------------+
-                      |            Hairs            |
-                      |  (Core Library: DLL)        |
-                      +--------------+--------------+
-                      |                             |
-                      v                             v
-           +--------------------+         +--------------------+
-           |   Hairs.Review     |         |   Hairs.Assurance  |
-           | File Review Engine |         |  Declaration Gate  |
-           +--------------------+         +--------------------+
-                      |                             |
-                      +--------------+--------------+
-                                     |
-                                     v
-                      +-----------------------------+
-                      |    Hairs.Language.CSharp    |
-                      |    (Roslyn AST Scanning)    |
-                      +-----------------------------+
++-----------------------------------------------------------------+
+|                            Hairs.Cli                            |
+|                    (hairs tool / executable)                    |
++--------------------------------+--------------------------------+
+                                 |
+                                 v
++-----------------------------------------------------------------+
+|                       Hairs (Core Library)                      |
+|                                                                 |
+|  +----------------------+         +--------------------------+  |
+|  |  Hairs.SupplyChain   |         |  Hairs.Language.CSharp   |  |
+|  |  Asset Audit         |         |  Roslyn AST Scanning     |  |
+|  +----------+-----------+         +------------+-------------+  |
+|             |                                  |                |
+|             v                                  v                |
+|  +----------------------+         +--------------------------+  |
+|  |  Hairs               |         |  Hairs.Assurance         |  |
+|  |  File Review Engine  |         |  Declaration Gate        |  |
+|  +----------+-----------+         +--------------------------+  |
+|             |                                                   |
+|             v                                                   |
+|  +----------------------+                                       |
+|  |  Hairs.Storage       |                                       |
+|  +----------------------+                                       |
++-----------------------------------------------------------------+
 ```
+
+Arrows point to what a part depends on. The file review engine and the declaration gate are independent of each other. Within the library, only `Hairs.Language.CSharp` uses Roslyn. The CLI also uses it directly, for migration and deterministic verification.
 
 ---
 
@@ -45,10 +48,11 @@ Decouples all review and assurance disk operations from specific editor harnesse
 
 | Type | Path | Purpose |
 |---|---|---|
-| `IHairsStorage` | [IHairsStorage.cs](src/Hairs/Storage/IHairsStorage.cs) | Pure storage contract (read/write/delete/exists). |
+| `IHairsStorage` | [IHairsStorage.cs](src/Hairs/Storage/IHairsStorage.cs) | Pure storage contract (read, write, list, stat, delete, rename). |
 | `FileSystemHairsStorage` | [FileSystemHairsStorage.cs](src/Hairs/Storage/FileSystemHairsStorage.cs) | Physical file system implementation of storage. |
-| `HairsPath` | [HairsPath.cs](src/Hairs/Storage/HairsPath.cs) | Normalized path utility with case-folding support. |
+| `HairsPath` | [HairsPath.cs](src/Hairs/Storage/HairsPath.cs) | Normalizes root-relative paths and rejects ones that leave the root or use a reserved device name. |
 | `StorageResult` | [StorageResult.cs](src/Hairs/Storage/StorageResult.cs) | Safe outcome wrapper for atomic storage operations. |
+| `StorageCapabilities` | [StorageCapabilities.cs](src/Hairs/Storage/StorageCapabilities.cs) | Flags for what a storage provider supports. |
 
 ### 2. File Review Engine (`Hairs`)
 
@@ -65,6 +69,9 @@ Content-addressed verification and note tracking over entire source files.
 | Anchored Notes | [ReviewNote.cs](src/Hairs/ReviewNote.cs) | Structured questions, concerns, todos, and observations. |
 | Note Relocation | [NoteAnchoring.cs](src/Hairs/NoteAnchoring.cs) | Tracks notes across code edits (`Anchored`, `Moved`, `Ambiguous`, `Orphaned`). |
 | Coverage Computation | [ReviewCoverage.cs](src/Hairs/ReviewCoverage.cs) | Computes reviewed, stale, and unreviewed metrics across a tree. |
+| Revision & Reviewer | [IRevisionProvider.cs](src/Hairs/IRevisionProvider.cs), [GitRevisionProvider.cs](src/Hairs/GitRevisionProvider.cs) | Reads the current commit and the reviewer's name from git, for applications that record reviews. |
+
+The CLI reads review records but does not write them, so `NoteAnchoring` and the revision providers are used only by applications that build on the library.
 
 ### 3. Supply Chain Integrity Engine (`Hairs.SupplyChain`)
 
@@ -85,26 +92,35 @@ In-source annotation parsing, state machines, rubric rules, and artifact generat
 |---|---|---|
 | Vocabulary & Constants | [AssuranceVocabulary.cs](src/Hairs/Assurance/AssuranceVocabulary.cs) | Allowed origins, risks, markers (`// Hairs-AI:`, `// Hairs-Human:`). |
 | In-Source Annotation | [AssuranceAnnotation.cs](src/Hairs/Assurance/AssuranceAnnotation.cs) | Strict parser and formatter for machine and human annotation blocks. |
-| Human Decision Line | [AssuranceHumanLine.cs](src/Hairs/Assurance/AssuranceHumanLine.cs) | Parses and validates human reviewer signatures and timestamps. |
-| Assurance State Machine | [AssuranceUnitState.cs](src/Hairs/Assurance/AssuranceUnitState.cs) | Transition logic between `NEW`, `AI_ASSESSED`, `HUMAN_PENDING`, `VERIFIED`, `STALE`. |
+| Human Decision Line | [AssuranceHumanLine.cs](src/Hairs/Assurance/AssuranceHumanLine.cs) | Validates the human line, binds signatures to a fingerprint, and refuses invented approvals. |
+| Assurance State Machine | [AssuranceUnitState.cs](src/Hairs/Assurance/AssuranceUnitState.cs) | Resolves each unit to one of seven states and decides which of them block a release. |
 | Header Banners | [AssuranceBanner.cs](src/Hairs/Assurance/AssuranceBanner.cs) | Formats and validates the 20-dash generated header banner. |
 | Header Manipulation | [AssuranceHeader.cs](src/Hairs/Assurance/AssuranceHeader.cs) | Safely detects, strips, and writes generated top-of-file headers. |
-| Rubric Rules & Validation | [AssuranceRules.cs](src/Hairs/Assurance/AssuranceRules.cs) | Enforces criterion obligations for High/Critical risk units. |
+| Rubric Rules & Validation | [AssuranceRules.cs](src/Hairs/Assurance/AssuranceRules.cs) | Checks the vocabulary, criterion obligations for High/Critical risk units, and type criteria that only repeat a member's. |
 | Component Configuration | [AssuranceComponentConfig.cs](src/Hairs/Assurance/AssuranceComponentConfig.cs) | Parses and validates `hairs.config.json` schema. |
-| Artifact Generation | [AssuranceGenerator.cs](src/Hairs/Assurance/AssuranceGenerator.cs) | Generates `CODE-ASSURANCE.md`, `HUMAN_REVIEW.md`, and `hairs.manifest.json`. |
-| Consistency Checks (J1–J11) | [AssuranceChecks.cs](src/Hairs/Assurance/AssuranceChecks.cs) | Rule validator verifying annotations, headers, manifests, and release gates. |
+| Artifact Generation | [AssuranceGenerator.cs](src/Hairs/Assurance/AssuranceGenerator.cs) | Plans what every generated header and artifact should contain, without touching the disk. |
+| Component Report | [AssuranceComponentReport.cs](src/Hairs/Assurance/AssuranceComponentReport.cs) | Renders `CODE-ASSURANCE.md`. |
+| Human Review Record | [AssuranceHumanReviewRecord.cs](src/Hairs/Assurance/AssuranceHumanReviewRecord.cs) | Renders `HUMAN_REVIEW.md`. |
+| Manifest | [AssuranceManifest.cs](src/Hairs/Assurance/AssuranceManifest.cs) | Renders `hairs.manifest.json` and compares it with the tree (J7). |
+| Report Context | [AssuranceReportContext.cs](src/Hairs/Assurance/AssuranceReportContext.cs) | Component facts and command names shared by the renderers. |
+| Review Claims | [AssuranceReviewClaims.cs](src/Hairs/Assurance/AssuranceReviewClaims.cs) | Finds generated text that claims a review nobody made (J9). |
+| Consistency Checks (J1–J7, J9–J11) | [AssuranceChecks.cs](src/Hairs/Assurance/AssuranceChecks.cs) | Rule validator verifying annotations, headers, manifests, and release gates. |
 | Assessment Insertion | [AssuranceInsertion.cs](src/Hairs/Assurance/AssuranceInsertion.cs) | Idempotent insertion of machine blocks above AST declarations. |
 | Rubric Pruning | [AssurancePruning.cs](src/Hairs/Assurance/AssurancePruning.cs) | Removes obsolete annotations and below-High criteria safely. |
+| Unit Classification | [AssuranceCandidates.cs](src/Hairs/Assurance/AssuranceCandidates.cs) | Decides per unit whether it is exempt, annotated, or open for a new block. |
+| Corpus & Units | [AssuranceCorpus.cs](src/Hairs/Assurance/AssuranceCorpus.cs), [AssuranceUnit.cs](src/Hairs/Assurance/AssuranceUnit.cs), [AssuranceScannedFile.cs](src/Hairs/Assurance/AssuranceScannedFile.cs) | Plain data for covered files, units, scan results and violations, plus the scanner interfaces. |
+| Text Helpers | [AssuranceLines.cs](src/Hairs/Assurance/AssuranceLines.cs), [AssuranceGlob.cs](src/Hairs/Assurance/AssuranceGlob.cs) | A line model that keeps each line's ending, and the glob syntax of `hairs.config.json`. |
+| Document Model | [AssuranceDocument.cs](src/Hairs/Assurance/AssuranceDocument.cs) | One file with its units, for editors that approve or withdraw a decision. Not used by the CLI. |
 
 ### 5. Roslyn C# Language Scanner (`Hairs.Language.CSharp`)
 
-High-performance semantic and AST parsing powered by `Microsoft.CodeAnalysis.CSharp`.
+Syntax-level AST parsing powered by `Microsoft.CodeAnalysis.CSharp`. The scanners do not use a semantic model.
 
 | Concern | Primary Source | Description |
 |---|---|---|
-| AST Scanner | [CSharpAssuranceScanner.cs](src/Hairs/Language/CSharp/CSharpAssuranceScanner.cs) | Extracts C# types, methods, properties, and computes 6-char hex fingerprints. |
+| AST Scanner | [CSharpAssuranceScanner.cs](src/Hairs/Language/CSharp/CSharpAssuranceScanner.cs) | Extracts code units, applies the exemption predicate, and computes 6-char hex fingerprints. |
 | File Scanner | [CSharpAssuranceFileScanner.cs](src/Hairs/Language/CSharp/CSharpAssuranceFileScanner.cs) | Maps tokens, leading trivia, doc comments, and attributes per file. |
-| Component Scanner | [CSharpComponentAssuranceScanner.cs](src/Hairs/Language/CSharp/CSharpComponentAssuranceScanner.cs) | Resolves the nearest `hairs.config.json` for per-project scanning rules. |
+| Component Scanner | [CSharpComponentAssuranceScanner.cs](src/Hairs/Language/CSharp/CSharpComponentAssuranceScanner.cs) | Resolves the nearest `hairs.config.json` for per-project scanning rules, for editors. Not used by the CLI. |
 
 ### 6. Standalone CLI Executable (`Hairs.Cli`)
 
@@ -112,7 +128,7 @@ The command-line interface packed as `hairs`.
 
 | Command / Component | Source | Purpose |
 |---|---|---|
-| Entry Point & Router | [Program.cs](src/Hairs.Cli/Program.cs) | Top-level dispatcher for `coverage`, `check`, `list`, `supply-chain`, `assurance`. |
+| Entry Point & Router | [Program.cs](src/Hairs.Cli/Program.cs) | Top-level dispatcher for `coverage`, `check`, `list`, `supply-chain`, `review wizard`, `assurance`. |
 | Supply Chain Audit | [Program.cs](src/Hairs.Cli/Program.cs) | Implements `hairs supply-chain` audit and CI gate. |
 | Source Inventory | [SourceInventory.cs](src/Hairs.Cli/SourceInventory.cs) | Discovers project sources and collapses nested checkouts. |
 | Coverage Reporting | [ReviewReport.cs](src/Hairs.Cli/ReviewReport.cs) | Renders file review coverage in Markdown and JSON. |
@@ -121,13 +137,32 @@ The command-line interface packed as `hairs`.
 | Safe File I/O | [AssuranceSourceText.cs](src/Hairs.Cli/Assurance/AssuranceSourceText.cs) | Strict UTF-8 and BOM reader/writer with change verification. |
 | Gate Commands | [AssuranceGateCommands.cs](src/Hairs.Cli/Assurance/AssuranceGateCommands.cs) | Implements `assurance generate`, `assurance check`, and `assurance status`. |
 | Prune Command | [AssurancePruneCommand.cs](src/Hairs.Cli/Assurance/AssurancePruneCommand.cs) | Implements `assurance prune`. |
-| CLI Router | [AssuranceCommand.cs](src/Hairs.Cli/Assurance/AssuranceCommand.cs) | Parses command-line options and routes assurance commands. |
+| CLI Router | [AssuranceCommand.cs](src/Hairs.Cli/Assurance/AssuranceCommand.cs) | Parses command-line options, routes assurance commands, and implements `assurance list` and `assurance insert`. |
+| Migration | [AssuranceMigrationCommand.cs](src/Hairs.Cli/Assurance/AssuranceMigrationCommand.cs) | Implements `assurance migrate`. |
+| Assurance JSON | [AssuranceJson.cs](src/Hairs.Cli/Assurance/AssuranceJson.cs) | Reads assessments files and writes the JSON reports. |
+| Wizard: Prepare | [AssuranceWizardCommand.cs](src/Hairs.Cli/Assurance/AssuranceWizardCommand.cs) | Wizard modes, preview, preparation, and the session file. |
+| Wizard: Review | [AssuranceWizardReview.cs](src/Hairs.Cli/Assurance/AssuranceWizardReview.cs) | The interactive loop, decisions, and refreshing changed entries. |
+| Wizard: Finalize | [AssuranceWizardFinalize.cs](src/Hairs.Cli/Assurance/AssuranceWizardFinalize.cs) | Signs verified approvals and runs the gates. |
+
+### 7. Deterministic and P/Invoke Verification (`Hairs.Cli.Assurance`)
+
+Runs inside `assurance check` when `hairs.config.json` names a `verificationPolicy`. It works from local files and never runs the component's build. See the [verification workflow](workflow.md#deterministic-verification).
+
+| Concern | Source | Purpose |
+|---|---|---|
+| Policy & Evidence | [DeterministicVerification.cs](src/Hairs.Cli/Assurance/DeterministicVerification.cs) | Checks the approved fingerprints, compares constants and native declarations, and decides which evidence counts for J11. |
+| Import Check | [Win32PInvoke.cs](src/Hairs.Cli/Assurance/Win32PInvoke.cs) | Compares a `DllImport` with the pinned Windows metadata: library, entry point, calling convention, signature, and marshalling. |
+| Callbacks, Buffers, Handles | [Win32PInvoke.Interop.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Interop.cs) | Function pointers, byte arrays, and `SafeHandle` release methods. |
+| Struct Layout | [Win32PInvoke.Layout.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Layout.cs) | Compiles the covered sources in memory and compares field offsets, packing, and sizes. |
+| Reference Assemblies | [Win32PInvoke.Framework.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Framework.cs) | Finds the reference pack for the selected target framework. |
+| Project Evaluation | [Win32PInvoke.Symbols.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Symbols.cs), [Win32PInvoke.Imports.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Imports.cs), [Win32PInvoke.CompileItems.cs](src/Hairs.Cli/Assurance/Win32PInvoke.CompileItems.cs), [Win32PInvoke.ProjectReferences.cs](src/Hairs.Cli/Assurance/Win32PInvoke.ProjectReferences.cs), [Win32PInvoke.Conditions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Conditions.cs) | Evaluates MSBuild properties, imports, items, references, and conditions without running MSBuild. |
+| Expressions | [Win32PInvoke.PropertyFunctions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.PropertyFunctions.cs), [Win32PInvoke.StringFunctions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.StringFunctions.cs) | MSBuild property functions and string functions. |
 
 ---
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite contains 392 tests running on xUnit v3 In-Process Runner:
+The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 245 test methods, which expand to 586 test cases. 15 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.
@@ -141,9 +176,15 @@ The test suite contains 392 tests running on xUnit v3 In-Process Runner:
 - `AssuranceRulesTests`: Falsification criteria, vocabulary validation, and risk inheritance.
 - `AssuranceConfigTests`: Schema parsing and validation of `hairs.config.json`.
 - `AssuranceGeneratorTests`: Deterministic generation of headers, markdown reports, and manifests.
-- `AssuranceCheckTests`: Complete verification of check rules J1 through J11.
+- `AssuranceCheckTests`: Check rules J1 to J7 and J9 to J11.
 - `AssuranceDocumentTests`: Editor document model, human approval recording, and line preservation.
 - `AssuranceInsertTests`: Idempotent insertion of assessments and CRLF/BOM preservation.
 - `AssurancePruneCommandTests`: Safe pruning of obsolete rubric entries.
 - `AssuranceDiscoveryTests`: Project evaluation, linked file exclusions, and file discovery.
 - `AssuranceGenerateCommandTests`: CLI-level testing of `generate`, `check`, `status`, and GitHub actions formatting.
+- `AssuranceWizardTests`: Preview, preparation and retry, scripted review, invalidated approvals, and finalization.
+- `DeterministicVerificationTests`: Which evidence counts for a release, and which falls back to human review.
+- `Win32PInvokeTests`: Signatures, marshalling, struct layouts, project evaluation, and the pinned Windows metadata.
+- `Win32ProjectEvaluationTests`: Comparison of project evaluation with the installed SDK by running `dotnet msbuild`.
+
+`TemporaryComponent`, `AssuranceFixture` and `AssurancePlanning` are shared helpers. `tests/fixtures/pinned-winmd/` is the component that [`validate-pinned-winmd.ps1`](validate-pinned-winmd.ps1) checks.
