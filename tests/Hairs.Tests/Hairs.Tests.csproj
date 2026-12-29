@@ -27,6 +27,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../fixtures/pinned-winmd/Native.cs" LogicalName="PinnedWinMd.Native.cs" />
+    <EmbeddedResource Include="../fixtures/pinned-winmd/Layouts/Overlapped.cs" LogicalName="PinnedWinMd.Overlapped.cs" />
+    <EmbeddedResource Include="../fixtures/pinned-winmd/Layouts/SecurityAttributes.cs" LogicalName="PinnedWinMd.SecurityAttributes.cs" />
+    <EmbeddedResource Include="../fixtures/pinned-winmd/reference.json" LogicalName="PinnedWinMd.reference.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 

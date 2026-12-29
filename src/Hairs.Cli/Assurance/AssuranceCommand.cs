@@ -40,7 +40,8 @@ internal static partial class AssuranceCommand
     private static readonly string[] InsertFlags = ["--dry-run"];
     private static readonly string[] GenerateOptions = ["--root"];
     private static readonly string[] GenerateFlags = ["--dry-run", "--adopt"];
-    private static readonly string[] CheckOptions = ["--root", "--config", "--json", "--annotation-prefix", "--annotation-limit"];
+    private static readonly string[] CheckOptions =
+        ["--root", "--config", "--configuration", "--platform", "--target-framework", "--json", "--annotation-prefix", "--annotation-limit"];
     private static readonly string[] CheckFlags = ["--release", "--sources-only"];
     private static readonly string[] StatusOptions = ["--root", "--config"];
     private static readonly string[] PruneOptions = ["--root", "--json"];
@@ -447,6 +448,7 @@ internal static partial class AssuranceCommand
           hairs assurance insert --root <dir> --assessments <file.json> [--dry-run] [--json <out>|-]
           hairs assurance generate --root <dir> [--dry-run] [--adopt]
           hairs assurance check  --root <dir> [--config <file>] [--release] [--sources-only] [--json <out>|-]
+                                 [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
                                  [--annotation-prefix <path>] [--annotation-limit <n>]
           hairs assurance status --root <dir> [--config <file>]
           hairs assurance prune  --root <dir> [--dry-run] [--json <out>|-]
@@ -476,6 +478,8 @@ internal static partial class AssuranceCommand
                 --release). --sources-only compares only the covered files and the manifest's
                 arrays, for a component whose own tooling owns the prose. --config reads the
                 configuration from elsewhere, for a component that has none.
+                --configuration, --platform and --target-framework select the build
+                properties used for conditional project references in Win32 layout checks.
                 --annotation-prefix puts a path before every file= (the component's directory,
                 when the workflow runs from a parent); --annotation-limit caps the ::error lines
                 per rule and counts the rest.

@@ -1,0 +1,170 @@
+{
+  "tier": 2,
+  "entries": [
+    {
+      "assembly": "Probe",
+      "file": "Native.cs",
+      "subject": "Probe.Native.CloseHandle(nint)",
+      "locator": "Windows.Win32.Foundation.Apis.CloseHandle",
+      "scope": "win32-pinvoke",
+      "win32": {
+        "metadataType": "Windows.Win32.Foundation.Apis",
+        "metadata": {
+          "version": "71.0.60-preview",
+          "file": "Windows.Win32.winmd",
+          "fingerprint": "sha256:20af70cbd82b2c7e85940bcd88b0ebd05d9b762e71c8f2ad551f157e72ebe3f8"
+        },
+        "entryPoint": "CloseHandle",
+        "documentation": {
+          "setLastError": true,
+          "locator": "CloseHandle.md#-returns",
+          "version": "887907145c7e22dbbfdebe4f20cdaecc123e9bea",
+          "file": "CloseHandle.md",
+          "fingerprint": "sha256:c0cd1b25e7d35a8f4fb020cfba13b9ee5b3643a332e7c1f592b507746e1e794b"
+        }
+      }
+    },
+    {
+      "assembly": "Probe",
+      "file": "Native.cs",
+      "subject": "Probe.Native.CreateFileW(string, uint, uint, SecurityAttributes*, uint, uint, nint)",
+      "locator": "Windows.Win32.Storage.FileSystem.Apis.CreateFileW",
+      "scope": "win32-pinvoke",
+      "win32": {
+        "metadataType": "Windows.Win32.Storage.FileSystem.Apis",
+        "metadata": {
+          "version": "71.0.60-preview",
+          "file": "Windows.Win32.winmd",
+          "fingerprint": "sha256:20af70cbd82b2c7e85940bcd88b0ebd05d9b762e71c8f2ad551f157e72ebe3f8"
+        },
+        "entryPoint": "CreateFileW",
+        "documentation": {
+          "setLastError": true,
+          "locator": "createfilew.md#-returns",
+          "version": "887907145c7e22dbbfdebe4f20cdaecc123e9bea",
+          "file": "createfilew.md",
+          "fingerprint": "sha256:35e9a263e8ed4be43673ae0ac97e1f1a3d262eb7fcd95d483c4b920b9ba9e02d"
+        }
+      }
+    },
+    {
+      "assembly": "Probe",
+      "file": "Native.cs",
+      "subject": "Probe.Native.ReadFile(nint, byte*, uint, uint*, Overlapped*)",
+      "locator": "Windows.Win32.Storage.FileSystem.Apis.ReadFile",
+      "scope": "win32-pinvoke",
+      "win32": {
+        "metadataType": "Windows.Win32.Storage.FileSystem.Apis",
+        "metadata": {
+          "version": "71.0.60-preview",
+          "file": "Windows.Win32.winmd",
+          "fingerprint": "sha256:20af70cbd82b2c7e85940bcd88b0ebd05d9b762e71c8f2ad551f157e72ebe3f8"
+        },
+        "entryPoint": "ReadFile",
+        "documentation": {
+          "setLastError": true,
+          "locator": "readfile.md#-returns",
+          "version": "887907145c7e22dbbfdebe4f20cdaecc123e9bea",
+          "file": "readfile.md",
+          "fingerprint": "sha256:4e87c9ba87389e4057d97aaff584084873df2a9595fd60e38e24d9f7a8263ed2"
+        }
+      }
+    },
+    {
+      "assembly": "Probe",
+      "file": "Native.cs",
+      "subject": "Probe.Native.EnumWindows(delegate* unmanaged[Stdcall]<nint, nint, int>, nint)",
+      "locator": "Windows.Win32.UI.WindowsAndMessaging.Apis.EnumWindows",
+      "scope": "win32-pinvoke",
+      "win32": {
+        "metadataType": "Windows.Win32.UI.WindowsAndMessaging.Apis",
+        "metadata": {
+          "version": "71.0.60-preview",
+          "file": "Windows.Win32.winmd",
+          "fingerprint": "sha256:20af70cbd82b2c7e85940bcd88b0ebd05d9b762e71c8f2ad551f157e72ebe3f8"
+        },
+        "entryPoint": "EnumWindows",
+        "documentation": {
+          "setLastError": true,
+          "locator": "enumwindows.md#-returns",
+          "version": "887907145c7e22dbbfdebe4f20cdaecc123e9bea",
+          "file": "enumwindows.md",
+          "fingerprint": "sha256:bdf844fc7a9a18a995fc67e8ddcb7b6c1e91434554c879c1f10656b56f2aa82c"
+        }
+      }
+    },
+    {
+      "assembly": "Probe",
+      "file": "Native.cs",
+      "subject": "Probe.Native.WriteFile(nint, byte[], uint, uint*, Overlapped*)",
+      "locator": "Windows.Win32.Storage.FileSystem.Apis.WriteFile",
+      "scope": "win32-pinvoke",
+      "win32": {
+        "metadataType": "Windows.Win32.Storage.FileSystem.Apis",
+        "metadata": {
+          "version": "71.0.60-preview",
+          "file": "Windows.Win32.winmd",
+          "fingerprint": "sha256:20af70cbd82b2c7e85940bcd88b0ebd05d9b762e71c8f2ad551f157e72ebe3f8"
+        },
+        "entryPoint": "WriteFile",
+        "documentation": {
+          "setLastError": true,
+          "locator": "writefile.md#-returns",
+          "version": "887907145c7e22dbbfdebe4f20cdaecc123e9bea",
+          "file": "writefile.md",
+          "fingerprint": "sha256:d786dd2341b0737773ff3d1c5b798f3218ae1998c6cc751e42de0e4a31c6446e"
+        }
+      }
+    },
+    {
+      "assembly": "Probe",
+      "file": "Native.cs",
+      "subject": "Probe.Native.FindFirstChangeNotificationW(string, bool, uint)",
+      "locator": "Windows.Win32.Storage.FileSystem.Apis.FindFirstChangeNotificationW",
+      "scope": "win32-pinvoke",
+      "win32": {
+        "metadataType": "Windows.Win32.Storage.FileSystem.Apis",
+        "metadata": {
+          "version": "71.0.60-preview",
+          "file": "Windows.Win32.winmd",
+          "fingerprint": "sha256:20af70cbd82b2c7e85940bcd88b0ebd05d9b762e71c8f2ad551f157e72ebe3f8"
+        },
+        "entryPoint": "FindFirstChangeNotificationW",
+        "documentation": {
+          "setLastError": true,
+          "locator": "findfirstchangenotificationw.md#-returns,-remarks",
+          "version": "887907145c7e22dbbfdebe4f20cdaecc123e9bea",
+          "file": "findfirstchangenotificationw.md",
+          "fingerprint": "sha256:5afa172f6b0b7b533cc98efe83b697486732434573a9df0ed48b2a3f14bd657f",
+          "releaseMethod": "FindCloseChangeNotification"
+        }
+      }
+    },
+    {
+      "assembly": "Probe",
+      "file": "Native.cs",
+      "subject": "Probe.Native.FindCloseChangeNotification(nint)",
+      "locator": "Windows.Win32.Storage.FileSystem.Apis.FindCloseChangeNotification",
+      "scope": "win32-pinvoke",
+      "win32": {
+        "metadataType": "Windows.Win32.Storage.FileSystem.Apis",
+        "metadata": {
+          "version": "71.0.60-preview",
+          "file": "Windows.Win32.winmd",
+          "fingerprint": "sha256:20af70cbd82b2c7e85940bcd88b0ebd05d9b762e71c8f2ad551f157e72ebe3f8"
+        },
+        "entryPoint": "FindCloseChangeNotification",
+        "documentation": {
+          "setLastError": true,
+          "locator": "findclosechangenotification.md#-returns",
+          "version": "887907145c7e22dbbfdebe4f20cdaecc123e9bea",
+          "file": "findclosechangenotification.md",
+          "fingerprint": "sha256:b494a4946444e829ade83f79929e1f60c9bf3bfce0fd194a73df76d3e7f35e2c"
+        }
+      }
+    }
+  ],
+  "schema": 1,
+  "version": "71.0.60-preview",
+  "reference": "Microsoft.Windows.SDK.Win32Metadata"
+}

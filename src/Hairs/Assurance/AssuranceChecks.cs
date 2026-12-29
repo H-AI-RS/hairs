@@ -38,7 +38,10 @@ namespace Hairs.Assurance;
 // Hairs-AI:           Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=9B41C7
 // Hairs-Falsified-If: a default-constructed options value has sources-only on, so a check built without arguments skips comparing the report and the manifest prose
 // Hairs-Human:        PENDING
-public sealed record AssuranceCheckOptions(bool Release = false, bool SourcesOnly = false, IReadOnlySet<string>? AdrRecords = null);
+public sealed record AssuranceCheckOptions(bool Release = false, bool SourcesOnly = false, IReadOnlySet<string>? AdrRecords = null)
+{
+    internal IReadOnlySet<AssuranceCorpusUnit>? DeterministicallyVerified { get; init; }
+}
 
 /// <summary>
 /// The gate: every rule the assurance system asserts over its own tree, run over a plan.
@@ -190,7 +193,7 @@ public static class AssuranceChecks
         violations.AddRange(ReviewClaims(plan, options.SourcesOnly));
 
         if (options.Release)
-            violations.AddRange(Unresolved(plan));
+            violations.AddRange(Unresolved(plan, options.DeterministicallyVerified));
 
         return violations;
     }
@@ -495,7 +498,8 @@ public static class AssuranceChecks
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=74A884
     // Hairs-Falsified-If: with the release option on, a relevant unit left in a state that blocks a release produces no J11 violation
     // Hairs-Human:        PENDING
-    private static IEnumerable<AssuranceViolation> Unresolved(AssurancePlan plan)
+    private static IEnumerable<AssuranceViolation> Unresolved(
+        AssurancePlan plan, IReadOnlySet<AssuranceCorpusUnit>? deterministicallyVerified)
     {
         foreach (AssurancePlannedFile file in plan.Files)
         {
@@ -506,6 +510,9 @@ public static class AssuranceChecks
                     continue;
 
                 AssuranceCorpusUnit at = index < file.Before.Count ? file.Before[index] : after;
+                if (after.State == AssuranceUnitState.HumanPending && deterministicallyVerified?.Contains(at) == true)
+                    continue;
+
                 yield return At("J11", at,
                     $"{at.Where} is {AssuranceStateMachine.Name(after.State)} and its human line reads " +
                     $"'{AssuranceHumanLine.Display(after.Annotation)}'");

@@ -1,0 +1,583 @@
+// SPDX-FileCopyrightText: 2026 HAIRS contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using System.Text.Json.Serialization;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Hairs.Cli.Assurance;
+
+internal sealed partial class Win32PInvoke(string root) : IDisposable
+{
+    private const string Interop = "global::System.Runtime.InteropServices.";
+    private readonly Dictionary<string, (byte[] Bytes, string Fingerprint)> snapshots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MetadataImage> images = new(StringComparer.Ordinal);
+
+    internal sealed record Snapshot(string? File, string? Version, string? Fingerprint);
+    internal sealed record Documentation(string? File, string? Version, string? Fingerprint,
+        string? Locator, bool? SetLastError,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseMethod = null);
+    internal sealed record Reference(Snapshot? Metadata, string? MetadataType, string? EntryPoint,
+        Documentation? Documentation);
+    internal sealed record Property(string Name, string Result, string? Expected, string? Actual);
+    internal sealed record Evidence(string Result, Reference Reference, IReadOnlyList<Property> Properties, string? Problem,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null);
+
+    internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project = null)
+    {
+        var properties = new List<Property>();
+        LayoutInputs? layoutInputs = null;
+        string? layoutProblem = null;
+        try
+        {
+            if (reference.Metadata is not { } metadata || reference.Documentation is not { SetLastError: { } documented } docs ||
+                string.IsNullOrWhiteSpace(reference.MetadataType) || string.IsNullOrWhiteSpace(reference.EntryPoint) ||
+                string.IsNullOrWhiteSpace(docs.Locator))
+                return Incomplete("A metadata type, export and reviewed documentation fact are required.");
+
+            byte[] binary = ReadSnapshot(metadata.File, metadata.Version, metadata.Fingerprint);
+            ReadSnapshot(docs.File, docs.Version, docs.Fingerprint);
+            if (!images.TryGetValue(metadata.File!, out MetadataImage? image))
+            {
+                image = new MetadataImage(binary);
+                images.Add(metadata.File!, image);
+            }
+
+            MetadataReader reader = image.Reader;
+            var matches = image.FindImports(reference.MetadataType, reference.EntryPoint).Take(2).ToArray();
+            if (matches.Length != 1)
+                return new Evidence(matches.Length == 0 ? "incomplete" : "ambiguous", reference, properties,
+                    matches.Length == 0 ? "The export was absent from the pinned metadata type." : "Multiple metadata imports match the export.");
+
+            MethodDefinition native = matches[0];
+            MethodImport import = native.GetImport();
+            bool metadataLastError = import.Attributes.HasFlag(MethodImportAttributes.SetLastError);
+            if (metadataLastError != documented)
+            {
+                properties.Add(new Property("setLastError.referenceAgreement", "incomplete",
+                    BooleanText(documented), BooleanText(metadataLastError)));
+                return Incomplete("The SDK import flag and reviewed documentation fact disagree on SetLastError.");
+            }
+
+            ManagedImport? managed = ReadImport(method);
+            if (managed is null)
+                return Incomplete(project?.References.Problem ??
+                    "The C# declaration is unavailable or uses an unsupported DllImport form or attribute argument.");
+
+            string module = reader.GetString(reader.GetModuleReference(import.Module).Name);
+            Add("library", module, managed.Library, string.Equals(module, managed.Library, StringComparison.OrdinalIgnoreCase));
+            Add("entryPoint", reader.GetString(import.Name), managed.EntryPoint);
+            string? convention = (import.Attributes & MethodImportAttributes.CallingConventionMask) switch
+            {
+                MethodImportAttributes.CallingConventionWinApi or MethodImportAttributes.CallingConventionStdCall => "StdCall",
+                MethodImportAttributes.CallingConventionCDecl => "Cdecl",
+                MethodImportAttributes.CallingConventionThisCall => "ThisCall",
+                MethodImportAttributes.CallingConventionFastCall => "FastCall",
+                _ => null,
+            };
+            Add("callingConvention", convention, managed.Convention);
+            Add("setLastError", BooleanText(documented), BooleanText(managed.SetLastError));
+
+            BlobReader signature = reader.GetBlobReader(native.Signature);
+            SignatureHeader header = signature.ReadSignatureHeader();
+            if (header.Kind != SignatureKind.Method || header.CallingConvention != SignatureCallingConvention.Default ||
+                header.IsGeneric || header.IsInstance)
+                return Incomplete("The metadata signature has an unsupported calling form.");
+
+            int count = signature.ReadCompressedInteger();
+            Add("signature.parameterCount", count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                managed.Parameters.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var nativeParameters = native.GetParameters().Select(reader.GetParameter)
+                .ToLookup(parameter => parameter.SequenceNumber);
+            if (docs.ReleaseMethod is { } reviewedRelease)
+            {
+                string? nativeRelease = ReadReleaseMethod(reader, nativeParameters[0]);
+                properties.Add(new Property("ownership.referenceAgreement", nativeRelease == reviewedRelease ? "passed" : "incomplete",
+                    nativeRelease, reviewedRelease));
+                if (nativeRelease != reviewedRelease)
+                    return Incomplete("The SDK return ownership attribute and reviewed documentation release method disagree.");
+            }
+
+            CompareSlot(image, "return", nativeParameters[0], NativeType(image, ref signature), managed.Return);
+            for (int index = 0; index < count && index < managed.Parameters.Length; index++)
+                CompareSlot(image, FormattableString.Invariant($"parameter[{index}]"), nativeParameters[index + 1],
+                    NativeType(image, ref signature), managed.Parameters[index]);
+
+            string result = properties.Any(property => property.Result == "failed") ? "failed"
+                : properties.Any(property => property.Result == "incomplete") ? "incomplete" : "passed";
+            return new Evidence(result, reference, properties, layoutProblem, layoutInputs);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or BadImageFormatException)
+        {
+            return Incomplete(exception.Message);
+        }
+
+        Evidence Incomplete(string problem) => new("incomplete", reference, properties, problem, layoutInputs);
+
+        void Add(string name, string? expected, string? actual, bool? equal = null) =>
+            properties.Add(new Property(name, expected is null || actual is null ? "incomplete"
+                : (equal ?? expected == actual) ? "passed" : "failed", expected, actual));
+
+        void CompareSlot(MetadataImage image, string name, IEnumerable<Parameter> metadataParameters, string? expected, Slot slot)
+        {
+            string? managedType = slot.Type;
+            bool ownedReturn = name == "return" && expected == "HANDLE" &&
+                reference.Documentation?.ReleaseMethod is not null;
+            if (ownedReturn && managedType is null && slot.Syntax is NameSyntax handleType &&
+                ReadSafeHandleRelease(project, handleType) is { } release)
+            {
+                managedType = "SafeHandle";
+                Add("ownership.release", reference.Documentation!.ReleaseMethod, release);
+            }
+            else if (ownedReturn)
+            {
+                Add("ownership.release", reference.Documentation!.ReleaseMethod,
+                    managedType is "intptr" or "void*" ? "raw handle" : null);
+            }
+
+            int? byteCountIndex = expected == "u1*" && managedType == "u1[]"
+                ? ReadByteCountIndex(image.Reader, metadataParameters) : null;
+            bool structPointer = expected is SecurityAttributesPointer or OverlappedPointer;
+            bool typedPointer = structPointer && slot.Pointee is not null;
+            bool compatible = expected == managedType || byteCountIndex is not null || (ownedReturn && managedType == "SafeHandle") ||
+                (expected, managedType) is ("BOOL", "i4" or "bool") or ("HANDLE", "intptr" or "void*")
+                    or ("PWSTR", "string" or "char*") ||
+                structPointer && (typedPointer || managedType is "void*" or "intptr");
+            Add($"signature.{name}", expected, managedType, compatible);
+            bool output = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.Out));
+            bool documentedInput = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.In));
+            bool rawPointer = managedType?.EndsWith('*') == true || structPointer && managedType == "intptr";
+            string? expectedMarshal = metadataParameters.Any(parameter => !parameter.GetMarshallingDescriptor().IsNil)
+                || (output && !rawPointer) ? null : expected switch
+            {
+                null => null,
+                "BOOL" when managedType == "bool" => "Bool",
+                "PWSTR" when managedType == "string" => documentedInput && !output ? "LPWStr" : null,
+                _ => "blittable",
+            };
+            if (byteCountIndex is { } index)
+            {
+                expectedMarshal = documentedInput && !output ? ByteArrayMarshalling("In", "U1", index) : null;
+            }
+            if (ownedReturn && managedType == "SafeHandle")
+                expectedMarshal = "SafeHandle";
+            Add($"marshalling.{name}", expectedMarshal,
+                ownedReturn && managedType == "SafeHandle" && !slot.HasAttributes ? "SafeHandle" : slot.Marshalling);
+            if (typedPointer)
+            {
+                if (project is not null)
+                {
+                    FrameworkReferences framework = ReferencesFor(project.References.Build.TargetFramework);
+                    layoutInputs = CaptureLayoutInputs(project, framework.Pack);
+                }
+
+                var (nativeLayout, managedLayout) = CompareLayouts(image, expected![..^1], slot.Pointee!, project, out string? problem);
+                layoutProblem ??= problem;
+                Add($"layout.{name}", nativeLayout, managedLayout);
+            }
+        }
+    }
+
+    private byte[] ReadSnapshot(string? path, string? version, string? expected)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(expected))
+            throw new ArgumentException("Each Win32 snapshot requires a path, version and SHA-256 pin.");
+
+        if (!snapshots.TryGetValue(path, out var snapshot))
+        {
+            byte[] bytes = File.ReadAllBytes(DeterministicVerification.LocalSnapshot(root, path));
+            snapshot = (bytes, DeterministicVerification.Fingerprint(bytes));
+            snapshots.Add(path, snapshot);
+        }
+
+        if (!string.Equals(expected, snapshot.Fingerprint, StringComparison.Ordinal))
+            throw new ArgumentException($"Snapshot '{path}' differs from its pin (observed {snapshot.Fingerprint}).");
+
+        return snapshot.Bytes;
+    }
+
+    public void Dispose()
+    {
+        foreach (MetadataImage image in images.Values)
+            image.Dispose();
+        foreach (var (layout, _) in managedLayouts.Values)
+            layout?.Image.Dispose();
+    }
+
+    private sealed class MetadataImage : IDisposable
+    {
+        private readonly PEReader image;
+        private readonly ILookup<string, TypeDefinition> types;
+        private readonly IReadOnlyDictionary<string, MetadataImage>? dependencies;
+        private readonly Dictionary<string, ILookup<string, MethodDefinition>> imports = new(StringComparer.Ordinal);
+
+        internal MetadataImage(byte[] bytes, IReadOnlyDictionary<string, MetadataImage>? dependencies = null)
+        {
+            this.dependencies = dependencies;
+            image = new PEReader(new MemoryStream(bytes, writable: false));
+            try
+            {
+                if (!image.HasMetadata)
+                    throw new BadImageFormatException("The pinned image has no ECMA-335 metadata.");
+
+                Reader = image.GetMetadataReader(MetadataReaderOptions.None);
+                types = Reader.TypeDefinitions.Select(Reader.GetTypeDefinition)
+                    .ToLookup(type => FullName(Reader, type), StringComparer.Ordinal);
+            }
+            catch
+            {
+                image.Dispose();
+                throw;
+            }
+        }
+
+        internal MetadataReader Reader { get; }
+
+        internal (MetadataImage Image, TypeDefinition Type)? ResolveLayoutType(EntityHandle handle, int depth = 0)
+        {
+            if (depth >= 16)
+                return null;
+            if (ResolveLocalType(handle) is { } local)
+                return (this, local);
+            if (handle.Kind != HandleKind.TypeReference || dependencies is null)
+                return null;
+
+            TypeReference reference = Reader.GetTypeReference((TypeReferenceHandle)handle);
+            if (reference.ResolutionScope.Kind == HandleKind.AssemblyReference)
+            {
+                AssemblyReference assembly = Reader.GetAssemblyReference((AssemblyReferenceHandle)reference.ResolutionScope);
+                string assemblyName = Reader.GetString(assembly.Name);
+                string name = Reader.GetString(reference.Name);
+                if (!reference.Namespace.IsNil)
+                    name = Reader.GetString(reference.Namespace) + "." + name;
+                return dependencies.TryGetValue(assemblyName, out MetadataImage? dependency) &&
+                    dependency.FindType(name) is { } definition ? (dependency, definition) : null;
+            }
+
+            if (reference.ResolutionScope.Kind == HandleKind.TypeReference &&
+                ResolveLayoutType(reference.ResolutionScope, depth + 1) is { } enclosing)
+            {
+                string name = FullName(enclosing.Image.Reader, enclosing.Type) + "+" + Reader.GetString(reference.Name);
+                return enclosing.Image.FindType(name) is { } nested ? (enclosing.Image, nested) : null;
+            }
+
+            return null;
+        }
+
+        internal TypeDefinition? ResolveLocalType(EntityHandle handle, int depth = 0)
+        {
+            if (handle.Kind == HandleKind.TypeDefinition)
+                return Reader.GetTypeDefinition((TypeDefinitionHandle)handle);
+
+            if (handle.Kind != HandleKind.TypeReference || depth >= 16)
+                return null;
+
+            TypeReference reference = Reader.GetTypeReference((TypeReferenceHandle)handle);
+            if (reference.ResolutionScope.Kind == HandleKind.TypeReference &&
+                ResolveLocalType(reference.ResolutionScope, depth + 1) is { } enclosing)
+            {
+                TypeDefinition[] nested = enclosing.GetNestedTypes().Select(Reader.GetTypeDefinition)
+                    .Where(type => Reader.StringComparer.Equals(type.Name, Reader.GetString(reference.Name)))
+                    .Take(2).ToArray();
+                return nested.Length == 1 ? nested[0] : null;
+            }
+
+            if (reference.ResolutionScope.Kind != HandleKind.ModuleDefinition || reference.ResolutionScope.IsNil)
+                return null;
+
+            // Published Win32Metadata uses module-scoped TypeRefs for its own typedefs.
+            string name = Reader.GetString(reference.Namespace) + "." + Reader.GetString(reference.Name);
+            TypeDefinition[] matches = types[name].Where(type => !type.IsNested).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
+        }
+
+        internal TypeDefinition? FindType(string fullName)
+        {
+            TypeDefinition[] matches = types[fullName].Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
+        }
+
+        internal IEnumerable<MethodDefinition> FindImports(string typeName, string export)
+        {
+            if (!imports.TryGetValue(typeName, out var byExport))
+            {
+                byExport = types[typeName].SelectMany(type => type.GetMethods())
+                    .Select(Reader.GetMethodDefinition)
+                    .Where(method => (method.Attributes & MethodAttributes.PinvokeImpl) != 0)
+                    .ToLookup(method => Reader.GetString(method.GetImport().Name), StringComparer.Ordinal);
+                imports.Add(typeName, byExport);
+            }
+
+            return byExport[export];
+        }
+
+        public void Dispose() => image.Dispose();
+    }
+
+    private static string FullName(MetadataReader reader, TypeDefinition type) =>
+        type.IsNested ? FullName(reader, reader.GetTypeDefinition(type.GetDeclaringType())) + "+" + reader.GetString(type.Name)
+        : type.Namespace.IsNil ? reader.GetString(type.Name)
+        : reader.GetString(type.Namespace) + "." + reader.GetString(type.Name);
+
+    private static string? NativeType(MetadataImage image, ref BlobReader signature, bool allowCallback = true)
+    {
+        if (signature.RemainingBytes == 0)
+            return null;
+
+        SignatureTypeCode code = signature.ReadSignatureTypeCode();
+        if (code != SignatureTypeCode.TypeHandle)
+        {
+            if (code == SignatureTypeCode.Pointer && signature.RemainingBytes > 0)
+            {
+                SignatureTypeCode pointed = signature.ReadSignatureTypeCode();
+                if (pointed == SignatureTypeCode.TypeHandle)
+                {
+                    if (image.ResolveLocalType(signature.ReadTypeHandle()) is { } pointee &&
+                        IsBasedOn(image.Reader, pointee, "ValueType") &&
+                        FullName(image.Reader, pointee) + "*" is SecurityAttributesPointer or OverlappedPointer)
+                        return FullName(image.Reader, pointee) + "*";
+                    return null;
+                }
+
+                if (pointed == SignatureTypeCode.Char)
+                    return "char*";
+                if (Scalar(pointed) is { } scalarPointer)
+                    return scalarPointer + "*";
+            }
+
+            // Stop decoding after an unsupported type. Its payload may contain more type codes.
+            string? scalar = Scalar(code);
+            if (scalar is null)
+                signature.Offset = signature.Length;
+            return scalar;
+        }
+
+        if (image.ResolveLocalType(signature.ReadTypeHandle()) is not { } type)
+            return null;
+
+        MetadataReader reader = image.Reader;
+        if (IsBasedOn(reader, type, "Enum"))
+            return EnumStorage(reader, type);
+
+        string fullName = FullName(reader, type);
+        if (allowCallback && fullName == "Windows.Win32.UI.WindowsAndMessaging.WNDENUMPROC")
+            return ReadNativeCallback(image, type);
+
+        string? alias = fullName switch
+        {
+            "Windows.Win32.Foundation.BOOL" => "BOOL",
+            "Windows.Win32.Foundation.HANDLE" => "HANDLE",
+            "Windows.Win32.Foundation.HWND" => "HWND",
+            "Windows.Win32.Foundation.LPARAM" => "LPARAM",
+            "Windows.Win32.Foundation.PWSTR" => "PWSTR",
+            _ => null,
+        };
+        if (alias is null || (type.Attributes & TypeAttributes.LayoutMask) != TypeAttributes.SequentialLayout ||
+            !IsBasedOn(reader, type, "ValueType") || !type.GetLayout().IsDefault)
+            return null;
+
+        var fields = type.GetFields().Select(reader.GetFieldDefinition)
+            .Where(field => (field.Attributes & FieldAttributes.Static) == 0).Take(2).ToArray();
+        if (fields.Length != 1)
+            return null;
+
+        BlobReader storage = reader.GetBlobReader(fields[0].Signature);
+        if (storage.ReadSignatureHeader().Kind != SignatureKind.Field)
+            return null;
+
+        SignatureTypeCode underlying = storage.ReadSignatureTypeCode();
+        bool matches = alias switch
+        {
+            "BOOL" => underlying == SignatureTypeCode.Int32,
+            "HANDLE" or "HWND" => underlying == SignatureTypeCode.IntPtr ||
+                (underlying == SignatureTypeCode.Pointer && storage.ReadSignatureTypeCode() == SignatureTypeCode.Void),
+            "LPARAM" => underlying == SignatureTypeCode.IntPtr,
+            "PWSTR" => underlying == SignatureTypeCode.Pointer && storage.ReadSignatureTypeCode() == SignatureTypeCode.Char,
+            _ => false,
+        };
+        if (!matches || storage.RemainingBytes != 0)
+            return null;
+        return alias is "HWND" or "LPARAM" ? "intptr" : alias;
+    }
+
+    private static bool IsBasedOn(MetadataReader reader, TypeDefinition type, string name)
+    {
+        if (type.BaseType.Kind != HandleKind.TypeReference)
+            return false;
+
+        TypeReference reference = reader.GetTypeReference((TypeReferenceHandle)type.BaseType);
+        return reader.StringComparer.Equals(reference.Namespace, "System") &&
+            reader.StringComparer.Equals(reference.Name, name);
+    }
+
+    private static string? EnumStorage(MetadataReader reader, TypeDefinition type)
+    {
+        var storage = type.GetFields().Select(reader.GetFieldDefinition)
+            .Where(field => !field.Attributes.HasFlag(FieldAttributes.Static)).Take(2).ToArray();
+        if (storage.Length != 1 || !reader.StringComparer.Equals(storage[0].Name, "value__") ||
+            !storage[0].Attributes.HasFlag(FieldAttributes.RTSpecialName))
+            return null;
+
+        BlobReader signature = reader.GetBlobReader(storage[0].Signature);
+        if (signature.ReadSignatureHeader().Kind != SignatureKind.Field)
+            return null;
+
+        string? typeCode = Scalar(signature.ReadSignatureTypeCode());
+        return signature.RemainingBytes == 0 && typeCode is "i1" or "u1" or "i2" or "u2" or "i4" or "u4" or "i8" or "u8"
+            ? typeCode : null;
+    }
+
+    private static string? Scalar(SignatureTypeCode code) => code switch
+    {
+        SignatureTypeCode.Void => "void",
+        SignatureTypeCode.SByte => "i1",
+        SignatureTypeCode.Byte => "u1",
+        SignatureTypeCode.Int16 => "i2",
+        SignatureTypeCode.UInt16 => "u2",
+        SignatureTypeCode.Int32 => "i4",
+        SignatureTypeCode.UInt32 => "u4",
+        SignatureTypeCode.Int64 => "i8",
+        SignatureTypeCode.UInt64 => "u8",
+        SignatureTypeCode.IntPtr => "intptr",
+        SignatureTypeCode.UIntPtr => "uintptr",
+        SignatureTypeCode.Single => "r4",
+        SignatureTypeCode.Double => "r8",
+        _ => null,
+    };
+
+    private sealed record Slot(string? Type, string? Marshalling, TypeSyntax? Pointee = null,
+        TypeSyntax? Syntax = null, bool HasAttributes = false);
+    private sealed record ManagedImport(string Library, string EntryPoint, string Convention,
+        bool SetLastError, Slot Return, Slot[] Parameters);
+
+    private static ManagedImport? ReadImport(MethodDeclarationSyntax? method)
+    {
+        if (method is not { Body: null, ExpressionBody: null, TypeParameterList: null } ||
+            !method.Modifiers.Any(SyntaxKind.StaticKeyword) || !method.Modifiers.Any(SyntaxKind.ExternKeyword))
+            return null;
+
+        var imports = method.AttributeLists.Where(list => list.Target is null)
+            .SelectMany(list => list.Attributes).ToArray();
+        if (imports is not [var attribute] || !AttributeName(attribute, "DllImport") ||
+            attribute.ArgumentList?.Arguments is not { Count: > 0 } arguments ||
+            arguments[0] is not { NameEquals: null, NameColon: null } ||
+            arguments[0].Expression is not LiteralExpressionSyntax library || !library.IsKind(SyntaxKind.StringLiteralExpression))
+            return null;
+
+        string entryPoint = method.Identifier.ValueText;
+        string convention = "StdCall";
+        bool lastError = false;
+        var options = new HashSet<string>(StringComparer.Ordinal);
+        foreach (AttributeArgumentSyntax argument in arguments.Skip(1))
+        {
+            if (argument.NameEquals?.Name.Identifier.ValueText is not { } name || !options.Add(name))
+                return null;
+
+            switch (name, argument.Expression)
+            {
+                case ("EntryPoint", LiteralExpressionSyntax text) when text.IsKind(SyntaxKind.StringLiteralExpression):
+                    entryPoint = text.Token.ValueText;
+                    break;
+                case ("CallingConvention", var value) when EnumMember(value, "CallingConvention") is
+                    "Winapi" or "StdCall" or "Cdecl" or "ThisCall" or "FastCall":
+                    convention = EnumMember(value, "CallingConvention")!;
+                    if (convention == "Winapi")
+                        convention = "StdCall";
+                    break;
+                case ("SetLastError", var value) when IsBoolean(value):
+                    lastError = value.IsKind(SyntaxKind.TrueLiteralExpression);
+                    break;
+                case ("ExactSpelling", var value) when IsBoolean(value):
+                case ("PreserveSig", var value2) when value2.IsKind(SyntaxKind.TrueLiteralExpression):
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        var returns = method.AttributeLists.Where(list => list.Target?.Identifier.ValueText == "return");
+        if (method.AttributeLists.Any(list => list.Target is not null && list.Target.Identifier.ValueText != "return"))
+            return null;
+
+        return new ManagedImport(library.Token.ValueText, entryPoint, convention, lastError,
+            ReadSlot(method.ReturnType, returns),
+            method.ParameterList.Parameters.Select(parameter =>
+                parameter.Modifiers.Count == 0 && parameter.Default is null
+                    ? ReadSlot(parameter.Type, parameter.AttributeLists)
+                    : new Slot(null, null)).ToArray());
+    }
+
+    private static Slot ReadSlot(TypeSyntax? type, IEnumerable<AttributeListSyntax> lists)
+    {
+        string? scalar = type switch
+        {
+            FunctionPointerTypeSyntax callback => ReadManagedCallback(callback),
+            ArrayTypeSyntax { ElementType: PredefinedTypeSyntax element, RankSpecifiers: [var rank] }
+                when element.Keyword.IsKind(SyntaxKind.ByteKeyword) && rank.Rank == 1 => "u1[]",
+            PointerTypeSyntax pointer when pointer.ElementType.IsKind(SyntaxKind.PredefinedType) &&
+                pointer.ElementType.ToString() == "char" => "char*",
+            PointerTypeSyntax pointer when Scalar(pointer.ElementType) is { } pointed and not ("bool" or "string") => pointed + "*",
+            _ => Scalar(type),
+        };
+        var attributes = lists.SelectMany(list => list.Attributes).ToArray();
+        TypeSyntax? pointee = null;
+        if (scalar is null && type is PointerTypeSyntax { ElementType: NameSyntax named })
+        {
+            scalar = named.WithoutTrivia().ToString() + "*";
+            pointee = named;
+        }
+
+        string? marshalling = attributes switch
+        {
+            [] when scalar is not null and not ("bool" or "string") => "blittable",
+            [var attribute] when AttributeName(attribute, "MarshalAs") &&
+                attribute.ArgumentList?.Arguments is [{ NameEquals: null, NameColon: null } argument] =>
+                EnumMember(argument.Expression, "UnmanagedType"),
+            _ => null,
+        };
+        if (scalar == "u1[]")
+            marshalling = ReadByteArrayMarshalling(attributes);
+        return new Slot(scalar, marshalling, pointee, type, attributes.Length != 0);
+    }
+
+    private static string? Scalar(TypeSyntax? type) => type?.WithoutTrivia().ToString() switch
+    {
+        "void" => "void",
+        "bool" => "bool",
+        "string" => "string",
+        "sbyte" => "i1",
+        "byte" => "u1",
+        "short" => "i2",
+        "ushort" => "u2",
+        "int" => "i4",
+        "uint" => "u4",
+        "long" => "i8",
+        "ulong" => "u8",
+        "nint" or "global::System.IntPtr" => "intptr",
+        "nuint" or "global::System.UIntPtr" => "uintptr",
+        "float" => "r4",
+        "double" => "r8",
+        _ => null,
+    };
+
+    private static bool AttributeName(AttributeSyntax attribute, string name) =>
+        attribute.Name.WithoutTrivia().ToString() is { } actual &&
+        (actual == Interop + name || actual == Interop + name + "Attribute");
+
+    private static string? EnumMember(ExpressionSyntax value, string type) =>
+        value is MemberAccessExpressionSyntax member && member.Expression.WithoutTrivia().ToString() == Interop + type
+            ? member.Name.Identifier.ValueText : null;
+
+    private static bool IsBoolean(ExpressionSyntax value) =>
+        value.IsKind(SyntaxKind.TrueLiteralExpression) || value.IsKind(SyntaxKind.FalseLiteralExpression);
+
+    private static string BooleanText(bool value) => value ? "true" : "false";
+}

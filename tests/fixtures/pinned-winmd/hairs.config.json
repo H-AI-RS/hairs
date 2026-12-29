@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "projects": ["Probe.csproj", "Layouts/Layouts.csproj"],
+  "verificationPolicy": "verification.json",
+  "spdx": {
+    "copyright": ["2026 HAIRS contributors"],
+    "license": "Apache-2.0"
+  }
+}

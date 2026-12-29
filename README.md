@@ -28,6 +28,7 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 - **Dual-Layer Assurance:**
   - **File Review Engine:** Content-addressed file freshness with normalized SHA-256 hashes (`sha256-nlf:`), structured reviewer decisions, and anchored review notes.
   - **Declaration Assurance Gate:** In-source code annotations (`// Hairs-AI:`, `// Hairs-Human:`, `// Hairs-Falsified-If:`) with Roslyn-driven structural fingerprinting, state machines, and release verification gates.
+  - **Deterministic Verification:** Opt-in release evidence for supported declaration properties using human-approved, fingerprinted rules and references. [Setup and supported scopes](workflow.md#deterministic-verification)
 - **Strict Verification Standards:** Built with `LangVersion=latest`, `Nullable=enable`, and `TreatWarningsAsErrors=true`.
 
 ---

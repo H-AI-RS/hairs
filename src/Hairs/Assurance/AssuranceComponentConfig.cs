@@ -101,6 +101,7 @@ public sealed record AssuranceComponentConfig
     public IReadOnlyList<string> ClosedToEscapeHatch { get; init; } = [];
     public string AdrDirectory { get; init; } = "docs/adr";
     public string? RegenerateCommand { get; init; }
+    public string? VerificationPolicy { get; init; }
     public IReadOnlyList<string>? ManifestComment { get; init; }
 
     public AssuranceSpdx? SpdxFor(string relativePath)
@@ -282,6 +283,10 @@ public sealed record AssuranceComponentConfig
 
                     case "regenerateCommand":
                         config = config with { RegenerateCommand = SingleLine(value, path) };
+                        break;
+
+                    case "verificationPolicy":
+                        config = config with { VerificationPolicy = RelativePath(value, path) };
                         break;
 
                     case "manifestComment":

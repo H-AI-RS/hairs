@@ -1,0 +1,449 @@
+// SPDX-FileCopyrightText: 2026 HAIRS contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Xml;
+using System.Xml.Linq;
+using Hairs.Language.CSharp;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Hairs.Cli.Assurance;
+
+internal sealed partial class Win32PInvoke
+{
+    private const string SecurityAttributesPointer = "Windows.Win32.Security.SECURITY_ATTRIBUTES*";
+    private const string OverlappedPointer = "Windows.Win32.System.IO.OVERLAPPED*";
+    private readonly Dictionary<LayoutProject, (ManagedLayout? Layout, string? Problem)> managedLayouts = [];
+    private sealed record ManagedLayout(string Project, CSharpCompilation Compilation, MetadataImage Image,
+        IReadOnlyList<ManagedLayout> Dependencies)
+    {
+        internal string Name => Compilation.AssemblyName!;
+    }
+
+    internal sealed record LayoutSource(string File, string Fingerprint);
+    internal readonly record struct BuildSelection(string? Configuration, string? Platform, string? TargetFramework,
+        string? GlobalProperties = null, string? RemovedProperties = null);
+
+    internal sealed record LayoutInputs(string Project, IReadOnlyList<LayoutSource> Sources, string Culture,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProjectFingerprint = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<LayoutInputs>? ProjectReferences = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Configuration = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Platform = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetFramework = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FrameworkPackEvidence? FrameworkPack = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreprocessorSymbols = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<LayoutSource>? SymbolImports = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? GlobalPropertiesFingerprint = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RemovedGlobalProperties = null);
+
+    internal sealed record LayoutReferences(string? ProjectFingerprint, IReadOnlyList<LayoutProject> Projects, bool Supported,
+        BuildSelection Build = default, IReadOnlyList<string>? Symbols = null, string? SymbolProblem = null,
+        IReadOnlyList<LayoutSource>? SymbolImports = null, IReadOnlySet<string>? CompileFiles = null,
+        string? CompileProblem = null, string? ReferenceProblem = null)
+    {
+        internal string Culture { get; init; } = "";
+        internal string? Problem => SymbolProblem ?? CompileProblem ?? ReferenceProblem;
+    }
+
+    internal sealed class LayoutProject(string path, IEnumerable<(string Path, string? Text, bool Usable)> files)
+    {
+        private readonly Dictionary<string, (string? Text, bool Usable)> sources = files
+            .OrderBy(file => file.Path, StringComparer.Ordinal)
+            .ToDictionary(file => file.Path, file => (file.Text, file.Usable), StringComparer.Ordinal);
+        private readonly Dictionary<string, SyntaxTree> trees = new(StringComparer.Ordinal);
+        private LayoutInputs? inputs;
+        private LayoutReferences? references;
+
+        internal string Path => path;
+        internal IEnumerable<string> Paths => sources.Keys;
+        internal LayoutProject NewInstance() => new(path,
+            sources.Select(item => (item.Key, item.Value.Text, item.Value.Usable)));
+        internal Func<LayoutReferences>? ResolveReferences { private get; set; }
+        internal LayoutReferences References => references ??= EvaluateReferences();
+
+        private LayoutReferences EvaluateReferences()
+        {
+            string culture = CultureInfo.CurrentCulture.Name;
+            LayoutReferences evaluated = ResolveReferences?.Invoke() ?? new(null, [], true);
+            return evaluated with { Culture = culture };
+        }
+        private IEnumerable<string> SelectedPaths => Paths.Where(IsSelected);
+
+        internal LayoutInputs Inputs => inputs ??= new(path,
+            [.. SelectedPaths.Where(file => sources[file].Text is not null).Select(file => new LayoutSource(file,
+                DeterministicVerification.Fingerprint(Encoding.UTF8.GetBytes(sources[file].Text!))))],
+            References.Culture, References.ProjectFingerprint, Configuration: References.Build.Configuration, Platform: References.Build.Platform,
+            TargetFramework: References.Build.TargetFramework, PreprocessorSymbols: References.Symbols,
+            SymbolImports: References.SymbolImports,
+            GlobalPropertiesFingerprint: References.Build.GlobalProperties is { } globals
+                ? DeterministicVerification.Fingerprint(Encoding.UTF8.GetBytes(globals)) : null,
+            RemovedGlobalProperties: References.Build.RemovedProperties?.Split(';'));
+
+        internal SyntaxTree? TreeFor(string file)
+        {
+            if (!sources.TryGetValue(file, out var source) || source.Text is null ||
+                References.SymbolProblem is not null || !IsSelected(file))
+                return null;
+
+            if (!trees.TryGetValue(file, out SyntaxTree? tree))
+            {
+                tree = CSharpSyntaxTree.ParseText(source.Text, CSharpAssuranceScanner.OptionsFor(References.Symbols ?? []), path: file);
+                trees.Add(file, tree);
+            }
+
+            return tree;
+        }
+
+        internal IEnumerable<SyntaxTree>? CompilationTrees() => References.SymbolProblem is null &&
+            References.CompileProblem is null && SelectedPaths.All(file => sources[file] is { Text: not null, Usable: true })
+            ? SelectedPaths.Select(file => TreeFor(file)!)
+            : null;
+
+        private bool IsSelected(string file) => References.CompileProblem is null &&
+            (References.CompileFiles is null || References.CompileFiles.Contains(file));
+    }
+
+    internal sealed class LayoutProjectGraph(string root, IReadOnlyDictionary<string, LayoutProject> projects)
+    {
+        private readonly Dictionary<(string Path, BuildSelection Build, bool CheckFramework), LayoutProject> instances = [];
+
+        internal LayoutProject? Resolve(string path, BuildSelection build, bool checkFramework = false)
+        {
+            if (!projects.TryGetValue(path, out LayoutProject? template))
+                return null;
+
+            var key = (template.Path, build, checkFramework);
+            if (!instances.TryGetValue(key, out LayoutProject? instance))
+            {
+                instance = template.NewInstance();
+                instance.ResolveReferences = () => ReadLayoutReferences(root, instance, this, build, checkFramework);
+                instances.Add(key, instance);
+            }
+
+            return instance;
+        }
+    }
+
+    private static LayoutReferences ReadLayoutReferences(string root, LayoutProject project,
+        LayoutProjectGraph graph, BuildSelection build, bool checkFramework)
+    {
+        var references = new List<LayoutProject>();
+        string? fingerprint = null;
+        IReadOnlyList<string>? symbols = null;
+        string? symbolProblem = null;
+        IReadOnlySet<string>? compileFiles = null;
+        string? compileProblem = null;
+        string? referenceProblem = null;
+        BuildSelection effectiveBuild = build;
+        var symbolImports = new List<LayoutSource>();
+        try
+        {
+            string full = Path.GetFullPath(DeterministicVerification.LocalSnapshot(root, project.Path));
+            byte[] bytes = File.ReadAllBytes(full);
+            fingerprint = DeterministicVerification.Fingerprint(bytes);
+            using var stream = new MemoryStream(bytes, writable: false);
+            XDocument document = XDocument.Load(stream);
+            ProjectInputs? inputs = ReadProjectInputs(document, root, full, build, symbolImports, project.Paths, checkFramework, out string? inputProblem);
+            if (inputs is null)
+            {
+                symbolProblem = inputProblem ?? $"The supported preprocessor properties in '{project.Path}' could not be evaluated.";
+                return Result(false);
+            }
+
+            symbols = inputs.Symbols;
+            effectiveBuild = inputs.EffectiveBuild;
+            compileFiles = inputs.CompileFiles;
+            compileProblem = inputs.CompileProblem;
+            referenceProblem = inputs.ReferenceProblem;
+            if (inputs.ProjectReferences is null)
+                return Result(false);
+            var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            if (inputs.ProjectReferences.GroupBy(reference => reference.Path, pathComparer)
+                .FirstOrDefault(group => group.Count(reference => !reference.CheckFramework) > 1) is { } conflict)
+            {
+                referenceProblem = $"ProjectReference in '{project.Path}' selects conflicting builds of '{conflict.Key}'.";
+                return Result(false);
+            }
+            foreach (LayoutReference reference in inputs.ProjectReferences)
+            {
+                if (graph.Resolve(reference.Path, reference.Build, reference.CheckFramework) is not { } dependency)
+                {
+                    referenceProblem = $"ProjectReference in '{project.Path}' selects '{reference.Path}', an uncaptured project.";
+                    return Result(false);
+                }
+                references.Add(dependency);
+            }
+
+            return Result(true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or XmlException)
+        {
+            symbolProblem = $"The preprocessor properties in '{project.Path}' could not be read.";
+            return Result(false);
+        }
+
+        LayoutReferences Result(bool supported) => new(fingerprint, references, supported, effectiveBuild, symbols, symbolProblem,
+            symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem);
+    }
+
+    internal static bool IsBuildSelectionName(string value) =>
+        value.Length != 0 && value == value.Trim() &&
+        value.All(character => char.IsAsciiLetterOrDigit(character) || character is ' ' or '-' or '_' or '.');
+
+    private LayoutInputs CaptureLayoutInputs(LayoutProject project, FrameworkPackEvidence? pack)
+    {
+        var visited = new HashSet<LayoutProject> { project };
+        var activePaths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var dependencies = new List<LayoutInputs>();
+        Visit(project);
+        return project.Inputs with { ProjectReferences = dependencies.Count == 0 ? null : dependencies, FrameworkPack = pack };
+
+        void Visit(LayoutProject current)
+        {
+            if (!activePaths.Add(current.Path))
+                return;
+
+            foreach (LayoutProject reference in current.References.Projects)
+            {
+                if (!visited.Add(reference))
+                    continue;
+                dependencies.Add(reference.Inputs with
+                {
+                    FrameworkPack = ReferencesFor(reference.References.Build.TargetFramework).Pack,
+                });
+                Visit(reference);
+            }
+            activePaths.Remove(current.Path);
+        }
+    }
+
+    private (string? Expected, string? Actual) CompareLayouts(MetadataImage native, string nativeType,
+        TypeSyntax managedType, LayoutProject? project, out string? problem)
+    {
+        problem = project?.References.Problem;
+        // The importing project's platform determines the process ABI for
+        // both sides, even when a reference uses a different build platform.
+        int pointerSize = project?.References.Build.Platform?.ToUpperInvariant() switch
+        {
+            "X86" => 4,
+            "X64" or "ARM64" => 8,
+            _ => 0
+        };
+        string? expected = native.FindType(nativeType) is { } definition
+            ? Layout(native, definition, pointerSize)?.Description : null;
+        SyntaxTree tree = managedType.SyntaxTree;
+        if (project is null || project.TreeFor(tree.FilePath) != tree)
+            return (expected, null);
+
+        ManagedLayout? managed = CompileLayout(project,
+            new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal), out problem);
+        string? actual = null;
+        if (managed?.Compilation.GetSemanticModel(tree).GetTypeInfo(managedType).Type is INamedTypeSymbol symbol)
+        {
+            MetadataImage? owner = symbol.ContainingAssembly?.Name == managed.Name ? managed.Image
+                : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
+            if (owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
+                actual = Layout(owner, definitionInOwner, pointerSize)?.Description;
+        }
+
+        return (expected, actual);
+    }
+
+    // Emit only captured sources from this project. Do not load the assembly, execute
+    // source generators, or run the component's build.
+    private ManagedLayout? CompileLayout(LayoutProject project, HashSet<string> activePaths, out string? problem)
+    {
+        if (activePaths.Contains(project.Path))
+        {
+            problem = $"ProjectReference cycle reaches '{project.Path}'.";
+            return null;
+        }
+        if (managedLayouts.TryGetValue(project, out var cached))
+        {
+            problem = cached.Problem;
+            return cached.Layout;
+        }
+
+        activePaths.Add(project.Path);
+        try
+        {
+            ManagedLayout? layout = CompileProject(project, activePaths, out problem);
+            managedLayouts[project] = (layout, problem);
+            return layout;
+        }
+        finally
+        {
+            activePaths.Remove(project.Path);
+        }
+    }
+
+    private ManagedLayout? CompileProject(LayoutProject project, HashSet<string> activePaths, out string? problem)
+    {
+        problem = project.References.Problem;
+        if (!project.References.Supported || project.CompilationTrees() is not { } trees)
+        {
+            problem ??= $"Layout compilation inputs for '{project.Path}' are unavailable.";
+            return null;
+        }
+
+        var dependencies = new List<ManagedLayout>();
+        foreach (LayoutProject reference in project.References.Projects)
+        {
+            if (CompileLayout(reference, activePaths, out problem) is not { } dependency)
+                return null;
+            dependencies.Add(dependency);
+            dependencies.AddRange(dependency.Dependencies);
+        }
+
+        ManagedLayout[] distinct = [.. dependencies.DistinctBy(dependency => dependency.Name)];
+        if (distinct.GroupBy(dependency => dependency.Project, StringComparer.Ordinal)
+            .FirstOrDefault(group => group.Count() > 1) is { } conflict)
+        {
+            problem = $"ProjectReference graph for '{project.Path}' selects conflicting builds of '{conflict.Key}'.";
+            return null;
+        }
+
+        string identity = JsonSerializer.Serialize(new { project.Path, project.References.Build });
+        string name = "HairsLayout_" + DeterministicVerification.Fingerprint(Encoding.UTF8.GetBytes(identity))[7..];
+        FrameworkReferences framework = ReferencesFor(project.References.Build.TargetFramework);
+        if (framework.Assemblies is null)
+        {
+            problem = $"Project '{project.Path}': {framework.Problem}";
+            return null;
+        }
+
+        var compilation = CSharpCompilation.Create(name, trees,
+            [.. framework.Assemblies,
+                .. distinct.Select(dependency => dependency.Compilation.ToMetadataReference())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        using var buffer = new MemoryStream();
+        if (!compilation.Emit(buffer).Success)
+            return null;
+
+        var image = new MetadataImage(buffer.ToArray(), distinct.ToDictionary(dependency => dependency.Name,
+            dependency => dependency.Image, StringComparer.Ordinal));
+        return new ManagedLayout(project.Path, compilation, image, distinct);
+    }
+
+    private static string MetadataName(INamedTypeSymbol type) =>
+        type.ContainingType is { } enclosing ? MetadataName(enclosing) + "+" + type.MetadataName
+        : type.ContainingNamespace.IsGlobalNamespace ? type.MetadataName
+        : type.ContainingNamespace.ToDisplayString() + "." + type.MetadataName;
+
+    // Comparing a recursive storage description checks the same ordering,
+    // packing, explicit offsets and declared sizes for both pointer widths.
+    private sealed record LayoutStorage(string Description, long Size, int Alignment);
+
+    private static LayoutStorage? Layout(MetadataImage image, TypeDefinition type, int pointerSize, int depth = 0)
+    {
+        MetadataReader reader = image.Reader;
+        TypeAttributes kind = type.Attributes & TypeAttributes.LayoutMask;
+        if (depth >= 16 || !IsBasedOn(reader, type, "ValueType") || type.GetGenericParameters().Count != 0 ||
+            kind is not (TypeAttributes.SequentialLayout or TypeAttributes.ExplicitLayout))
+            return null;
+
+        TypeLayout layout = type.GetLayout();
+        int packing = layout.PackingSize == 0 ? 8 : layout.PackingSize;
+        var fields = new List<string>();
+        long extent = 0;
+        int alignment = 1;
+        foreach (FieldDefinitionHandle handle in type.GetFields())
+        {
+            FieldDefinition field = reader.GetFieldDefinition(handle);
+            if (field.Attributes.HasFlag(FieldAttributes.Static))
+                continue;
+
+            if (!field.GetMarshallingDescriptor().IsNil)
+                return null;
+
+            BlobReader signature = reader.GetBlobReader(field.Signature);
+            if (signature.ReadSignatureHeader().Kind != SignatureKind.Field)
+                return null;
+
+            LayoutStorage? storage = FieldStorage(image, ref signature, pointerSize, depth);
+            if (storage is null || signature.RemainingBytes != 0)
+                return null;
+
+            bool explicitLayout = kind == TypeAttributes.ExplicitLayout;
+            int fieldAlignment = Math.Min(packing, storage.Alignment);
+            long offset = explicitLayout ? field.GetOffset() : Align(extent, fieldAlignment);
+            if (offset < 0)
+                return null;
+
+            alignment = Math.Max(alignment, fieldAlignment);
+            extent = Math.Max(extent, offset + storage.Size);
+            fields.Add(explicitLayout || pointerSize != 0
+                ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);
+        }
+
+        if (fields.Count == 0)
+            return null;
+
+        // These SDK typedefs are sequential, default-packed single-field
+        // value types. Compare their storage to the managed scalar projection.
+        string name = FullName(reader, type);
+        if (kind == TypeAttributes.SequentialLayout && layout.IsDefault &&
+            fields.Count == 1)
+        {
+            if (name == "Windows.Win32.Foundation.BOOL" && fields[0] == (pointerSize == 0 ? "i4" : "0:i4"))
+                return new("i4", 4, 4);
+            if (name == "Windows.Win32.Foundation.HANDLE" &&
+                fields[0] == (pointerSize == 0 ? "pointer-sized" : "0:pointer-sized"))
+                return PointerStorage(pointerSize);
+        }
+
+        if (kind == TypeAttributes.ExplicitLayout)
+            fields.Sort(StringComparer.Ordinal);
+
+        string layoutName = kind == TypeAttributes.ExplicitLayout ? "explicit" : "sequential";
+        long size = layout.Size == 0 ? Align(extent, alignment) : Math.Max(layout.Size, extent);
+        string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
+        string description = FormattableString.Invariant(
+            $"{layoutName}(pack={packing}, size={layout.Size}{dimensions})[{string.Join(", ", fields)}]");
+        return new LayoutStorage(description, size, alignment);
+    }
+
+    private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;
+
+    private static LayoutStorage PointerStorage(int pointerSize) => new("pointer-sized", pointerSize, Math.Max(1, pointerSize));
+
+    private static LayoutStorage? FieldStorage(MetadataImage image, ref BlobReader signature, int pointerSize, int depth)
+    {
+        SignatureTypeCode code = signature.ReadSignatureTypeCode();
+        if (code == SignatureTypeCode.Pointer)
+        {
+            SignatureTypeCode pointed = signature.ReadSignatureTypeCode();
+            if (pointed == SignatureTypeCode.TypeHandle)
+                return signature.ReadTypeHandle().IsNil ? null : PointerStorage(pointerSize);
+            return pointed == SignatureTypeCode.Char || Scalar(pointed) is not null ? PointerStorage(pointerSize) : null;
+        }
+
+        if (code is SignatureTypeCode.IntPtr or SignatureTypeCode.UIntPtr)
+            return PointerStorage(pointerSize);
+
+        if (code == SignatureTypeCode.TypeHandle)
+            return image.ResolveLayoutType(signature.ReadTypeHandle()) is { } nested
+                ? Layout(nested.Image, nested.Type, pointerSize, depth + 1) : null;
+
+        int size = code switch
+        {
+            SignatureTypeCode.SByte or SignatureTypeCode.Byte => 1,
+            SignatureTypeCode.Int16 or SignatureTypeCode.UInt16 => 2,
+            SignatureTypeCode.Int32 or SignatureTypeCode.UInt32 or SignatureTypeCode.Single => 4,
+            SignatureTypeCode.Int64 or SignatureTypeCode.UInt64 or SignatureTypeCode.Double => 8,
+            _ => 0
+        };
+        return size == 0 ? null : new LayoutStorage(Scalar(code)!, size, size);
+    }
+}

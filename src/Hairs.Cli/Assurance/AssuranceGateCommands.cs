@@ -117,6 +117,16 @@ internal static partial class AssuranceCommand
     {
         string root = RootOf(options);
         string? jsonPath = options.Value("--json");
+        string? configuration = options.Value("--configuration");
+        if (configuration is not null && !Win32PInvoke.IsBuildSelectionName(configuration))
+            throw new UsageException("--configuration needs a build configuration name such as Debug or Release");
+        string? platform = options.Value("--platform");
+        if (platform is not null && !Win32PInvoke.IsBuildSelectionName(platform))
+            throw new UsageException("--platform needs a build platform name such as x64 or AnyCPU");
+        string? targetFramework = options.Value("--target-framework");
+        if (targetFramework is not null && !Win32PInvoke.IsBuildSelectionName(targetFramework))
+            throw new UsageException("--target-framework needs a target framework moniker such as net10.0");
+
         PrepareOut(jsonPath);
 
         string? prefix = options.Value("--annotation-prefix");
@@ -137,13 +147,41 @@ internal static partial class AssuranceCommand
 
         bool release = options.Has("--release");
         bool sourcesOnly = options.Has("--sources-only");
+        DeterministicVerification? verification = config.VerificationPolicy is { } policy
+            ? DeterministicVerification.Run(root, policy, plan, loaded.Set, new(configuration, platform, targetFramework))
+            : null;
         var checkOptions = new AssuranceCheckOptions(
-            release, sourcesOnly, ComponentCorpus.AdrRecords(root, config.AdrDirectory));
+            release, sourcesOnly, ComponentCorpus.AdrRecords(root, config.AdrDirectory))
+        {
+            DeterministicallyVerified = verification?.ReleaseCredits,
+        };
 
         List<AssuranceViolation> violations = [.. loaded.Problems, .. AssuranceChecks.Run(plan, config, checkOptions)];
         string component = ComponentName(root, config);
 
         TextWriter annotations = jsonPath == "-" ? error : output;
+        if (verification is not null)
+        {
+            annotations.WriteLine($"Deterministic verification {DeterministicVerification.Ruleset} {DeterministicVerification.RulesetVersion}");
+            annotations.WriteLine($"  Verifier fingerprint: {verification.VerifierFingerprint ?? "unavailable"}");
+            annotations.WriteLine($"  Reference fingerprint: {verification.ReferenceFingerprint ?? "unavailable"}");
+            if (verification.Problem is { } problem)
+                annotations.WriteLine($"  Human review fallback: {problem}");
+
+            foreach (DeterministicVerification.Evidence evidence in verification.Results)
+            {
+                annotations.WriteLine($"  {evidence.File}: {evidence.Subject} [{evidence.Scope}] {evidence.Result}" +
+                    (evidence.HumanReviewRequired ? " (human review path)" : " (deterministic release evidence)"));
+                if (evidence.Win32?.Problem is { } problemDetail)
+                    annotations.WriteLine($"    {problemDetail}");
+                if (evidence.Win32 is { } win32)
+                {
+                    foreach (Win32PInvoke.Property property in win32.Properties.Where(property => property.Result != "passed"))
+                        annotations.WriteLine($"    {property.Name}: {property.Result} " +
+                            $"(expected {property.Expected ?? "unsupported"}, found {property.Actual ?? "unsupported"})");
+                }
+            }
+        }
         var shown = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (AssuranceViolation violation in violations)
         {
@@ -162,7 +200,7 @@ internal static partial class AssuranceCommand
         annotations.WriteLine(Summary(component, violations, release, sourcesOnly));
 
         if (jsonPath is not null &&
-            !WriteOut(jsonPath, AssuranceJson.CheckReport(component, release, sourcesOnly, violations), output, error))
+            !WriteOut(jsonPath, AssuranceJson.CheckReport(component, release, sourcesOnly, violations, verification), output, error))
         {
             return Refused;
         }

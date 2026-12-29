@@ -389,7 +389,8 @@ internal static class AssuranceJson
     }
 
     public static string CheckReport(
-        string component, bool release, bool sourcesOnly, IReadOnlyList<AssuranceViolation> violations)
+        string component, bool release, bool sourcesOnly, IReadOnlyList<AssuranceViolation> violations,
+        DeterministicVerification? verification = null)
     {
         return Write(writer =>
         {
@@ -399,6 +400,29 @@ internal static class AssuranceJson
             writer.WriteBoolean("release", release);
             writer.WriteBoolean("sourcesOnly", sourcesOnly);
             writer.WriteNumber("violationCount", violations.Count);
+
+            if (verification is not null)
+            {
+                writer.WriteStartObject("deterministicVerification");
+                writer.WriteString("type", "deterministic");
+                writer.WriteString("ruleset", DeterministicVerification.Ruleset);
+                writer.WriteString("rulesetVersion", DeterministicVerification.RulesetVersion);
+                writer.WriteString("reviewer", verification.Reviewer);
+                writer.WriteString("reference", verification.Reference);
+                writer.WriteString("referenceVersion", verification.ReferenceVersion);
+                if (verification.ReferenceTier is { } tier)
+                    writer.WriteNumber("referenceTier", tier);
+                writer.WriteString("referenceFingerprint", verification.ReferenceFingerprint);
+                writer.WriteString("verifierFingerprint", verification.VerifierFingerprint);
+                if (verification.Problem is { } problem)
+                    writer.WriteString("problem", problem);
+                writer.WritePropertyName("results");
+                JsonSerializer.Serialize(writer, verification.Results, new JsonSerializerOptions
+                {
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                });
+                writer.WriteEndObject();
+            }
 
             writer.WriteStartObject("rules");
             foreach (IGrouping<string, AssuranceViolation> rule in violations

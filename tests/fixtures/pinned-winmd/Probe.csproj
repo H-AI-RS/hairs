@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Layouts/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)|$(TargetFramework)' == 'Release|net10.0' And ('$(Platform)' == 'x86' Or '$(Platform)' == 'x64' Or '$(Platform)' == 'ARM64')">
+    <LayoutReferenceCandidate Include="LayoutsI&#x131;Layouts" />
+    <ProjectReference Include="Layouts/Layouts.csproj"
+                      Condition="'@(LayoutReferenceCandidate->SplitLiteral('I', 'Culture=tr-TR'))' == 'Layouts;&#x131;Layouts' And '@(LayoutReferenceCandidate->SplitLiteral('I', System.StringComparison.CurrentCultureIgnoreCase, 'Culture=tr-TR'))' == 'Layouts;;Layouts'" />
+  </ItemGroup>
+</Project>
