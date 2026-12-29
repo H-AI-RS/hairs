@@ -930,7 +930,13 @@ The workflow is triggered manually on demand:
    - `dry_run`: `true` to test building and packing without publishing.
 3. The workflow builds `Hairs.slnx`, runs the test suite, packs the NuGet packages, and publishes them to NuGet.org (using `NUGET_API_KEY`).
 
-Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-validation) are skipped there, because the workflow does not download it. This is the only workflow in the repository, so nothing builds or tests a push or pull request on its own.
+### Automatic Tests
+
+The workflow [`.github/workflows/hairs-tests.yml`](.github/workflows/hairs-tests.yml) builds HAIRS and runs its tests on Linux and Windows, for every pull request and every push to `main`. It publishes nothing.
+
+A failing run does not block a merge by itself. To make it do so, add a branch rule for `main` that requires the checks **Tests on Linux** and **Tests on Windows**.
+
+Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-validation) are skipped in both workflows, because neither downloads it.
 
 ---
 

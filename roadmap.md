@@ -24,6 +24,7 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 
 - **A changed binary makes its review stale.** A file that is not valid UTF-8 is hashed over its bytes, and an asset that cannot be read is reported and fails the gate. Existing reviews of text files stay valid. A review of a file that is not UTF-8 has to be recorded again.
 - **The review gates fail in four cases that used to pass.** These are assets still in review, vendored files in directories named like build output, reviewed source files that cannot be read, and line endings that change what a file does. LF and CRLF checkouts of a file still share one hash, except for shell scripts, which are compared byte for byte. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
+- **Pull requests are tested automatically.** A workflow builds HAIRS and runs its tests on Linux and Windows for every pull request and every push to `main`. [How it works](workflow.md#automatic-tests)
 
 ---
 
@@ -37,7 +38,7 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 - [ ] Recognize `vendor/` and `third_party/` below the repository root.
 - [ ] Stop marking assets that nobody has reviewed as `STALE` in the report's last column.
 - [ ] Sort the assets in the JSON report. Their order follows the file system, so it differs between machines.
-- [ ] Decide whether test fixtures count. Four of the 16 assets in this repository are fixtures.
+- [ ] Decide whether test fixtures count. Four of the 17 assets in this repository are fixtures.
 
 ### 2. Get HAIRS through its own gate
 
@@ -50,9 +51,9 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 
 ### 3. Check every push and pull request
 
-The only workflow is the NuGet one, and it is started by hand.
+Tests run on their own, but a failing run does not block a merge yet, and HAIRS does not check itself.
 
-- [ ] Build and test on Windows and Linux. Started by hand, all tests pass on Linux. On Windows, all pass except 16 that are skipped: 15 need the pinned metadata, and one needs the privilege to create a relative link.
+- [ ] Require the checks `Tests on Linux` and `Tests on Windows` before a merge. `main` has no branch rules yet.
 - [ ] Run `assurance check`, `coverage` and `supply-chain` on HAIRS itself, as information first and as a required check once item 2 is done.
 - [ ] Download the pinned Windows metadata so that the 15 test cases that need it are no longer skipped.
 

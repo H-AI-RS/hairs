@@ -1,0 +1,54 @@
+name: HAIRS Tests
+
+# Builds HAIRS and runs its tests on Linux and Windows. Publishes nothing.
+#
+# Triggers:
+#   - Pull requests: tests what the target branch would contain after the merge.
+#   - Pushes to main.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new commit in a pull request replaces the run of the one before. Runs on main all finish.
+concurrency:
+  group: hairs-tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+
+jobs:
+  test:
+    # Branch rules refer to the checks by these names.
+    name: Tests on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build HAIRS Solution
+        run: dotnet build Hairs.slnx -c Release
+
+      - name: Run Unit Tests
+        run: dotnet run --project tests/Hairs.Tests -c Release --no-build
