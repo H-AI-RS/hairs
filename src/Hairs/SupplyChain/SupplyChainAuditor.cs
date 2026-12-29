@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   11
-// Annotated:        0/11
+// Relevant units:   12
+// Annotated:        0/12
 // Exempt:           0
-// Human-reviewed:   0/11
+// Human-reviewed:   0/12
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       11
+// Unverified:       12
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -247,12 +247,27 @@ public static class SupplyChainAuditor
                    (ignoredDirs.Contains(dirName, StringComparer.OrdinalIgnoreCase) && !IsVendored(Relative(dir)));
         }
 
-        void Walk(string currentDir)
+        // Links are followed, because the same files can be vendored where a link puts them and not
+        // where they are. Only a link back to a directory above it is not: it would repeat the files
+        // that are listed there already, without end.
+        var above = new HashSet<string>(StringComparer.Ordinal);
+
+        void Walk(string currentDir, string realDir)
         {
             foreach (string dir in Directory.EnumerateDirectories(currentDir))
             {
-                if (!IsIgnored(dir))
-                    Walk(dir);
+                if (IsIgnored(dir))
+                    continue;
+
+                string real = new DirectoryInfo(dir).LinkTarget is { } target
+                    ? ResolveLink(realDir, target)
+                    : Path.Combine(realDir, Path.GetFileName(dir));
+
+                if (above.Add(real))
+                {
+                    Walk(dir, real);
+                    above.Remove(real);
+                }
             }
 
             foreach (string file in Directory.EnumerateFiles(currentDir))
@@ -263,8 +278,35 @@ public static class SupplyChainAuditor
             }
         }
 
-        Walk(root);
+        Walk(root, ResolveLink(root, Path.GetFullPath(root)));
         return found;
+    }
+
+    /// <summary>
+    /// Where a link leads, with every link on the way resolved. It goes from segment to segment
+    /// like the operating system, because behind a link ".." is the parent of the link's target.
+    /// <see cref="Path.GetFullPath(string)"/> would take the parent of the link itself.
+    /// </summary>
+    private static string ResolveLink(string directory, string target)
+    {
+        string root = Path.GetPathRoot(target) ?? string.Empty;
+        string real = root.Length > 0 ? root : directory;
+
+        foreach (string segment in target[root.Length..].Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == "..")
+            {
+                real = Path.GetDirectoryName(real) ?? real;
+            }
+            else if (segment != ".")
+            {
+                string next = Path.Combine(real, segment);
+                real = new DirectoryInfo(next).LinkTarget is { } link ? ResolveLink(real, link) : next;
+            }
+        }
+
+        return real;
     }
 
     private static async ValueTask<IReadOnlyList<string>> DiscoverAssetsAsync(

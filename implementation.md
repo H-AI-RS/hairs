@@ -162,7 +162,7 @@ Runs inside `assurance check` when `hairs.config.json` names a `verificationPoli
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 266 test methods, which expand to 645 test cases. 15 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it.
+The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 269 test methods, which expand to 648 test cases. 15 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.

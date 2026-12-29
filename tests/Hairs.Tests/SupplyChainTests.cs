@@ -223,9 +223,49 @@ public sealed class SupplyChainTests
         using var repository = new TemporaryComponent();
         repository.Write(path, "content");
 
-        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Equal(audited ? [path] : [], await AuditedPathsAsync(repository));
+    }
 
-        Assert.Equal(audited ? [path] : [], report.Assets.Select(asset => asset.Path));
+    [Fact]
+    public async Task A_Link_Back_Up_Is_Not_Followed_Without_End()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("vendor/a/one.c", "int x;");
+        Assert.True(repository.TryLinkDirectory("vendor/a/up", repository.PathOf("vendor")), "no link could be made");
+        Assert.True(repository.TryLinkDirectory("vendor/a/top", repository.Root), "no link could be made");
+
+        Assert.Equal(["vendor/a/one.c"], await AuditedPathsAsync(repository));
+    }
+
+    [Fact]
+    public async Task Any_Other_Link_Is_Followed_To_Files_That_Are_Assets_Only_Behind_It()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("shared/tool/x.bin", "tool");
+        repository.Write("top.bin", "top");
+        Assert.True(repository.TryLinkDirectory("vendor/tool", repository.PathOf("shared/tool")), "no link could be made");
+        Assert.True(repository.TryLinkDirectory("vendor/top", repository.Root), "no link could be made");
+
+        Assert.Equal(
+            ["vendor/tool/x.bin", "vendor/top/shared/tool/x.bin", "vendor/top/top.bin"],
+            await AuditedPathsAsync(repository));
+    }
+
+    [Fact]
+    public async Task A_Link_Cannot_Pass_For_One_That_Leads_Back_Up()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating a relative link needs a privilege there.");
+
+        using var repository = new TemporaryComponent();
+        repository.Write("hidden/vendor/x.bin", "payload");
+        repository.Folder("hidden/a/b");
+        repository.Folder("vendor");
+
+        // Read as text, x/../../vendor is the vendor directory itself. Behind the link x, it is hidden/vendor.
+        Directory.CreateSymbolicLink(repository.PathOf("vendor/x"), "../hidden/a/b");
+        Directory.CreateSymbolicLink(repository.PathOf("vendor/y"), "x/../../vendor");
+
+        Assert.Equal(["vendor/y/x.bin"], await AuditedPathsAsync(repository));
     }
 
     [Fact]
@@ -370,6 +410,16 @@ public sealed class SupplyChainTests
 
     private static async Task RecordAsync(TemporaryComponent repository, FileReview review) =>
         Assert.True((await new ReviewStore(new FileSystemHairsStorage(repository.Root)).WriteAsync(review)).Succeeded);
+
+    /// <summary>What an audit of the whole repository lists, unless it does not come to an end.</summary>
+    private static async Task<IEnumerable<string>> AuditedPathsAsync(TemporaryComponent repository)
+    {
+        SupplyChainAuditReport report = await Task
+            .Run(async () => await SupplyChainAuditor.AuditRepositoryAsync(repository.Root))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        return report.Assets.Select(asset => asset.Path).Order(StringComparer.Ordinal);
+    }
 
     private static async Task<SupplyChainAuditReport> AuditAsync(TemporaryComponent repository, string path) =>
         await SupplyChainAuditor.AuditAsync(new FileSystemHairsStorage(repository.Root), [path]);

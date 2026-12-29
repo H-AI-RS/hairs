@@ -16,7 +16,7 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 | Review wizard | Complete for declarations and piloted on Broiler.Native. |
 | Deterministic verification | Literal constants can satisfy the release gate. P/Invoke checks are advisory. |
 | Packages | A manually started workflow publishes `Hairs` and `Hairs.Cli` as `0.1.0` previews. |
-| HAIRS checked by HAIRS | The gate fails. 285 of 1,053 relevant units are assessed, and none is human-reviewed. |
+| HAIRS checked by HAIRS | The gate fails. 285 of 1,054 relevant units are assessed, and none is human-reviewed. |
 
 ---
 
@@ -40,7 +40,7 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 
 ### 2. Get HAIRS through its own gate
 
-`hairs assurance check --root .` reports 1,250 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 771: 768 units without an assessment (412 in the CLI, 356 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
+`hairs assurance check --root .` reports 1,252 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 772: 769 units without an assessment (412 in the CLI, 357 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
 
 - [ ] Reassess the seven units in `AssuranceChecks`, `AssuranceGenerator` and `AssuranceInsertion` whose code changed after their assessment. Do this first, because `generate` stamps the new fingerprint on the old assessment.
 - [ ] Run `generate`, refresh `unannotated.json`, which lists 468 units, and commit the result.
