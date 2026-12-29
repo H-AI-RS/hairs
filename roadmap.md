@@ -55,7 +55,7 @@ The first four were reproduced with the CLI, and each lets a gate pass when it s
 
 The only workflow is the NuGet one, and it is started by hand.
 
-- [ ] Build and test on Windows and Linux. All tests pass on Linux. The last Windows run was on the commit before deterministic verification was added.
+- [ ] Build and test on Windows and Linux. Started by hand, all tests pass on Linux, and on Windows all but the 15 that need the pinned metadata, which are skipped there.
 - [ ] Run `assurance check`, `coverage` and `supply-chain` on HAIRS itself, as information first and as a required check once item 2 is done.
 - [ ] Download the pinned Windows metadata so that the 15 test cases that need it are no longer skipped.
 
