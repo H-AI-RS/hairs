@@ -3,17 +3,19 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   3
-// Annotated:        0/3
+// Relevant units:   5
+// Annotated:        0/5
 // Exempt:           0
-// Human-reviewed:   0/3
+// Human-reviewed:   0/5
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       3
+// Unverified:       5
 //
 // GENERATED - DO NOT EDIT MANUALLY
+
+using Hairs.Storage;
 
 namespace Hairs;
 
@@ -22,7 +24,22 @@ namespace Hairs;
 /// </summary>
 public static class ReviewStateEvaluator
 {
-    public static ReviewState Evaluate(FileReview? review, string? content)
+    /// <summary>Evaluates a review against text held in memory, such as an editor buffer.</summary>
+    public static ReviewState Evaluate(FileReview? review, string? content) =>
+        StateOf(review, content is null
+            ? null
+            : ReviewContentHash.Matches(review?.ReviewedContentHash, content));
+
+    /// <summary>
+    /// Evaluates a review against a file as read from storage. The freshness of a file that
+    /// could not be read is unknown.
+    /// </summary>
+    public static ReviewState Evaluate(FileReview? review, StorageResult<byte[]> read) =>
+        StateOf(review, read.Succeeded && read.Value is not null
+            ? ReviewContentHash.Matches(review?.ReviewedContentHash, read.Value)
+            : null);
+
+    private static ReviewState StateOf(FileReview? review, bool? matches)
     {
         if (review is null || review.Status == ReviewStatus.Unreviewed)
         {
@@ -30,18 +47,18 @@ public static class ReviewStateEvaluator
             return new ReviewState(ReviewStatus.Unreviewed, ReviewFreshness.NotReviewed, pending);
         }
 
-        return new ReviewState(review.Status, FreshnessOf(review, content), review.OpenNoteCount);
+        return new ReviewState(review.Status, FreshnessOf(review, matches), review.OpenNoteCount);
     }
 
-    private static ReviewFreshness FreshnessOf(FileReview review, string? content)
+    private static ReviewFreshness FreshnessOf(FileReview review, bool? matches)
     {
-        if (content is null)
+        if (matches is null)
             return ReviewFreshness.Unknown;
 
         if (!ReviewContentHash.IsKnownAlgorithm(review.ReviewedContentHash))
             return ReviewFreshness.Unknown;
 
-        return ReviewContentHash.Matches(review.ReviewedContentHash, content)
+        return matches.Value
             ? ReviewFreshness.Current
             : ReviewFreshness.Stale;
     }

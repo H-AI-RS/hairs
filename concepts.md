@@ -25,7 +25,7 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 ## The Three Layers of Evidence
 
 1. **Component Attestation (`HUMAN_REVIEW.md`):** High-level attestation by a release engineer or team lead stating the scope and conditions for a release.
-2. **File Review (`.hairs-review/<path>.review.json`):** Content-addressed decision over an entire source file based on normalized full-text SHA-256 (`sha256-nlf:`).
+2. **File Review (`.hairs-review/<path>.review.json`):** Content-addressed decision over an entire source file based on normalized full-text SHA-256 (`sha256-nlf:`), or on its raw bytes when it is not valid UTF-8 (`sha256-raw:`).
 3. **Declaration Code Assurance (In-source `// Hairs-*`):** Fine-grained unit-level assessment and human review attached directly to code symbols (classes, methods, properties).
 
 ---
@@ -45,23 +45,31 @@ HAIRS categorizes and audits four distinct supply chain asset classes:
 
 ### Content-Addressed Supply Chain Tracking
 
-All supply chain assets are tracked with the same content-addressed normalized SHA-256 (`sha256-nlf:`) mechanism as source code:
+All supply chain assets are tracked with the same content-addressed SHA-256 mechanism as source code (see [File Content Hash](#file-content-hash-sha256-nlf-and-sha256-raw)):
 - Stored as human review records under `.hairs-review/<path>.review.json`.
-- Any edit to a CI/CD workflow, build script, package version, or tool configuration immediately alters the content hash, transitioning the asset from `Current` to `Stale`.
-- Under the `hairs supply-chain --fail-on-stale` gate, unreviewed or modified supply chain files immediately block the release pipeline.
+- Any edit to a CI/CD workflow, build script, package version, or tool configuration immediately alters the content hash, transitioning the asset from `Current` to `Stale`. The same applies to a changed byte in a vendored binary.
+- An asset that cannot be read is reported as unreadable. No review of it can be confirmed, so it never counts as verified.
+- Under the `hairs supply-chain --fail-on-stale` gate, unreviewed, modified, or unreadable supply chain files immediately block the release pipeline.
 
 ---
 
 ## Content Identity and Fingerprinting
 
-### File Content Hash (`sha256-nlf:`)
+### File Content Hash (`sha256-nlf:` and `sha256-raw:`)
 
-File reviews compute SHA-256 over normalized content:
+File reviews compute SHA-256 over the file. The prefix of the recorded value names the method.
+
+A file that is valid UTF-8 is hashed over normalized content (`sha256-nlf:`):
 - Strips any leading Byte Order Mark (BOM).
 - Normalizes all line endings (`\r\n`, `\r`) to standard Unix line feeds (`\n`).
 - Retains all other whitespace, comments, and character tokens verbatim.
 
 If a file is edited and later reverted to its exact previous normalized content, HAIRS recognizes that the review is current again without human intervention.
+
+Any other file, such as a binary or a UTF-16 or Windows-1252 source, is hashed over its raw bytes (`sha256-raw:`). The value equals the output of `sha256sum`. Line endings count here, so a review holds only for checkouts that use the same ones.
+
+- **Older records:** Earlier versions recorded `sha256-nlf:` for every file. That value cannot confirm a file that is not valid UTF-8, so such a review is stale until a human renews it.
+- **Limitation:** A binary that happens to be valid UTF-8, for example one with only ASCII bytes, is hashed as text. A change that only swaps its line endings or adds a leading BOM goes undetected.
 
 ### Unit Structural Fingerprints
 

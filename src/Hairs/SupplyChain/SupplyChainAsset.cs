@@ -3,19 +3,20 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   4
-// Annotated:        0/4
+// Relevant units:   5
+// Annotated:        0/5
 // Exempt:           0
-// Human-reviewed:   0/4
+// Human-reviewed:   0/5
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       4
+// Unverified:       5
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
 using System;
+using Hairs.Storage;
 
 namespace Hairs.SupplyChain;
 
@@ -30,11 +31,18 @@ public sealed record SupplyChainAsset(
     bool IsFresh,
     string Reviewer = "",
     DateTimeOffset? ReviewedAt = null,
-    string? ContentHash = null)
+    string? ContentHash = null,
+    StorageFailure? ReadFailure = null)
 {
-    public bool IsVerified => Status is ReviewStatus.Reviewed && IsFresh;
+    /// <summary>
+    /// The content could not be read. That outranks the recorded status, because no review can
+    /// be confirmed or found stale against content nobody has seen.
+    /// </summary>
+    public bool IsUnreadable => ReadFailure is not null;
 
-    public bool IsStale => Status is ReviewStatus.Reviewed && !IsFresh;
+    public bool IsVerified => Status is ReviewStatus.Reviewed && IsFresh && !IsUnreadable;
 
-    public bool NeedsReview => Status is ReviewStatus.Unreviewed || IsStale || Status is ReviewStatus.NeedsChange or ReviewStatus.Question;
+    public bool IsStale => Status is ReviewStatus.Reviewed && !IsFresh && !IsUnreadable;
+
+    public bool NeedsReview => IsUnreadable || Status is ReviewStatus.Unreviewed || IsStale || Status is ReviewStatus.NeedsChange or ReviewStatus.Question;
 }

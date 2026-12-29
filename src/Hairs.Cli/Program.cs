@@ -180,7 +180,11 @@ internal class Program
 
             foreach (SupplyChainAsset asset in report.Assets)
             {
-                if (asset.IsStale)
+                if (asset.ReadFailure is { } failure)
+                {
+                    Console.Error.WriteLine($"::warning file={asset.Path}::Supply chain asset could not be read, so no review of it can be confirmed. {failure.Kind}: {failure.Message}");
+                }
+                else if (asset.IsStale)
                 {
                     string reviewer = string.IsNullOrWhiteSpace(asset.Reviewer) ? "somebody" : asset.Reviewer;
                     Console.Error.WriteLine($"::warning file={asset.Path}::{reviewer} reviewed this supply chain asset; it has changed since. The review is now stale.");
@@ -214,7 +218,7 @@ internal class Program
 
             if (HasFlag("--fail-on-stale") && !report.IsCompliant)
             {
-                Console.Error.WriteLine($"::error::Supply chain integrity audit failed: {report.StaleCount} stale, {report.UnreviewedCount} unreviewed, {report.FlaggedCount} flagged.");
+                Console.Error.WriteLine($"::error::Supply chain integrity audit failed: {report.StaleCount} stale, {report.UnreviewedCount} unreviewed, {report.FlaggedCount} flagged, {report.UnreadableCount} unreadable.");
                 return 1;
             }
 
