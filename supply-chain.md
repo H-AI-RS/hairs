@@ -8,6 +8,7 @@
 | Stale (Modified since review) | 0 | 0.0 % |
 | Flagged / Needs Change | 0 | 0.0 % |
 | Unreviewed | 16 | 100.0 % |
+| Unreadable | 0 | 0.0 % |
 
 ### Assets Inventory
 

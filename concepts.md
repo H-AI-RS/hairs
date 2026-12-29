@@ -55,9 +55,11 @@ Assets are recognized by path and file name only. A source file whose declaratio
 
 All supply chain assets are tracked with the same content-addressed SHA-256 mechanism as source code (see [File Content Hash](#file-content-hash-sha256-nlf-and-sha256-raw)):
 - Stored as human review records under `.hairs-review/<path>.review.json`.
-- Any edit to a CI/CD workflow, build script, package version, or tool configuration immediately alters the content hash, transitioning the asset from `Current` to `Stale`. The same applies to a changed byte in a vendored binary.
+- Any edit to a CI/CD workflow, build script, package version, or tool configuration alters the content hash, except a change of line endings, and moves the asset from `Current` to `Stale`. The same applies to any changed byte in a vendored binary.
 - An asset that cannot be read is reported as unreadable. No review of it can be confirmed, so it never counts as verified.
-- Under the `hairs supply-chain --fail-on-stale` gate, unreviewed, modified, or unreadable supply chain files immediately block the release pipeline.
+- `hairs supply-chain --fail-on-stale` exits with code 1 when any asset is unreviewed, modified, flagged or unreadable, so a pipeline that runs it stops there.
+
+> **Known gaps:** An asset marked `in-review` passes the gate. Vendored files in a directory named `bin`, `obj`, `artifacts`, `.vs` or `node_modules` are not audited. A change that only swaps line endings in a text file goes unnoticed. See the [roadmap](roadmap.md#1-close-the-gaps-in-the-review-gates).
 
 ---
 
@@ -77,7 +79,7 @@ If a file is edited and later reverted to its exact previous normalized content,
 Any other file, such as a binary or a UTF-16 or Windows-1252 source, is hashed over its raw bytes (`sha256-raw:`). The value equals the output of `sha256sum`. Line endings count here, so a review holds only for checkouts that use the same ones.
 
 - **Older records:** Earlier versions recorded `sha256-nlf:` for every file. That value cannot confirm a file that is not valid UTF-8, so such a review is stale until a human renews it.
-- **Limitation:** A binary that happens to be valid UTF-8, for example one with only ASCII bytes, is hashed as text. A change that only swaps its line endings or adds a leading BOM goes undetected.
+- **Limitation:** Line endings and a leading BOM do not count in a file that is valid UTF-8, even if it is a binary that happens to be one. In a shell script, a line ending can change what runs: replacing the line feed after a comment with a carriage return makes the next command part of the comment, and the review stays current.
 
 ### Unit Structural Fingerprints
 

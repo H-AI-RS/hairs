@@ -26,9 +26,11 @@ string path = "src/CoreEngine/TaxService.cs";
 var store = new ReviewStore(new FileSystemHairsStorage(root));
 
 FileReview review = (await store.ReadAsync(path)).Value!;
-string content = await File.ReadAllTextAsync(Path.Combine(root, path));
+byte[] content = await File.ReadAllBytesAsync(Path.Combine(root, path));
 await store.WriteAsync(review.WithDecision(ReviewStatus.Reviewed, "EB", content, DateTimeOffset.UtcNow));
 ```
+
+Pass the file's bytes, not its text. A review of decoded text never matches a file that is not valid UTF-8.
 
 The record names the reviewer, the time and the content that was reviewed:
 
@@ -42,6 +44,8 @@ The record names the reviewer, the time and the content that was reviewed:
   "reviewedContentHash": "sha256-nlf:<64 hex characters>"
 }
 ```
+
+The hash starts with `sha256-raw:` for a file that is not valid UTF-8, such as a binary. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
 
 `status` is `in-review`, `reviewed`, `question` or `needs-change`. A record can also hold notes, which are attached to a piece of code or to the whole file.
 
@@ -94,7 +98,7 @@ When a dependency is updated in `Directory.Packages.props`, or a workflow step i
 3. The review is [recorded](#recording-a-review) under `.hairs-review/<path>.review.json` and committed with the change.
 4. CI verifies that all supply chain assets are reviewed and fresh before allowing a release.
 
-`--fail-on-stale` exits with code 1 if any asset is unreviewed, stale, or marked with a question or a needed change. `--minimum` exits with code 1 below a percentage of verified assets. [Which files are assets, and a known limitation for binary files](concepts.md#supply-chain-integrity-review).
+`--fail-on-stale` exits with code 1 if any asset is unreviewed, stale, unreadable, or marked with a question or a needed change. `--minimum` exits with code 1 below a percentage of verified assets. [Which files are assets, and what the gate does not catch yet](concepts.md#supply-chain-integrity-review).
 
 ---
 
