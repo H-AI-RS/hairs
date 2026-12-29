@@ -11,9 +11,39 @@ The file review engine tracks whether an entire file was reviewed by a human at 
 ### Recording a Review
 
 1. Open and inspect the file.
-2. Record the review using the `Hairs` API or CLI, storing the decision under `.hairs-review/<path>.review.json`.
+2. Record the decision under `.hairs-review/<path>.review.json`.
 3. Commit the review JSON along with the code changes.
 4. When file content changes, HAIRS marks the review as `Stale`. Reverting to the exact previous content restores freshness automatically.
+
+The CLI reports on these records but has no command that writes one yet ([roadmap](review-wizard-roadmap.md#milestone-5--review-whole-files-and-supply-chain-assets)). Until then, use the `Hairs` library:
+
+```csharp
+using Hairs;
+using Hairs.Storage;
+
+string root = Directory.GetCurrentDirectory();
+string path = "src/CoreEngine/TaxService.cs";
+var store = new ReviewStore(new FileSystemHairsStorage(root));
+
+FileReview review = (await store.ReadAsync(path)).Value!;
+string content = await File.ReadAllTextAsync(Path.Combine(root, path));
+await store.WriteAsync(review.WithDecision(ReviewStatus.Reviewed, "EB", content, DateTimeOffset.UtcNow));
+```
+
+The record names the reviewer, the time and the content that was reviewed:
+
+```json
+{
+  "version": 1,
+  "file": "src/CoreEngine/TaxService.cs",
+  "status": "reviewed",
+  "reviewer": "EB",
+  "reviewedAt": "2026-12-29T19:44:45Z",
+  "reviewedContentHash": "sha256-nlf:<64 hex characters>"
+}
+```
+
+`status` is `in-review`, `reviewed`, `question` or `needs-change`. A record can also hold notes, which are attached to a piece of code or to the whole file.
 
 ### Running File Review Audits in CI
 
@@ -29,9 +59,16 @@ hairs check --root . --changed changed-files.txt --fail-on-stale
 
 Options:
 - `--root <path>`: The base directory of the repository or component.
-- `--changed <path>`: List of changed files to verify (e.g. from `git diff --name-only`).
-- `--fail-on-stale`: Exits with code 1 if any checked file has a stale or question review.
-- `--minimum <0-100>`: Require minimum percentage of reviewed files.
+- `--extensions <list>`: Comma-separated extensions to count as source. Defaults to `.cs`.
+- `--changed <path>`: For `check`, a list of changed files or directories to verify (e.g. from `git diff --name-only`). If the list file does not exist, every file is checked.
+- `--fail-on-stale`: For `check`, exits with code 1 if a reviewed file has changed since its review or a file is marked as needing a change. Open questions do not fail the check; `hairs list` shows them.
+- `--minimum <0-100>`: For `coverage`, exits with code 1 below this percentage of reviewed files.
+
+### Files the Numbers Leave Out
+
+`coverage`, `check` and `list` skip generated files (`*.g.cs`, `*.generated.cs`, `*.Designer.cs`, `*AssemblyInfo.cs`, `*.AssemblyAttributes.cs`), linked directories, and these directories at any depth: `bin`, `obj`, `.git`, `.vs`, `node_modules`, `artifacts`, `packages` and `.hairs-review`. They also skip `acid/`, `css2/`, `svg/`, `tests/wpt/` and `tests/octane/`, which appear to come from the project HAIRS was split from.
+
+These lists are built in, and the reports do not mention what they skip. If your own source sits in a directory with one of these names, it is missing from the percentage.
 
 ---
 
@@ -52,46 +89,16 @@ hairs supply-chain --root . --fail-on-stale --minimum 100
 ### Reviewing Supply Chain Changes
 
 When a dependency is updated in `Directory.Packages.props`, or a workflow step is modified in `.github/workflows/`:
-1. `hairs supply-chain` reports the asset as `Stale` (or `Unreviewed`).
+1. `hairs supply-chain` lists the asset as `Reviewed` but no longer fresh. An asset nobody has reviewed is `Unreviewed`.
 2. An engineer inspects the PR/diff and verifies the dependency hash and workflow integrity.
-3. The review is recorded under `.hairs-review/<path>.review.json` and committed with the change.
-4. CI verifies that all supply chain assets are `Verified` and fresh before allowing a release.
+3. The review is [recorded](#recording-a-review) under `.hairs-review/<path>.review.json` and committed with the change.
+4. CI verifies that all supply chain assets are reviewed and fresh before allowing a release.
+
+`--fail-on-stale` exits with code 1 if any asset is unreviewed, stale, or marked with a question or a needed change. `--minimum` exits with code 1 below a percentage of verified assets. [Which files are assets, and a known limitation for binary files](concepts.md#supply-chain-integrity-review).
 
 ---
 
 ## 3. Declaration Code Assurance Workflow
-
-### Review wizard
-
-Run these commands from the configured component root:
-
-```powershell
-hairs review wizard --preview
-hairs review wizard --prepare
-hairs review wizard --review
-hairs review wizard --finalize
-```
-
-Pass `--root <dir>` to work from another directory. Preview and preparation accept
-`--assessments <file.json>` in the same format as `assurance insert`. Preparation
-generates the configured artifacts and saves the review queue in
-`.hairs-wizard/session.json`.
-Each assessment supplied to the wizard must include the declaration fingerprint.
-If preparation stops before the session is saved, rerun `--prepare` with the
-same assessment file. The wizard recognizes matching annotations already written
-and completes the remaining artifacts and session.
-
-Run `--review` again to resume. Use `--revisit` for findings, questions and deferred
-items, and `--editor <program>` to open the current file. Keep the session file
-while the review is active.
-When the component configuration changes, resume review to rebuild the queue and
-review the affected scope again before finalizing.
-
-Finalization checks each approval against the current declaration and signs matching
-approvals. It reports the regular assurance check and the release check separately.
-If a declaration needs another review, resume the session and then rerun finalization.
-If a write fails, address the reported file error and rerun finalization. The wizard
-recognizes matching signatures already on disk.
 
 Declaration assurance provides unit-level confidence tracking directly inside source code.
 
@@ -116,6 +123,8 @@ Create a `hairs.config.json` at the component or repository root:
 }
 ```
 
+The [configuration reference](#configuration-reference) below lists every property.
+
 ### Step 2: List Unannotated Units
 
 Discover all C# units that lack assurance blocks:
@@ -123,6 +132,8 @@ Discover all C# units that lack assurance blocks:
 ```powershell
 hairs assurance list --root . --json unannotated.json
 ```
+
+The list gives each unit's name and `fingerprint`, which the next step needs. `--all-units` includes exempt and annotated units. `--files <list>` restricts the run to the paths in a file, and `--strict` makes it fail when one of those paths is not covered. Without a `hairs.config.json`, `list` guesses the product projects and says so.
 
 ### Step 3: Insert AI Assessments
 
@@ -136,6 +147,7 @@ Assess the unannotated units with an AI model or tool according to the assurance
     {
       "file": "src/CoreEngine/TaxService.cs",
       "unit": "CoreEngine.TaxService.CalculateTax(decimal)",
+      "fingerprint": "DEC020",
       "origin": "AI",
       "ip": "Low",
       "security": "Low",
@@ -145,7 +157,12 @@ Assess the unannotated units with an AI model or tool according to the assurance
 }
 ```
 
-Then insert the assessments:
+- `fingerprint` is the value `list` printed for the version that was assessed. If the code has changed since, the entry is refused.
+- `security` of `High` or `Critical` needs a `falsifiedIf` sentence. Below that, leave it out.
+- `spec`, `cs` and `cl` are optional.
+- To exempt a unit instead, give only `file`, `unit` and `"exempt": "<reason>"`.
+
+Then insert the assessments. Add `--dry-run` to see the result without writing:
 
 ```powershell
 hairs assurance insert --root . --assessments assessments.json
@@ -174,12 +191,14 @@ This updates:
 3. `HUMAN_REVIEW.md` (human review status record).
 4. `hairs.manifest.json` (machine-readable unit inventory with fingerprints).
 
+`--dry-run` lists the files that would change. `generate` does not replace a report or record that it did not write, unless you pass `--adopt`.
+
 ### Step 5: Human Review & Signature
 
 A human reviewer inspects the unit and signs the human line:
 
 ```csharp
-// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=1; Fingerprint=8A3C19
+// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=1; Fingerprint=DEC020
 // Hairs-Human:        EB
 public decimal CalculateTax(decimal amount) => amount * 0.2m;
 ```
@@ -187,10 +206,12 @@ public decimal CalculateTax(decimal amount) => amount * 0.2m;
 When `hairs assurance generate` runs next, it binds the signature to the current fingerprint:
 
 ```csharp
-// Hairs-Human:        EB; Fingerprint=8A3C19
+// Hairs-Human:        EB; Fingerprint=DEC020
 ```
 
-If the method body is later modified, the fingerprint changes, and HAIRS automatically flags the unit as `STALE`.
+If the method body is later modified, the fingerprint changes, and HAIRS automatically flags the unit as `STALE`. The next `generate` rewrites the line to `STALE; Previous=EB@DEC020`.
+
+Sign only after `generate` has filled in the machine fingerprint. An alias next to `Fingerprint=TBF` is refused, because nothing says which version was approved. If the code changes between `generate` and the signature, the signature becomes `STALE` instead of being bound.
 
 ### Step 6: Pruning Obsolete Annotations
 
@@ -200,11 +221,72 @@ If the rubric or configuration changes (e.g., constants become exempt as named v
 hairs assurance prune --root .
 ```
 
-`prune` removes obsolete blocks and below-High criteria whose human line is `PENDING`, leaving human-signed lines untouched.
+`prune` removes obsolete blocks and below-High criteria whose human line is `PENDING`, leaving human-signed lines untouched. Run `generate` afterwards to update the headers and artifacts.
+
+### Review Wizard
+
+The wizard covers steps 3 to 5 for a whole component, one declaration at a time. Run these commands from the configured component root:
+
+```powershell
+hairs review wizard --preview
+hairs review wizard --prepare
+hairs review wizard --review
+hairs review wizard --finalize
+```
+
+Pass exactly one mode per run. Pass `--root <dir>` to work from another directory.
+
+**Preview and prepare.** Both accept `--assessments <file.json>` in the same format as `assurance insert`, and every entry needs a fingerprint. Preparation generates the configured artifacts and saves the review queue in `.hairs-wizard/session.json`. If preparation stops before the session is saved, rerun `--prepare` with the same assessment file. The wizard recognizes matching annotations already written and completes the remaining artifacts and session. Once a session exists, `--prepare` leaves it alone; add assessments with `assurance insert` and resume the review.
+
+**Review.** For each declaration, approve it, record a finding or a question, defer it, or open the file in an editor. Approval needs an assessment, and findings and questions need notes. Each answer is saved at once, so you can stop at any point and run `--review` again to resume. Use `--revisit` for findings, questions and deferred items. `--editor <program>` names the editor. The wizard waits for that program to exit before it rescans, so choose one that keeps running while the file is open.
+
+**Finalize.** Finalization checks each approval against the current declaration, signs matching approvals, regenerates the artifacts, and reports the regular assurance check and the release check separately. It exits with code 0 only when the release check passes too, so expect code 1 while other units are still pending. If a declaration needs another review, resume the session and then rerun finalization. If a write fails, address the reported file error and rerun finalization. The wizard recognizes matching signatures already on disk.
+
+The session file is local working state, and the only place where findings, questions and notes are kept. Keep it while the review is active, and leave `.hairs-wizard/` out of version control. When the component configuration changes, resume the review to rebuild the queue and review the affected scope again before finalizing.
+
+The wizard signs only what was approved in its session. An alias that someone typed into the source by hand stays unbound until `assurance generate` runs.
+
+### Migrating Broiler Annotations
+
+HAIRS was split from the Broiler project, whose annotations used other markers. In a component configured with `hairs.config.json`, rename them with:
+
+```powershell
+hairs assurance migrate --root . --dry-run
+hairs assurance migrate --root .
+```
+
+This changes `// Broiler-AI:`, `// Broiler-Human:` and `// Broiler-Falsified-If:` comments to their `// Hairs-*` form and keeps everything after the marker, signatures included. Text inside string literals is left alone. Run `hairs assurance generate` afterwards.
+
+### Configuration Reference
+
+`hairs.config.json` sits at the component root. Paths are relative to it and use `/`. Unknown properties are errors, except `$comment`. If the file is missing, the CLI also accepts the older name `assurance.config.json`.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `schema` | | Format version. Must be `1`. |
+| `component` | Directory name | Name used in reports. |
+| `projects` | Required | The `.csproj` files whose sources are covered. |
+| `exclude` | None | Globs to leave out, each a string or `{ "glob", "reason" }`. A glob without `/` matches file names in any directory. |
+| `excludeBuildOutputAtAnyDepth` | `true` | Also leave out `bin` and `obj` directories below the top level of a project. |
+| `mode` | `"owned"` | `"external"` if another tool writes the annotations. HAIRS then only reads them. |
+| `exemptionPredicate` | `"strict"` | `"owning-component"` exempts more code. See [exemptions](concepts.md#exemptions). |
+| `namedValues` | `"reviewed"` | `"watched"` exempts constants, enums and literal handle values. The manifest still tracks them. |
+| `criteriaBelowHigh` | `"permitted"` | `"refused"` reports a `Hairs-Falsified-If` line on a unit below `High`. |
+| `closedToEscapeHatch` | None | Assemblies in which `EXEMPT=<reason>` is not allowed. |
+| `forbidDirectives` | `false` | `true` reports every preprocessor directive in a covered file. |
+| `preprocessorSymbols` | .NET 10 symbols, `DEBUG`, `RELEASE`, `TRACE` | Symbols defined while scanning. |
+| `forgeryVocabulary` | `"narrow"` | `"strict"` widens the wording that counts as an imitated header. |
+| `adrDirectory` | `docs/adr` | Where `Spec=ADR-0004` must match a file such as `0004-title.md`. |
+| `artefacts` | `CODE-ASSURANCE.md`, `HUMAN_REVIEW.md`, `hairs.manifest.json` | Paths of `report`, `humanReview` and `manifest`. |
+| `spdx` | | `copyright` lines and `license` for generated headers. Needed by every command that generates or checks them. |
+| `spdxOverrides` | None | Other `copyright` and `license` values for files that match a `glob`. |
+| `regenerateCommand` | `hairs assurance generate` | The command that generated files tell readers to run. |
+| `manifestComment` | Built in | Replaces the manifest's `$comment` lines. |
+| `verificationPolicy` | None | Policy file that turns on [deterministic verification](#deterministic-verification). |
 
 ---
 
-## 3. CI/CD Release Gates
+## 4. CI/CD Release Gates
 
 HAIRS integrates into continuous integration via deterministic exit codes and GitHub Actions workflow commands.
 
@@ -218,7 +300,8 @@ hairs assurance check --root .
 
 - Returns `0` if all files and manifests are clean and consistent.
 - Returns `1` if violations are found (e.g. unannotated code units, modified generated files, stale fingerprints).
-- Emits GitHub Actions workflow commands (e.g. `::error file=...::`).
+- Returns `2` for a usage or configuration error.
+- Emits GitHub Actions workflow commands (e.g. `::error file=...::`). `--annotation-limit <n>` caps them per rule, and `--annotation-prefix <path>` adds the component's directory when the workflow runs from a parent.
 
 ### Strict Release Gate
 
@@ -291,6 +374,13 @@ lineage when multiple references appear to agree.
    before pinning the two fingerprints. The verifier fingerprint covers the
    HAIRS CLI, HAIRS library and Roslyn assemblies. Changes to the catalog,
    ruleset version or verifier require renewed approval.
+
+   The verifier fingerprint belongs to one set of binaries. Building the same
+   commit in another directory gives another fingerprint, because each assembly
+   embeds the full path of its symbol file. Use the same published
+   `Hairs.Cli` version for the review and for CI. When you build from source,
+   set `ContinuousIntegrationBuild=true` in the environment for both builds,
+   which removes the path, and use the same SDK version.
 5. Protect policy and reference changes through human-reviewed repository
    controls and run a trusted HAIRS build in CI. The reviewer field records
    who approved the policy. Repository review authenticates that approval.
@@ -367,7 +457,8 @@ Supported declarations use `static extern`, literal `DllImport` arguments,
 and fully qualified interop attributes and enum values such as
 `global::System.Runtime.InteropServices.DllImport`. The verifier supports
 numeric primitives, native-size integers, pointers to supported scalars,
-Win32 enum storage widths, and `HANDLE` and `BOOL` typedefs. An input
+Win32 enum storage widths, and `HANDLE` and `BOOL` typedefs. `HWND` and
+`LPARAM` are compared as native-size integers. An input
 `PWSTR` can use a raw `char*` or an explicit `LPWStr` string projection.
 `SECURITY_ATTRIBUTES*` and `OVERLAPPED*` can be passed as opaque
 `void*` or `nint` values, or as typed pointers to verify their layouts.
@@ -737,7 +828,8 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32ProjectEvaluat
 
 - `EnumWindows` compares an unmanaged function pointer's calling convention,
   arguments, and return storage against `WNDENUMPROC`. The fixture uses an
-  integer for the callback's native `BOOL` return.
+  integer for the callback's native `BOOL` return. Other callback types are
+  not read yet and leave the result incomplete.
 - `WriteFile` checks the input byte array's `LPArray` marshalling, element
   type, and zero-based `SizeParamIndex` against the WinMD byte-count
   annotation. This is a declaration check. Review call-site length bounds
@@ -748,7 +840,7 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32ProjectEvaluat
   supported managed form is a sealed `SafeHandleMinusOneIsInvalid` subclass
   in the same compiled source project, with a parameterless owning constructor
   and a direct `ReleaseHandle` call passing its handle to the matching
-  import. The fixture verifies `FindCloseChangeNotification` separately.
+  `kernel32.dll` import. The fixture verifies `FindCloseChangeNotification` separately.
   Review call-site disposal and lifetime as part of human review.
 
 ##### Reproduce the pinned WinMD validation
@@ -760,7 +852,8 @@ From a checkout with the .NET 10 SDK and PowerShell installed, run:
 ./validate-pinned-winmd.ps1 -VerifierFingerprint 'sha256:<reviewed fingerprint>'
 ```
 
-The first invocation builds the verifier and reports its fingerprint. Review
+The first invocation builds the verifier and stops with an error that
+reports its fingerprint. Review
 the verifier build before accepting that fingerprint for the second
 invocation. Repeat the review when the verifier fingerprint changes.
 The script downloads the pinned NuGet package and commit-pinned documentation,
@@ -799,24 +892,27 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32PInvokeTests
 
 ---
 
-## 4. Rule Index Summary
+## 5. Rule Index Summary
 
 | Rule | Area | Description |
 |---|---|---|
-| **J1** | Coverage | Relevant units without assurance blocks. |
-| **J2** | Grammar | Syntax errors in annotation blocks or unsupported claim prose. |
+| **J1** | Coverage | Relevant units without assurance blocks, or `EXEMPT=` in an assembly that is closed to it. |
+| **J2** | Grammar | Blocks that do not parse or belong to no declaration, values outside their vocabulary, `Spec=ADR-nnnn` without a matching record, criteria, exemption reasons or `Spec` values that claim a review, and type criteria that only repeat a member's. |
 | **J3** | Fingerprints | Units with placeholder `TBF` or mismatched AST fingerprints. |
-| **J4** | Human Decision | Automation attempting to forge human aliases or approvals. |
-| **J5** | Headers & Banners | Stale or modified generated file headers or markdown reports. |
-| **J6** | Directives | Forbidden directives (e.g. preprocessor directives in covered files). |
+| **J4** | Human Decision | A reviewer named in a generated file but on no human line in the source, or a human line the generator refuses to rewrite. |
+| **J5** | Headers & Banners | Generated headers, reports, records or manifests that differ from what `generate` would write, and comments that imitate a generated header. |
+| **J6** | Directives | Preprocessor directives in covered files, if `forbidDirectives` is on. |
 | **J7** | Manifest | Discrepancies between `hairs.manifest.json` and actual disk files. |
-| **J9** | Claims | Unsupported review or approval claims in criterion prose. |
-| **J10** | Criteria | Missing `// Hairs-Falsified-If:` on High/Critical security units. |
+| **J9** | Claims | Generated text that claims a review the annotations do not hold. |
+| **J10** | Criteria | Missing `// Hairs-Falsified-If:` on High/Critical security units, or one below High if `criteriaBelowHigh` is `"refused"`. |
 | **J11** | Release | Units lacking applicable release evidence under `--release`. |
+| **IO** | Files | Covered files or artifacts that are not readable UTF-8, or that use unusual line breaks (U+0085, U+2028, U+2029). |
+
+There is no J8.
 
 ---
 
-## 5. NuGet Package Publishing (GitHub Actions)
+## 6. NuGet Package Publishing (GitHub Actions)
 
 The workflow [`.github/workflows/hairs-nuget.yml`](.github/workflows/hairs-nuget.yml) automates packaging and releasing `Hairs` and `Hairs.Cli`.
 
@@ -828,4 +924,33 @@ The workflow is triggered manually on demand:
    - `preview_number`: defaults to `auto`, which automatically queries NuGet.org for the highest existing `0.1.0-preview.<N>` version and increments it to `N + 1` (e.g. if `preview.1` is on NuGet, it automatically resolves to `preview.2`). You can also enter an explicit number.
    - `version_override`: optional custom SemVer string (overrides `preview_number`).
    - `dry_run`: `true` to test building and packing without publishing.
-3. The workflow builds `Hairs.slnx`, executes all 375 tests, packs the NuGet packages, and publishes them to NuGet.org (using `NUGET_API_KEY`).
+3. The workflow builds `Hairs.slnx`, runs the test suite, packs the NuGet packages, and publishes them to NuGet.org (using `NUGET_API_KEY`).
+
+Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-validation) are skipped there, because the workflow does not download it. This is the only workflow in the repository, so nothing builds or tests a push or pull request on its own.
+
+---
+
+## 7. Command Reference
+
+| Command | Options |
+|---|---|
+| `hairs coverage` | `--root`, `--extensions`, `--markdown`, `--json`, `--minimum` |
+| `hairs check` | `--root`, `--extensions`, `--changed`, `--fail-on-stale` |
+| `hairs list` | `--root`, `--extensions`, `--status` |
+| `hairs supply-chain` | `--root`, `--markdown`, `--json`, `--minimum`, `--fail-on-stale` |
+| `hairs review wizard` | One of `--preview`, `--prepare`, `--review`, `--finalize`; `--root`; `--assessments` with preview or prepare; `--editor`, `--revisit` with review |
+| `hairs assurance list` | `--root`, `--files`, `--strict`, `--all-units`, `--json` |
+| `hairs assurance insert` | `--root`, `--assessments`, `--dry-run`, `--json` |
+| `hairs assurance generate` | `--root`, `--dry-run`, `--adopt` |
+| `hairs assurance check` | `--root`, `--config`, `--release`, `--sources-only`, `--configuration`, `--platform`, `--target-framework`, `--annotation-prefix`, `--annotation-limit`, `--json` |
+| `hairs assurance status` | `--root`, `--config` |
+| `hairs assurance prune` | `--root`, `--dry-run`, `--json` |
+| `hairs assurance migrate` | `--root`, `--dry-run` |
+
+- `--root` defaults to the working directory.
+- `--json -` writes the JSON of an `assurance` command to standard output.
+- `--config <file>` reads the configuration from elsewhere, for a component that has none of its own.
+- `--sources-only` compares the covered files and the manifest's entries but not the text of the reports, for a component whose own tooling writes them.
+- `hairs assurance --help` explains each assurance option.
+
+Exit codes are `0` when the command did what was asked, `1` when something was refused or a gate failed, and `2` for a usage or configuration error.

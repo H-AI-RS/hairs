@@ -25,10 +25,12 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 ## Highlights & Capabilities
 
 - **Zero Coupling / Pure Standalone:** Owns its solution (`Hairs.slnx`), shared core library (`Hairs`), CLI tool (`Hairs.Cli`), and unit test suite (`Hairs.Tests`).
-- **Dual-Layer Assurance:**
+- **Layered Assurance:**
   - **File Review Engine:** Content-addressed file freshness with normalized SHA-256 hashes (`sha256-nlf:`), structured reviewer decisions, and anchored review notes.
   - **Declaration Assurance Gate:** In-source code annotations (`// Hairs-AI:`, `// Hairs-Human:`, `// Hairs-Falsified-If:`) with Roslyn-driven structural fingerprinting, state machines, and release verification gates.
   - **Deterministic Verification:** Opt-in release evidence for supported declaration properties using human-approved, fingerprinted rules and references. [Setup and supported scopes](workflow.md#deterministic-verification)
+- **Supply Chain Audit:** Review state of workflows, build scripts, package manifests, tool configuration and vendored code. [What is covered](concepts.md#supply-chain-integrity-review)
+- **Review Wizard:** A guided, resumable terminal review of a component's declarations, from preparation to signed fingerprints. [How to run it](workflow.md#review-wizard)
 - **Strict Verification Standards:** Built with `LangVersion=latest`, `Nullable=enable`, and `TreatWarningsAsErrors=true`.
 
 ---
@@ -38,26 +40,39 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 ```
 hairs/
 ├── Hairs.slnx                  # Standalone solution
-├── Directory.Build.props       # .NET 10, Nullable, TreatWarningsAsErrors
+├── Directory.Build.props       # LangVersion, Nullable, TreatWarningsAsErrors, version
 ├── Directory.Packages.props    # Central Package Management (CPM)
+├── hairs.config.json           # The assurance configuration HAIRS uses on itself
+├── pack.ps1                    # Packs both NuGet packages
+├── validate-pinned-winmd.ps1   # Runs the P/Invoke verifier against pinned Windows metadata
 ├── src/
 │   ├── Hairs/                  # Core shared library (Hairs.dll)
+│   │   ├── *.cs                # FileReview, ReviewStore, ReviewCoverage, ReviewContentHash
 │   │   ├── Storage/            # IHairsStorage, FileSystemHairsStorage, HairsPath
-│   │   ├── Review/             # FileReview, ReviewStore, ReviewCoverage, ReviewContentHash
 │   │   ├── SupplyChain/        # SupplyChainAuditor, SupplyChainAsset, SupplyChainAuditReport
 │   │   ├── Assurance/          # AssuranceUnit, AssuranceAnnotation, AssuranceGenerator, AssuranceChecks
 │   │   └── Language/CSharp/    # CSharpAssuranceScanner, CSharpAssuranceFileScanner (Roslyn)
 │   └── Hairs.Cli/              # CLI executable & dotnet tool (hairs)
-│       ├── Program.cs          # Entry point (coverage, check, list, supply-chain, assurance)
-│       └── Assurance/          # Discovery, insertion, pruning, generation, gate commands
+│       ├── Program.cs          # Entry point (coverage, check, list, supply-chain, review wizard, assurance)
+│       └── Assurance/          # Assurance commands, review wizard, deterministic and P/Invoke verification
 ├── tests/
-│   └── Hairs.Tests/            # Comprehensive unit test suite (392 tests, xUnit v3)
-└── *.md                        # In-depth architectural & workflow documentation
+│   ├── Hairs.Tests/            # Unit test suite (xUnit v3)
+│   └── fixtures/pinned-winmd/  # Sample component for the P/Invoke verifier
+└── *.md                        # Architecture, workflow and roadmap documentation
 ```
 
 ---
 
 ## Installation & CLI Usage
+
+### Installing the CLI
+
+`Hairs.Cli` is published to NuGet.org as a preview. With the .NET 10 SDK installed:
+
+```powershell
+dotnet tool install --global Hairs.Cli --prerelease
+hairs --help
+```
 
 ### Building
 
@@ -67,15 +82,17 @@ Build the entire solution:
 dotnet build Hairs.slnx -c Release
 ```
 
-Run all 392 unit tests:
+Run the unit tests:
 
 ```powershell
 dotnet run --project tests/Hairs.Tests -c Release
 ```
 
+Some tests compare HAIRS with the installed SDK by starting `dotnet msbuild`, and they take most of the run. A few need [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped without it.
+
 ### CLI Commands
 
-The CLI executable is `Hairs.Cli.exe` (tool command name `hairs`).
+The CLI executable is `Hairs.Cli.exe` (tool command name `hairs`). All options and exit codes are in the [command reference](workflow.md#7-command-reference).
 
 #### 1. File Review Coverage & Freshness
 
@@ -87,6 +104,12 @@ The CLI executable is `Hairs.Cli.exe` (tool command name `hairs`).
   ```powershell
   hairs check --root . --changed changed-files.txt --fail-on-stale
   ```
+- **List Every File and Its Review State:**
+  ```powershell
+  hairs list --root .
+  ```
+
+These commands report on review records. The CLI cannot write one yet: [how to record a review](workflow.md#recording-a-review).
 
 #### 2. Supply Chain Integrity Review
 
@@ -131,6 +154,21 @@ Audit repository assets critical to supply chain security (CI/CD workflows, buil
   ```powershell
   hairs assurance check --root . --release
   ```
+- **Rename Annotations from Before the Split from Broiler:**
+  ```powershell
+  hairs assurance migrate --root . --dry-run
+  ```
+
+#### 4. Review Wizard
+
+Work through a component's declarations one at a time. Each step is its own command, and the review can be stopped and resumed:
+
+```powershell
+hairs review wizard --preview
+hairs review wizard --prepare
+hairs review wizard --review
+hairs review wizard --finalize
+```
 
 ---
 
@@ -180,6 +218,8 @@ Each component or project opts in by placing a `hairs.config.json` in its direct
 }
 ```
 
+The [configuration reference](workflow.md#configuration-reference) lists every property and its default.
+
 ---
 
 ## In-Source Assurance Format
@@ -211,3 +251,4 @@ public void Execute(Request request)
 - [Workflow and CI](workflow.md): Step-by-step assessment, human signing, and CI release gates.
 - [Implementation Map](implementation.md): Complete mapping of types, modules, and architecture in `Hairs`.
 - [Findings & Architectural Decisions](findings.md): Resolved differences, clean boundaries, and safety guarantees.
+- [Roadmap](roadmap.md): Current state and planned work, with details for the [review wizard](review-wizard-roadmap.md) and the [P/Invoke verifier](pinvoke-verifier-roadmap.md).
