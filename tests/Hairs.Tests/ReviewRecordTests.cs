@@ -3,7 +3,9 @@
 
 using System;
 using System.Globalization;
+using System.Text;
 using Hairs;
+using Hairs.Storage;
 
 namespace Hairs.Tests;
 
@@ -13,6 +15,8 @@ namespace Hairs.Tests;
 public sealed class ReviewRecordTests
 {
     private const string Source = "class A\n{\n    void M() { }\n}\n";
+
+    private static readonly byte[] Binary = [0x4D, 0x5A, 0x90, 0x00, 0x80, 0x81, 0x82];
 
     [Fact(Timeout = 600000)]
     public void A_File_With_No_Record_Is_Unreviewed()
@@ -89,6 +93,63 @@ public sealed class ReviewRecordTests
         Assert.Equal(
             ReviewFreshness.Stale,
             ReviewStateEvaluator.Evaluate(review, "class A\n{\n\tvoid M();\n}\n").Freshness);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("a\nb\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
+    [InlineData("a\r\nb\r\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
+    [InlineData("a\rb\r", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
+    [InlineData("\uFEFFa\r\nb\r\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
+    [InlineData("\uFEFF\uFEFFa\nb\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
+    [InlineData("\uFFFD\n", "8d75cfafa290dea108e554948eae67ba5c418cad73059f9452ff6fc652d5c869")]
+    [InlineData("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")]
+    public void A_Utf8_File_Keeps_The_Hash_It_Had_Before_Binaries_Were_Told_Apart(string text, string expected) =>
+        Assert.Equal("sha256-nlf:" + expected, ReviewContentHash.Compute(Encoding.UTF8.GetBytes(text)));
+
+    [Fact(Timeout = 600000)]
+    public void A_Review_Of_An_Unchanged_Binary_Is_Verified()
+    {
+        FileReview review = FileReview.Empty("tool.bin")
+            .WithDecision(ReviewStatus.Reviewed, "Enrico", Binary, Stamp);
+
+        Assert.StartsWith("sha256-raw:", review.ReviewedContentHash, StringComparison.Ordinal);
+        Assert.True(ReviewContentHash.IsKnownAlgorithm(review.ReviewedContentHash));
+        Assert.True(ReviewStateEvaluator.Evaluate(review, StorageResult<byte[]>.Ok([.. Binary])).IsVerified);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData(new byte[] { 0x4D, 0x5A, 0x91, 0x00, 0xFF, 0xFE, 0xC0 })]
+    [InlineData(new byte[] { 0x4D, 0x5A, 0x90, 0x00, 0x80, 0x81, 0x82, 0x0A })]
+    [InlineData(new byte[] { 0x4D, 0x5A })]
+    public void A_Changed_Binary_Makes_Its_Review_Stale(byte[] changed)
+    {
+        FileReview review = FileReview.Empty("tool.bin")
+            .WithDecision(ReviewStatus.Reviewed, "Enrico", Binary, Stamp);
+
+        Assert.True(ReviewStateEvaluator.Evaluate(review, StorageResult<byte[]>.Ok(changed)).IsStaleApproval);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Hash_Of_Decoded_Text_Does_Not_Confirm_A_Binary()
+    {
+        // What a version that hashed every file as text recorded for this binary.
+        FileReview review = FileReview.Empty("tool.bin")
+            .WithDecision(ReviewStatus.Reviewed, "Enrico", Encoding.UTF8.GetString(Binary), Stamp);
+
+        Assert.True(ReviewStateEvaluator.Evaluate(review, StorageResult<byte[]>.Ok(Binary)).IsStaleApproval);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_File_That_Cannot_Be_Read_Is_Unknown()
+    {
+        FileReview review = FileReview.Empty("tool.bin")
+            .WithDecision(ReviewStatus.Reviewed, "Enrico", Binary, Stamp);
+
+        ReviewState state = ReviewStateEvaluator.Evaluate(
+            review, StorageResult<byte[]>.Fail(StorageFailureKind.PermissionDenied, "denied"));
+
+        Assert.Equal(ReviewFreshness.Unknown, state.Freshness);
+        Assert.False(state.IsVerified);
     }
 
     [Fact(Timeout = 600000)]

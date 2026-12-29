@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Hairs;
 using Hairs.Cli;
+using Hairs.Storage;
 
 namespace Hairs.Tests;
 
@@ -118,6 +120,26 @@ public sealed class ReviewCoverageTests
         Assert.Equal(2, regressions.Count);
         Assert.DoesNotContain(regressions, file => file.Path == "never.cs");
         Assert.DoesNotContain(regressions, file => file.Path == "fine.cs");
+    }
+
+    [Fact(Timeout = 600000)]
+    public async Task A_Changed_Source_File_That_Is_Not_Utf8_Is_A_Regression()
+    {
+        // Windows-1252, where 0xFC and 0xF6 are different letters and neither is valid UTF-8.
+        byte[] reviewed = [.. "// "u8, 0xFC, .. "\n"u8];
+        byte[] changed = [.. "// "u8, 0xF6, .. "\n"u8];
+
+        using var component = new TemporaryComponent();
+        component.WriteBytes("src/A.cs", reviewed);
+        await new ReviewStore(new FileSystemHairsStorage(component.Root)).WriteAsync(FileReview.Empty("src/A.cs")
+            .WithDecision(ReviewStatus.Reviewed, "Enrico", reviewed, new(2026, 9, 4, 9, 14, 0, TimeSpan.Zero)));
+
+        ReviewedFile before = Assert.Single(await ReviewReport.EvaluateAsync(component.Root, ["src/A.cs"]));
+        Assert.True(before.State.IsVerified);
+
+        component.WriteBytes("src/A.cs", changed);
+        IReadOnlyList<ReviewedFile> after = await ReviewReport.EvaluateAsync(component.Root, ["src/A.cs"]);
+        Assert.True(Assert.Single(ReviewReport.Regressions(after)).State.IsStaleApproval);
     }
 
     [Fact(Timeout = 600000)]

@@ -4,6 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Hairs.Storage;
 using Hairs.SupplyChain;
@@ -120,6 +123,159 @@ public sealed class SupplyChainTests
     }
 
     [Fact]
+    public async Task An_Unchanged_Binary_Stays_Verified()
+    {
+        byte[] tool = [0x4D, 0x5A, 0x90, 0x00, 0x80, 0x81, 0x82, .. "payload"u8];
+
+        using var repository = new TemporaryComponent();
+        repository.WriteBytes("vendor/tool.bin", tool);
+        await RecordAsync(repository, FileReview.Empty("vendor/tool.bin")
+            .WithDecision(ReviewStatus.Reviewed, "Alice", tool, Stamp));
+
+        SupplyChainAuditReport report = await AuditAsync(repository, "vendor/tool.bin");
+
+        SupplyChainAsset asset = Assert.Single(report.Assets);
+        Assert.True(asset.IsVerified);
+        Assert.True(report.IsCompliant);
+
+        // The plain SHA-256 of the file, as any other tool computes it.
+        Assert.Equal("sha256-raw:2136d732039bddfc4756d41863214e1d3114e28fa28b5d72105fd460d3c506a8", asset.ContentHash);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x4D, 0x5A, 0x90, 0x00, 0x80, 0x81, 0x82 }, new byte[] { 0x4D, 0x5A, 0x91, 0x00, 0xFF, 0xFE, 0xC0 })]
+    [InlineData(new byte[] { 0x4D, 0x5A, 0x90, 0x0D, 0x0A }, new byte[] { 0x4D, 0x5A, 0x90, 0x0A })]
+    public async Task A_Changed_Binary_Is_Stale(byte[] reviewed, byte[] changed)
+    {
+        // Decoded and normalized, the two cannot be told apart.
+        Assert.Equal(
+            ReviewContentHash.Normalize(Encoding.UTF8.GetString(reviewed)),
+            ReviewContentHash.Normalize(Encoding.UTF8.GetString(changed)));
+
+        using var repository = new TemporaryComponent();
+        repository.WriteBytes("vendor/tool.bin", reviewed);
+        await RecordAsync(repository, FileReview.Empty("vendor/tool.bin")
+            .WithDecision(ReviewStatus.Reviewed, "Alice", reviewed, Stamp));
+
+        repository.WriteBytes("vendor/tool.bin", changed);
+        SupplyChainAuditReport report = await AuditAsync(repository, "vendor/tool.bin");
+
+        Assert.True(Assert.Single(report.Assets).IsStale);
+        Assert.False(report.IsCompliant);
+    }
+
+    [Theory]
+    [InlineData("Write-Host 'Building'\nexit 0\n", false)]
+    [InlineData("Write-Host 'Building'\r\nexit 0\r\n", false)]
+    [InlineData("Write-Host 'Building'\r\nexit 0\r\n", true)]
+    public async Task A_Text_Asset_Keeps_Its_Existing_Review_Across_Line_Endings(string checkout, bool byteOrderMark)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("pack.ps1", checkout, byteOrderMark);
+
+        // Recorded by a version that hashed every file as text.
+        await RecordAsync(repository, new FileReview
+        {
+            Path = "pack.ps1",
+            Status = ReviewStatus.Reviewed,
+            Reviewer = "Alice",
+            ReviewedAt = Stamp,
+            ReviewedContentHash = "sha256-nlf:b8bbf8ad26c045260343a2d9ca796f7cc13846667a92904e1ef2e1e5ba3a494e",
+        });
+
+        SupplyChainAuditReport report = await AuditAsync(repository, "pack.ps1");
+
+        Assert.True(Assert.Single(report.Assets).IsVerified);
+        Assert.True(report.IsCompliant);
+    }
+
+    [Theory]
+    [InlineData(ReviewStatus.Unreviewed)]
+    [InlineData(ReviewStatus.InReview)]
+    [InlineData(ReviewStatus.Reviewed)]
+    [InlineData(ReviewStatus.NeedsChange)]
+    public async Task An_Unreadable_Asset_Is_Reported_And_Not_Compliant(ReviewStatus recorded)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("vendor/tool.bin", "tool");
+
+        // Without a recorded hash, so that "no hash" on both sides must not pass for a match.
+        await RecordAsync(repository, new FileReview
+        {
+            Path = "vendor/tool.bin",
+            Status = recorded,
+            Reviewer = "Alice",
+            ReviewedAt = Stamp,
+        });
+
+        SupplyChainAuditReport report;
+        using (new FileStream(repository.PathOf("vendor/tool.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            report = await AuditAsync(repository, "vendor/tool.bin");
+
+        SupplyChainAsset asset = Assert.Single(report.Assets);
+        Assert.True(asset.IsUnreadable);
+        Assert.True(asset.NeedsReview);
+        Assert.False(asset.IsFresh);
+        Assert.Equal(recorded, asset.Status);
+
+        Assert.Equal(1, report.UnreadableCount);
+        Assert.Equal(0, report.VerifiedCount + report.StaleCount + report.FlaggedCount + report.UnreviewedCount);
+        Assert.Equal(0.0, report.CoveragePercent);
+        Assert.False(report.IsCompliant);
+
+        string markdown = report.ToMarkdown();
+        Assert.Contains("| Unreadable | 1 | 100.0 % |", markdown);
+        Assert.Contains($"| {recorded} | **UNREADABLE** |", markdown);
+
+        using JsonDocument json = JsonDocument.Parse(report.ToJson());
+        Assert.Equal(1, json.RootElement.GetProperty("unreadable").GetInt32());
+        JsonElement entry = json.RootElement.GetProperty("assets")[0];
+        Assert.Equal(asset.ReadFailure!.Kind.ToString(), entry.GetProperty("readFailure").GetString());
+        Assert.False(entry.TryGetProperty("contentHash", out _));
+    }
+
+    [Theory]
+    [InlineData("vendor/tool.bin", StorageFailureKind.NotFound)]
+    [InlineData("vendor/aux.c", StorageFailureKind.OutsideGrant)] // A name Windows reserves.
+    public async Task A_Candidate_The_Storage_Cannot_Serve_Is_Unreadable(string path, StorageFailureKind expected)
+    {
+        using var repository = new TemporaryComponent();
+
+        SupplyChainAuditReport report = await AuditAsync(repository, path);
+
+        Assert.Equal(expected, Assert.Single(report.Assets).ReadFailure!.Kind);
+        Assert.False(report.IsCompliant);
+    }
+
+    [Theory]
+    [InlineData("int x; // \u00FC\r\n", "utf-8", true)]
+    [InlineData("int x; // \uFFFD\n", "utf-8", false)]
+    [InlineData("int x; // \u00FC\n", "windows-1252", false)]
+    public async Task A_Storage_That_Only_Reads_Text_Serves_Utf8_And_Nothing_Else(
+        string text, string encoding, bool readable)
+    {
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditAsync(
+            new TextOnlyStorage(text, encoding), ["vendor/external.c"]);
+
+        SupplyChainAsset asset = Assert.Single(report.Assets);
+        Assert.Equal(!readable, asset.IsUnreadable);
+        Assert.Equal(readable ? ReviewContentHash.Compute(text) : null, asset.ContentHash);
+    }
+
+    [Fact]
+    public async Task A_Directory_That_Cannot_Be_Listed_Does_Not_Pass_For_Empty()
+    {
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditAsync(
+            new TextOnlyStorage(string.Empty, "utf-8"));
+
+        SupplyChainAsset directory = Assert.Single(report.Assets);
+        Assert.Equal("vendor", directory.Path);
+        Assert.Equal(SupplyChainAssetType.ThirdPartyCode, directory.AssetType);
+        Assert.Equal(StorageFailureKind.PermissionDenied, directory.ReadFailure!.Kind);
+        Assert.False(report.IsCompliant);
+    }
+
+    [Fact]
     public void Markdown_And_Json_Reports_Render_Properly()
     {
         var assets = new List<SupplyChainAsset>
@@ -149,5 +305,51 @@ public sealed class SupplyChainTests
         Assert.Contains("\"verified\": 1", json);
         Assert.Contains("\"stale\": 1", json);
         Assert.Contains("\"coveragePercent\": 33.33", json);
+    }
+
+    private static async Task RecordAsync(TemporaryComponent repository, FileReview review) =>
+        Assert.True((await new ReviewStore(new FileSystemHairsStorage(repository.Root)).WriteAsync(review)).Succeeded);
+
+    private static async Task<SupplyChainAuditReport> AuditAsync(TemporaryComponent repository, string path) =>
+        await SupplyChainAuditor.AuditAsync(new FileSystemHairsStorage(repository.Root), [path]);
+
+    /// <summary>
+    /// A storage written before <see cref="IHairsStorage.ReadBytesAsync"/> existed. It holds a
+    /// vendor directory that it may not list, and a src directory that vanishes meanwhile.
+    /// </summary>
+    private sealed class TextOnlyStorage(string text, string encoding) : IHairsStorage
+    {
+        public StorageCapabilities Capabilities => StorageCapabilities.Read;
+
+        public IReadOnlyList<string> GrantedRoots => [];
+
+        public ValueTask<StorageResult<StorageTextContent>> ReadTextAsync(
+            string relativePath, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(StorageResult<StorageTextContent>.Ok(
+                new StorageTextContent(text, new TextEncodingInfo(encoding, HasByteOrderMark: false), null, null)));
+
+        public ValueTask<StorageResult<IReadOnlyList<StorageEntry>>> ListAsync(
+            string relativeDirectory, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(relativeDirectory switch
+            {
+                "" => StorageResult<IReadOnlyList<StorageEntry>>.Ok(
+                    [new StorageEntry("src", true, 0, null, null), new StorageEntry("vendor", true, 0, null, null)]),
+                "vendor" => StorageResult<IReadOnlyList<StorageEntry>>.Fail(StorageFailureKind.PermissionDenied, "denied"),
+                _ => StorageResult<IReadOnlyList<StorageEntry>>.Fail(StorageFailureKind.NotFound, relativeDirectory),
+            });
+
+        public ValueTask<StorageResult<string>> WriteTextAsync(
+            string relativePath, string text, TextEncodingInfo encoding, string? expectedRevision,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public ValueTask<StorageResult<StorageEntry>> StatAsync(
+            string relativePath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public ValueTask<StorageResult<bool>> DeleteAsync(
+            string relativePath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public ValueTask<StorageResult<StorageEntry>> RenameAsync(
+            string fromRelativePath, string toRelativePath, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

@@ -25,7 +25,7 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 ## The Three Layers of Evidence
 
 1. **Component Record (`HUMAN_REVIEW.md`):** Generated from the human lines in the source: which declarations carry a decision, by whom, and for which version. It is not edited by hand.
-2. **File Review (`.hairs-review/<path>.review.json`):** Content-addressed decision over an entire source file based on normalized full-text SHA-256 (`sha256-nlf:`).
+2. **File Review (`.hairs-review/<path>.review.json`):** Content-addressed decision over an entire source file based on normalized full-text SHA-256 (`sha256-nlf:`), or on its raw bytes when it is not valid UTF-8 (`sha256-raw:`).
 3. **Declaration Code Assurance (In-source `// Hairs-*`):** Fine-grained unit-level assessment and human review attached directly to code symbols (classes, methods, properties).
 
 A release engineer who also wants to attest the scope and conditions of a release writes that down in a separate document. To keep it at `HUMAN_REVIEW.md`, point `artefacts.humanReview` in `hairs.config.json` at another file. The generated `CODE-ASSURANCE.md` then names the hand-written record and says that it is not counted.
@@ -53,26 +53,31 @@ Assets are recognized by path and file name only. A source file whose declaratio
 
 ### Content-Addressed Supply Chain Tracking
 
-All supply chain assets are tracked with the same content-addressed normalized SHA-256 (`sha256-nlf:`) mechanism as source code:
+All supply chain assets are tracked with the same content-addressed SHA-256 mechanism as source code (see [File Content Hash](#file-content-hash-sha256-nlf-and-sha256-raw)):
 - Stored as human review records under `.hairs-review/<path>.review.json`.
-- Any edit to a CI/CD workflow, build script, package version, or tool configuration immediately alters the content hash, transitioning the asset from `Current` to `Stale`.
-- `hairs supply-chain --fail-on-stale` exits with code 1 when any asset is unreviewed, modified or flagged, so a pipeline that runs it stops there.
-
-> **Known limitation:** The hash is taken over the file decoded as UTF-8. Bytes that are not valid UTF-8 all decode to the same replacement character, so a vendored binary can change without its hash moving, and its review stays current. Pin binaries another way until this is fixed. See the [roadmap](roadmap.md#1-hash-binary-files-by-their-bytes).
+- Any edit to a CI/CD workflow, build script, package version, or tool configuration immediately alters the content hash, transitioning the asset from `Current` to `Stale`. The same applies to a changed byte in a vendored binary.
+- An asset that cannot be read is reported as unreadable. No review of it can be confirmed, so it never counts as verified.
+- Under the `hairs supply-chain --fail-on-stale` gate, unreviewed, modified, or unreadable supply chain files immediately block the release pipeline.
 
 ---
 
 ## Content Identity and Fingerprinting
 
-### File Content Hash (`sha256-nlf:`)
+### File Content Hash (`sha256-nlf:` and `sha256-raw:`)
 
-File reviews compute SHA-256 over normalized content:
-- Reads the file as UTF-8 text. Binary files are a [known limitation](#content-addressed-supply-chain-tracking).
+File reviews compute SHA-256 over the file. The prefix of the recorded value names the method.
+
+A file that is valid UTF-8 is hashed over normalized content (`sha256-nlf:`):
 - Strips any leading Byte Order Mark (BOM).
 - Normalizes all line endings (`\r\n`, `\r`) to standard Unix line feeds (`\n`).
 - Retains all other whitespace, comments, and character tokens verbatim.
 
 If a file is edited and later reverted to its exact previous normalized content, HAIRS recognizes that the review is current again without human intervention.
+
+Any other file, such as a binary or a UTF-16 or Windows-1252 source, is hashed over its raw bytes (`sha256-raw:`). The value equals the output of `sha256sum`. Line endings count here, so a review holds only for checkouts that use the same ones.
+
+- **Older records:** Earlier versions recorded `sha256-nlf:` for every file. That value cannot confirm a file that is not valid UTF-8, so such a review is stale until a human renews it.
+- **Limitation:** A binary that happens to be valid UTF-8, for example one with only ASCII bytes, is hashed as text. A change that only swaps its line endings or adds a leading BOM goes undetected.
 
 ### Unit Structural Fingerprints
 
