@@ -32,11 +32,11 @@ Use a disposable Broiler.Native checkout. Prepare a review, approve a declaratio
 - Let the CLI record a file review. It reads the records in `.hairs-review/`, but `ReviewStore.WriteAsync` has no caller outside the tests. `GitIdentity` and `GitRevisionProvider` can already supply the reviewer's name and the commit.
 - Offer whole files and supply-chain assets as review queues, using `SourceInventory`, `SupplyChainAuditor` and `ReviewStore`.
 - Keep the rules of the declaration wizard. Bind each decision to the content shown, drop it when the content changes, and record only explicit decisions.
-- Binary assets first need a hash that covers their bytes ([roadmap, item 1](roadmap.md#1-hash-binary-files-by-their-bytes)). Otherwise a decision would not be bound to what was reviewed.
+- Pass the bytes that were shown to `FileReview.WithDecision`. Binary files are hashed over their bytes, so a decision is bound to exactly what was reviewed.
 
 ## Milestone 6 — Make large reviews practical
 
-- Let the reviewer choose what comes first. The queue is ordered by path and line only. The pilot had 846 declarations, and HAIRS itself has 1,039.
+- Let the reviewer choose what comes first. The queue is ordered by path and line only. The pilot had 846 declarations, and HAIRS itself has 1,051.
 - Keep findings and questions beyond the session. They exist only in `.hairs-wizard/session.json`. `ReviewNote` already models questions, concerns and to-dos with an anchor in the code.
 - Let the reviewer state their own assessment. The human line supports `IP=`, `Security=`, `Resources=`, `CS=` and `CL=`, but finalization writes only the alias and the fingerprint.
 - Accept arguments for the editor. `--editor` takes only a program, so an editor that needs an option to wait, such as `code --wait`, cannot be used directly.

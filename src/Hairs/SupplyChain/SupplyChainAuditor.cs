@@ -162,8 +162,8 @@ public static class SupplyChainAuditor
         ReviewStore.ReviewRecordSet records = await store.ReadAllAsync(cancellationToken).ConfigureAwait(false);
         IReadOnlyDictionary<string, FileReview> reviewMap = records.Reviews;
 
-        var paths = candidatePaths ?? await DiscoverAssetsAsync(storage, cancellationToken).ConfigureAwait(false);
         var audited = new List<SupplyChainAsset>();
+        var paths = candidatePaths ?? await DiscoverAssetsAsync(storage, audited, cancellationToken).ConfigureAwait(false);
 
         foreach (string path in paths)
         {
@@ -172,16 +172,18 @@ public static class SupplyChainAuditor
             if (!TryClassify(path, out SupplyChainAssetType type, out string desc))
                 continue;
 
-            StorageResult<StorageTextContent> contentResult = await storage.ReadTextAsync(path, cancellationToken).ConfigureAwait(false);
-            if (!contentResult.Succeeded || contentResult.Value is null)
-                continue;
-
-            string content = contentResult.Value.Text;
-            string currentHash = ReviewContentHash.Compute(content);
+            StorageResult<byte[]> read = await storage.ReadBytesAsync(path, cancellationToken).ConfigureAwait(false);
+            string? currentHash = null;
+            StorageFailure? readFailure = null;
+            if (read.Succeeded && read.Value is not null)
+                currentHash = ReviewContentHash.Compute(read.Value);
+            else
+                readFailure = read.Failure ?? new StorageFailure(StorageFailureKind.Unknown, $"'{path}' could not be read.");
 
             if (reviewMap.TryGetValue(path, out FileReview? review))
             {
                 bool isFresh = review.Status == ReviewStatus.Reviewed &&
+                               currentHash is not null &&
                                string.Equals(review.ReviewedContentHash, currentHash, StringComparison.Ordinal);
 
                 audited.Add(new SupplyChainAsset(
@@ -192,7 +194,8 @@ public static class SupplyChainAuditor
                     IsFresh: isFresh,
                     Reviewer: review.Reviewer,
                     ReviewedAt: review.ReviewedAt,
-                    ContentHash: currentHash));
+                    ContentHash: currentHash,
+                    ReadFailure: readFailure));
             }
             else
             {
@@ -202,7 +205,8 @@ public static class SupplyChainAuditor
                     Description: desc,
                     Status: ReviewStatus.Unreviewed,
                     IsFresh: false,
-                    ContentHash: currentHash));
+                    ContentHash: currentHash,
+                    ReadFailure: readFailure));
             }
         }
 
@@ -253,6 +257,7 @@ public static class SupplyChainAuditor
 
     private static async ValueTask<IReadOnlyList<string>> DiscoverAssetsAsync(
         IHairsStorage storage,
+        List<SupplyChainAsset> unlisted,
         CancellationToken cancellationToken)
     {
         var found = new List<string>();
@@ -261,7 +266,21 @@ public static class SupplyChainAuditor
         {
             StorageResult<IReadOnlyList<StorageEntry>> list = await storage.ListAsync(dir, cancellationToken).ConfigureAwait(false);
             if (!list.Succeeded || list.Value is null)
+            {
+                if (list.Failure?.Kind == StorageFailureKind.NotFound)
+                    return;
+
+                // Any assets in there would go unaudited, so report the directory in their place.
+                TryClassify(dir + "/", out SupplyChainAssetType type, out _);
+                unlisted.Add(new SupplyChainAsset(
+                    Path: dir,
+                    AssetType: type,
+                    Description: "Directory that could not be listed",
+                    Status: ReviewStatus.Unreviewed,
+                    IsFresh: false,
+                    ReadFailure: list.Failure ?? new StorageFailure(StorageFailureKind.Unknown, $"'{dir}' could not be listed.")));
                 return;
+            }
 
             foreach (StorageEntry entry in list.Value)
             {

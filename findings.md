@@ -14,7 +14,7 @@ HAIRS is now completely standalone:
 - **Solution:** Owns `Hairs.slnx` at the project root.
 - **Core Library (`Hairs`):** Contains the storage abstraction, review store, coverage engine, assurance state machine, and Roslyn AST scanner.
 - **CLI (`Hairs.Cli`):** Executable as `hairs` via `Hairs.Cli.exe` or `dotnet tool run hairs`.
-- **Zero Host Coupling:** No UI, terminal emulator, or windowing dependencies. Storage is abstracted through `IHairsStorage` with standard `FileSystemHairsStorage`. A few built-in defaults still come from the original host, such as directory names that the coverage inventory skips. The [roadmap](roadmap.md#6-remove-defaults-from-the-original-host) lists them.
+- **Zero Host Coupling:** No UI, terminal emulator, or windowing dependencies. Storage is abstracted through `IHairsStorage` with standard `FileSystemHairsStorage`. A few built-in defaults still come from the original host, such as directory names that the coverage inventory skips. The [roadmap](roadmap.md#5-remove-defaults-from-the-original-host) lists them.
 
 ---
 

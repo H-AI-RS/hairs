@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   16
-// Annotated:        0/16
+// Relevant units:   17
+// Annotated:        0/17
 // Exempt:           3
-// Human-reviewed:   0/16
+// Human-reviewed:   0/17
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       16
+// Unverified:       17
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -77,6 +77,28 @@ public sealed class FileSystemHairsStorage : IHairsStorage
         catch (IOException exception)
         {
             return Fail<StorageTextContent>(StorageFailureKind.Unknown, exception.Message);
+        }
+    }
+
+    public ValueTask<StorageResult<byte[]>> ReadBytesAsync(
+        string relativePath, CancellationToken cancellationToken = default)
+    {
+        if (!TryResolve(relativePath, out string full, out StorageFailure? failure))
+            return Fail<byte[]>(failure!);
+        if (!File.Exists(full))
+            return Fail<byte[]>(StorageFailureKind.NotFound, relativePath);
+
+        try
+        {
+            return ValueTask.FromResult(StorageResult<byte[]>.Ok(File.ReadAllBytes(full)));
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return Fail<byte[]>(StorageFailureKind.PermissionDenied, exception.Message);
+        }
+        catch (IOException exception)
+        {
+            return Fail<byte[]>(StorageFailureKind.Unknown, exception.Message);
         }
     }
 
@@ -253,7 +275,8 @@ public sealed class FileSystemHairsStorage : IHairsStorage
         {
             failure = new StorageFailure(
                 StorageFailureKind.OutsideGrant,
-                $"'{relativePath}' resolves outside the granted root.");
+                $"'{relativePath}' resolves outside the granted root, or uses a name that Windows " +
+                "reserves or that ends in a dot or space.");
             return false;
         }
 

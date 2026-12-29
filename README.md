@@ -26,7 +26,7 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 
 - **Zero Coupling / Pure Standalone:** Owns its solution (`Hairs.slnx`), shared core library (`Hairs`), CLI tool (`Hairs.Cli`), and unit test suite (`Hairs.Tests`).
 - **Layered Assurance:**
-  - **File Review Engine:** Content-addressed file freshness with normalized SHA-256 hashes (`sha256-nlf:`), structured reviewer decisions, and anchored review notes.
+  - **File Review Engine:** Content-addressed file freshness with SHA-256 hashes (line endings normalized for text, byte for byte for binaries), structured reviewer decisions, and anchored review notes.
   - **Declaration Assurance Gate:** In-source code annotations (`// Hairs-AI:`, `// Hairs-Human:`, `// Hairs-Falsified-If:`) with Roslyn-driven structural fingerprinting, state machines, and release verification gates.
   - **Deterministic Verification:** Opt-in release evidence for supported declaration properties using human-approved, fingerprinted rules and references. [Setup and supported scopes](workflow.md#deterministic-verification)
 - **Supply Chain Audit:** Review state of workflows, build scripts, package manifests, tool configuration and vendored code. [What is covered](concepts.md#supply-chain-integrity-review)

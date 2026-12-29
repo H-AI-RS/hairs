@@ -11,28 +11,40 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 | Area | State |
 |---|---|
 | File reviews | The library records and evaluates reviews. The CLI reports on them but cannot record one. |
-| Supply chain audit | Works as a report and as a gate, for assets recognized by path. |
+| Supply chain audit | Works as a report and as a gate, for assets recognized by path. Known gaps are listed under item 1. |
 | Declaration assurance | Complete: `list`, `insert`, `generate`, `check`, `status`, `prune`, `migrate`. |
 | Review wizard | Complete for declarations and piloted on Broiler.Native. |
 | Deterministic verification | Literal constants can satisfy the release gate. P/Invoke checks are advisory. |
 | Packages | A manually started workflow publishes `Hairs` and `Hairs.Cli` as `0.1.0` previews. |
-| HAIRS checked by HAIRS | The gate fails. 285 of 1,039 relevant units are assessed, and none is human-reviewed. |
+| HAIRS checked by HAIRS | The gate fails. 285 of 1,051 relevant units are assessed, and none is human-reviewed. |
+
+---
+
+## Done
+
+- **A changed binary makes its review stale.** A file that is not valid UTF-8 is hashed over its bytes, and an asset that cannot be read is reported and fails the gate. Existing reviews of text files stay valid. A review of a file that is not UTF-8 has to be recorded again.
 
 ---
 
 ## Next
 
-### 1. Hash binary files by their bytes
+### 1. Close the gaps in the review gates
 
-The supply chain gate can miss a changed binary. `FileSystemHairsStorage` decodes every file as UTF-8 before the content hash is taken, and all invalid bytes decode to the same replacement character. In a test, changing four bytes of a reviewed file in `vendor/` left it reviewed and fresh, and `hairs supply-chain --fail-on-stale` passed.
+The first four were reproduced with the CLI, and each lets a gate pass when it should not.
 
-- [ ] Hash the raw bytes of files that are not valid UTF-8, and keep existing records for text files valid.
-- [ ] Report assets that cannot be read. `SupplyChainAuditor` skips them without a message.
-- [ ] Add regression tests with binary assets.
+- [ ] Fail `supply-chain --fail-on-stale` for assets marked `in-review`. They are in none of the counts, so the gate passes.
+- [ ] Audit vendored files in directories named `bin`, `obj`, `artifacts`, `.vs` or `node_modules`. The auditor skips these names at any depth, so `vendor/tool/bin/tool.dll` is never listed.
+- [ ] Report reviewed source files that cannot be read. `hairs list` shows them as "review state unknown", but `hairs check --fail-on-stale` passes.
+- [ ] Decide how line endings should count in scripts. Replacing one line feed with a carriage return can turn the next command of a shell script into a comment, and the review stays current. Text hashes ignore line endings on purpose, so that Windows and Linux checkouts agree.
+- [ ] Pick up declarations marked `Origin=ThirdParty` or `Origin=Ported`. The comment on `SupplyChainAssetType.ThirdPartyCode` promises this, but only paths are checked.
+- [ ] Recognize `vendor/` and `third_party/` below the repository root.
+- [ ] Stop marking assets that nobody has reviewed as `STALE` in the report's last column.
+- [ ] Sort the assets in the JSON report. Their order follows the file system, so it differs between machines.
+- [ ] Decide whether test fixtures count. Four of the 16 assets in this repository are fixtures.
 
 ### 2. Get HAIRS through its own gate
 
-`hairs assurance check --root .` reports 1,188 violations. Most exist because the headers, reports and manifest were not regenerated after the last two feature commits. `generate` brings the number down to 757: 754 units without an assessment (412 in the CLI, 342 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
+`hairs assurance check --root .` reports 1,241 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 769: 766 units without an assessment (412 in the CLI, 354 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
 
 - [ ] Reassess the seven units in `AssuranceChecks`, `AssuranceGenerator` and `AssuranceInsertion` whose code changed after their assessment. Do this first, because `generate` stamps the new fingerprint on the old assessment.
 - [ ] Run `generate`, refresh `unannotated.json`, which lists 468 units, and commit the result.
@@ -43,7 +55,7 @@ The supply chain gate can miss a changed binary. `FileSystemHairsStorage` decode
 
 The only workflow is the NuGet one, and it is started by hand.
 
-- [ ] Build and test on Windows and Linux. All tests pass on Linux. The last Windows run was on the commit before deterministic verification was added.
+- [ ] Build and test on Windows and Linux. Started by hand, all tests pass on Linux, and on Windows all but the 15 that need the pinned metadata, which are skipped there.
 - [ ] Run `assurance check`, `coverage` and `supply-chain` on HAIRS itself, as information first and as a required check once item 2 is done.
 - [ ] Download the pinned Windows metadata so that the 15 test cases that need it are no longer skipped.
 
@@ -51,22 +63,14 @@ The only workflow is the NuGet one, and it is started by hand.
 
 `ReviewStore.WriteAsync` has no caller outside the tests, so the coverage and supply chain gates cannot be satisfied with the CLI alone. This is [milestone 5 of the review wizard](review-wizard-roadmap.md#milestone-5--review-whole-files-and-supply-chain-assets).
 
-### 5. Close the gaps in the supply chain audit
-
-- [ ] Pick up declarations marked `Origin=ThirdParty` or `Origin=Ported`. The comment on `SupplyChainAssetType.ThirdPartyCode` promises this, but only paths are checked.
-- [ ] Recognize `vendor/` and `third_party/` below the repository root.
-- [ ] Stop marking assets that nobody has reviewed as `STALE` in the report's last column.
-- [ ] Sort the assets in the JSON report. Their order follows the file system, so it differs between machines.
-- [ ] Decide whether test fixtures count. Four of the 16 assets in this repository are fixtures.
-
-### 6. Remove defaults from the original host
+### 5. Remove defaults from the original host
 
 - [ ] Make the directories that `coverage`, `check` and `list` skip configurable, and report what was skipped. `SourceInventory` has a fixed list that includes `packages`, `svg/` and `tests/wpt/`.
 - [ ] Replace the `Hairs.` name prefix that `SourceInventory` uses to recognize components in nested checkouts. It only fits this repository.
 - [ ] Remove the `d:\Broiler` path from `launchSettings.json`.
 - [ ] Correct the J6 message. It says that no fingerprint records a directive, but the scanner includes directives inside a declaration.
 
-### 7. Release a stable 0.1.0
+### 6. Release a stable 0.1.0
 
 - [ ] Pass the release gate on HAIRS itself (item 2).
 - [ ] Give the verifier the same fingerprint wherever it is built. See the [P/Invoke verifier roadmap](pinvoke-verifier-roadmap.md#1-make-the-verifier-fingerprint-reproducible).

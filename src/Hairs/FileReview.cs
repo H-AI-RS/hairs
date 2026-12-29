@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   10
-// Annotated:        0/10
+// Relevant units:   12
+// Annotated:        0/12
 // Exempt:           8
-// Human-reviewed:   0/10
+// Human-reviewed:   0/12
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       10
+// Unverified:       12
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -49,6 +49,10 @@ public sealed record FileReview
 
     public static FileReview Empty(string path) => new() { Path = path };
 
+    /// <summary>
+    /// Records a decision about text. For a file that may not be valid UTF-8, pass its bytes
+    /// instead: a review of text decoded from such a file never matches the file.
+    /// </summary>
     public FileReview WithDecision(
         ReviewStatus status,
         string reviewer,
@@ -56,8 +60,30 @@ public sealed record FileReview
         DateTimeOffset at,
         string? revision = null)
     {
-        ArgumentNullException.ThrowIfNull(reviewer);
         ArgumentNullException.ThrowIfNull(content);
+        return Decide(status, reviewer, ReviewContentHash.Compute(content), at, revision);
+    }
+
+    /// <summary>Records a decision about a file's bytes, whether they are text or not.</summary>
+    public FileReview WithDecision(
+        ReviewStatus status,
+        string reviewer,
+        byte[] content,
+        DateTimeOffset at,
+        string? revision = null)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return Decide(status, reviewer, ReviewContentHash.Compute(content), at, revision);
+    }
+
+    private FileReview Decide(
+        ReviewStatus status,
+        string reviewer,
+        string contentHash,
+        DateTimeOffset at,
+        string? revision)
+    {
+        ArgumentNullException.ThrowIfNull(reviewer);
 
         if (status != ReviewStatus.Unreviewed && string.IsNullOrWhiteSpace(reviewer))
         {
@@ -73,7 +99,7 @@ public sealed record FileReview
             Status = status,
             Reviewer = reviewer,
             ReviewedAt = at,
-            ReviewedContentHash = ReviewContentHash.Compute(content),
+            ReviewedContentHash = contentHash,
             ReviewedRevision = revision,
         };
     }

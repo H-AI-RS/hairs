@@ -66,11 +66,10 @@ public static class ReviewReport
                 continue;
             }
 
-            StorageResult<StorageTextContent> read = await storage
-                .ReadTextAsync(file, cancellationToken).ConfigureAwait(false);
+            StorageResult<byte[]> read = await storage
+                .ReadBytesAsync(file, cancellationToken).ConfigureAwait(false);
 
-            ReviewState state = ReviewStateEvaluator.Evaluate(
-                review, read.Succeeded ? read.Value!.Text : null);
+            ReviewState state = ReviewStateEvaluator.Evaluate(review, read);
 
             evaluated.Add(new ReviewedFile(
                 file, ReviewCoverage.ComponentOf(file), state, review.Reviewer, review.ReviewedAt));
