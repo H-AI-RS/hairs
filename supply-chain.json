@@ -1,9 +1,9 @@
 {
-  "totalAssets": 11,
+  "totalAssets": 16,
   "verified": 0,
   "stale": 0,
   "flagged": 0,
-  "unreviewed": 11,
+  "unreviewed": 16,
   "coveragePercent": 0,
   "isCompliant": false,
   "assets": [
@@ -35,13 +35,49 @@
       "contentHash": "sha256-nlf:0b090a8b2412e43c8e0122d4a9a95836a10dacf89a2b221ff30a4c4b6db8a332"
     },
     {
+      "path": "tests/fixtures/pinned-winmd/Layouts/Layouts.csproj",
+      "type": "PackageManifest",
+      "description": "Project and solution structure specification",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:ba01d0b585e290fde8e4ba45e299b1b1100f223b77cfdb3041ffcd58f51c6c8e"
+    },
+    {
+      "path": "tests/fixtures/pinned-winmd/Directory.Build.props",
+      "type": "PackageManifest",
+      "description": "Central package management / dependency manifest",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:17284cb74605517cbec8a8153505da71a685b28694b67b5ef80608cd79b1c0ea"
+    },
+    {
+      "path": "tests/fixtures/pinned-winmd/hairs.config.json",
+      "type": "Configuration",
+      "description": "Repository security, assurance, or environment configuration",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:326efe8858d8dbb55407a12873389d10e1daa9b6b510412de75eae844a57e8fe"
+    },
+    {
+      "path": "tests/fixtures/pinned-winmd/Probe.csproj",
+      "type": "PackageManifest",
+      "description": "Project and solution structure specification",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:ff6d501a4d6b0fda417c3833921e059490cdacec18d7b42a34eb3b08560d267c"
+    },
+    {
       "path": "tests/Hairs.Tests/Hairs.Tests.csproj",
       "type": "PackageManifest",
       "description": "Project and solution structure specification",
       "status": "Unreviewed",
       "isFresh": false,
       "reviewer": "",
-      "contentHash": "sha256-nlf:53f69519ac1295ea75540a74a591b1f193eeb6ecf1e21f81844372a1b315f5b5"
+      "contentHash": "sha256-nlf:7ce22850fb053f8f943f0026584fe25afde4118f1de64f9fafbff56e96a7b5ef"
     },
     {
       "path": ".gitattributes",
@@ -105,6 +141,15 @@
       "isFresh": false,
       "reviewer": "",
       "contentHash": "sha256-nlf:313eee69d3b169ff801f50357b85ca83c8b1f12618b2c06d9fafdee51bcc1d23"
+    },
+    {
+      "path": "validate-pinned-winmd.ps1",
+      "type": "BuildPipeline",
+      "description": "Build and packaging automation script",
+      "status": "Unreviewed",
+      "isFresh": false,
+      "reviewer": "",
+      "contentHash": "sha256-nlf:82a54f11ab91e1180c37e34b8e85250a304d7c85ea010f0e6fb757902d42c499"
     }
   ]
 }

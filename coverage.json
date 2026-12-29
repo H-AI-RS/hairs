@@ -1,11 +1,11 @@
 {
   "overall": {
     "name": "HAIRS",
-    "total": 78,
+    "total": 101,
     "verified": 0,
     "staleApprovals": 0,
     "flagged": 0,
-    "unreviewed": 78,
+    "unreviewed": 101,
     "openNotes": 0,
     "verifiedPercent": 0
   },
@@ -22,21 +22,21 @@
     },
     {
       "name": "Hairs.Cli",
-      "total": 10,
+      "total": 26,
       "verified": 0,
       "staleApprovals": 0,
       "flagged": 0,
-      "unreviewed": 10,
+      "unreviewed": 26,
       "openNotes": 0,
       "verifiedPercent": 0
     },
     {
       "name": "tests",
-      "total": 21,
+      "total": 28,
       "verified": 0,
       "staleApprovals": 0,
       "flagged": 0,
-      "unreviewed": 21,
+      "unreviewed": 28,
       "openNotes": 0,
       "verifiedPercent": 0
     }
