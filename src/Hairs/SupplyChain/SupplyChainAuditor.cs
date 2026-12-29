@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   10
-// Annotated:        0/10
+// Relevant units:   12
+// Annotated:        0/12
 // Exempt:           0
-// Human-reviewed:   0/10
+// Human-reviewed:   0/12
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       10
+// Unverified:       12
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -135,8 +135,7 @@ public static class SupplyChainAuditor
         }
 
         // 4. Vendored / Third-Party Code Paths
-        if (normalized.StartsWith("vendor/", StringComparison.OrdinalIgnoreCase) ||
-            normalized.StartsWith("third_party/", StringComparison.OrdinalIgnoreCase))
+        if (IsVendored(normalized))
         {
             assetType = SupplyChainAssetType.ThirdPartyCode;
             description = "Vendored external code dependency";
@@ -147,6 +146,10 @@ public static class SupplyChainAuditor
         description = string.Empty;
         return false;
     }
+
+    private static bool IsVendored(string normalized) =>
+        normalized.StartsWith("vendor/", StringComparison.OrdinalIgnoreCase) ||
+        normalized.StartsWith("third_party/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Audits all supply-chain assets in the storage against recorded file reviews.
@@ -176,7 +179,7 @@ public static class SupplyChainAuditor
             string? currentHash = null;
             StorageFailure? readFailure = null;
             if (read.Succeeded && read.Value is not null)
-                currentHash = ReviewContentHash.Compute(read.Value);
+                currentHash = ReviewContentHash.Compute(read.Value, path);
             else
                 readFailure = read.Failure ?? new StorageFailure(StorageFailureKind.Unknown, $"'{path}' could not be read.");
 
@@ -230,29 +233,80 @@ public static class SupplyChainAuditor
     private static IReadOnlyList<string> EnumeratePhysicalCandidates(string root)
     {
         var found = new List<string>();
-        string[] ignoredDirs = [".git", "bin", "obj", ".vs", "artifacts", "node_modules", ".hairs-review"];
+        string[] ignoredDirs = ["bin", "obj", ".vs", "artifacts", "node_modules", ".hairs-review"];
 
-        void Walk(string currentDir)
+        string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+
+        // Build output and tool state are not part of the repository. Vendored code ships its
+        // binaries in directories with the same names, so there only .git is left out, which Git
+        // never tracks.
+        bool IsIgnored(string dir)
+        {
+            string dirName = Path.GetFileName(dir);
+            return dirName.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+                   (ignoredDirs.Contains(dirName, StringComparer.OrdinalIgnoreCase) && !IsVendored(Relative(dir)));
+        }
+
+        // Links are followed, because the same files can be vendored where a link puts them and not
+        // where they are. Only a link back to a directory above it is not: it would repeat the files
+        // that are listed there already, without end.
+        var above = new HashSet<string>(StringComparer.Ordinal);
+
+        void Walk(string currentDir, string realDir)
         {
             foreach (string dir in Directory.EnumerateDirectories(currentDir))
             {
-                string dirName = Path.GetFileName(dir);
-                if (ignoredDirs.Contains(dirName, StringComparer.OrdinalIgnoreCase))
+                if (IsIgnored(dir))
                     continue;
 
-                Walk(dir);
+                string real = new DirectoryInfo(dir).LinkTarget is { } target
+                    ? ResolveLink(realDir, target)
+                    : Path.Combine(realDir, Path.GetFileName(dir));
+
+                if (above.Add(real))
+                {
+                    Walk(dir, real);
+                    above.Remove(real);
+                }
             }
 
             foreach (string file in Directory.EnumerateFiles(currentDir))
             {
-                string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+                string rel = Relative(file);
                 if (IsSupplyChainAsset(rel))
                     found.Add(rel);
             }
         }
 
-        Walk(root);
+        Walk(root, ResolveLink(root, Path.GetFullPath(root)));
         return found;
+    }
+
+    /// <summary>
+    /// Where a link leads, with every link on the way resolved. It goes from segment to segment
+    /// like the operating system, because behind a link ".." is the parent of the link's target.
+    /// <see cref="Path.GetFullPath(string)"/> would take the parent of the link itself.
+    /// </summary>
+    private static string ResolveLink(string directory, string target)
+    {
+        string root = Path.GetPathRoot(target) ?? string.Empty;
+        string real = root.Length > 0 ? root : directory;
+
+        foreach (string segment in target[root.Length..].Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == "..")
+            {
+                real = Path.GetDirectoryName(real) ?? real;
+            }
+            else if (segment != ".")
+            {
+                string next = Path.Combine(real, segment);
+                real = new DirectoryInfo(next).LinkTarget is { } link ? ResolveLink(real, link) : next;
+            }
+        }
+
+        return real;
     }
 
     private static async ValueTask<IReadOnlyList<string>> DiscoverAssetsAsync(

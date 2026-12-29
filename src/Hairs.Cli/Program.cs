@@ -140,9 +140,14 @@ internal class Program
             foreach (ReviewedFile file in regressions)
             {
                 string reviewer = file.Reviewer.Length > 0 ? file.Reviewer : "somebody";
-                Console.Out.WriteLine(file.State.IsStaleApproval
-                    ? $"::warning file={file.Path}::{reviewer} reviewed this file; it has changed since. The review is now stale."
-                    : $"::warning file={file.Path}::{reviewer} marked this file as needing a change.");
+                string problem = file switch
+                {
+                    { State.Status: ReviewStatus.NeedsChange } => "marked this file as needing a change.",
+                    { State.IsStaleApproval: true } => "reviewed this file; it has changed since. The review is now stale.",
+                    { ReadFailure: { } failure } => $"reviewed this file, but it could not be read, so the review cannot be confirmed. {failure.Kind}: {failure.Message}",
+                    _ => "reviewed this file, but the record has no hash that can confirm the review.",
+                };
+                Console.Out.WriteLine($"::warning file={file.Path}::{reviewer} {problem}");
             }
 
             Console.Out.WriteLine();
@@ -196,6 +201,10 @@ internal class Program
                 else if (asset.Status == ReviewStatus.Unreviewed && HasFlag("--fail-on-stale"))
                 {
                     Console.Error.WriteLine($"::error file={asset.Path}::Supply chain asset has not been reviewed.");
+                }
+                else if (asset.Status == ReviewStatus.InReview && HasFlag("--fail-on-stale"))
+                {
+                    Console.Error.WriteLine($"::error file={asset.Path}::The review of this supply chain asset is not finished.");
                 }
             }
 

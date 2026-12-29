@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Hairs.Storage;
 
 namespace Hairs;
 
@@ -27,7 +28,8 @@ public sealed record ReviewedFile(
     string Component,
     ReviewState State,
     string Reviewer = "",
-    DateTimeOffset? ReviewedAt = null);
+    DateTimeOffset? ReviewedAt = null,
+    StorageFailure? ReadFailure = null);
 
 public sealed record ReviewCoverageTotals(
     string Name,

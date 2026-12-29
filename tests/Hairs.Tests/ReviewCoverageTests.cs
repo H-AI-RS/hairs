@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 using Hairs;
 using Hairs.Cli;
@@ -120,6 +121,34 @@ public sealed class ReviewCoverageTests
         Assert.Equal(2, regressions.Count);
         Assert.DoesNotContain(regressions, file => file.Path == "never.cs");
         Assert.DoesNotContain(regressions, file => file.Path == "fine.cs");
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Only_An_Approval_That_Cannot_Be_Confirmed_Is_A_Regression()
+    {
+        IReadOnlyList<ReviewedFile> regressions = ReviewReport.Regressions(
+        [
+            File("approved.cs", ReviewStatus.Reviewed, ReviewFreshness.Unknown),
+            File("question.cs", ReviewStatus.Question, ReviewFreshness.Unknown),
+            File("in-review.cs", ReviewStatus.InReview, ReviewFreshness.Unknown),
+        ]);
+
+        Assert.Equal("approved.cs", Assert.Single(regressions).Path);
+    }
+
+    [Fact(Timeout = 600000)]
+    public async Task A_Reviewed_File_That_Cannot_Be_Read_Is_A_Regression()
+    {
+        using var component = new TemporaryComponent();
+        component.Write("src/A.cs", "class A;\n");
+        await new ReviewStore(new FileSystemHairsStorage(component.Root)).WriteAsync(FileReview.Empty("src/A.cs")
+            .WithDecision(ReviewStatus.Reviewed, "Enrico", "class A;\n", new(2026, 9, 4, 9, 14, 0, TimeSpan.Zero)));
+
+        IReadOnlyList<ReviewedFile> files;
+        using (new FileStream(component.PathOf("src/A.cs"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            files = await ReviewReport.EvaluateAsync(component.Root, ["src/A.cs"]);
+
+        Assert.NotNull(Assert.Single(ReviewReport.Regressions(files)).ReadFailure);
     }
 
     [Fact(Timeout = 600000)]

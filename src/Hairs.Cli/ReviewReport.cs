@@ -72,7 +72,7 @@ public static class ReviewReport
             ReviewState state = ReviewStateEvaluator.Evaluate(review, read);
 
             evaluated.Add(new ReviewedFile(
-                file, ReviewCoverage.ComponentOf(file), state, review.Reviewer, review.ReviewedAt));
+                file, ReviewCoverage.ComponentOf(file), state, review.Reviewer, review.ReviewedAt, read.Failure));
         }
 
         return evaluated;
@@ -156,8 +156,8 @@ public static class ReviewReport
     }
 
     /// <summary>
-    /// The files a run should complain about: an approval whose content has
-    /// changed, and a file somebody said needs a change.
+    /// The files a run should complain about: an approval that the content does not
+    /// confirm, and a file somebody said needs a change.
     /// </summary>
     public static IReadOnlyList<ReviewedFile> Regressions(IReadOnlyList<ReviewedFile> files)
     {
@@ -166,7 +166,8 @@ public static class ReviewReport
         var found = new List<ReviewedFile>();
         foreach (ReviewedFile file in files)
         {
-            if (file.State.IsStaleApproval || file.State.Status == ReviewStatus.NeedsChange)
+            bool isUnconfirmed = file.State.Status == ReviewStatus.Reviewed && !file.State.IsVerified;
+            if (isUnconfirmed || file.State.Status == ReviewStatus.NeedsChange)
                 found.Add(file);
         }
 

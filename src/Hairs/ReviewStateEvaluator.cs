@@ -3,18 +3,19 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   5
-// Annotated:        0/5
+// Relevant units:   6
+// Annotated:        0/6
 // Exempt:           0
-// Human-reviewed:   0/5
+// Human-reviewed:   0/6
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       5
+// Unverified:       6
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
+using System.Text;
 using Hairs.Storage;
 
 namespace Hairs;
@@ -26,18 +27,17 @@ public static class ReviewStateEvaluator
 {
     /// <summary>Evaluates a review against text held in memory, such as an editor buffer.</summary>
     public static ReviewState Evaluate(FileReview? review, string? content) =>
-        StateOf(review, content is null
-            ? null
-            : ReviewContentHash.Matches(review?.ReviewedContentHash, content));
+        StateOf(review, content is null ? null : Matches(review, Encoding.UTF8.GetBytes(content)));
 
     /// <summary>
     /// Evaluates a review against a file as read from storage. The freshness of a file that
     /// could not be read is unknown.
     /// </summary>
     public static ReviewState Evaluate(FileReview? review, StorageResult<byte[]> read) =>
-        StateOf(review, read.Succeeded && read.Value is not null
-            ? ReviewContentHash.Matches(review?.ReviewedContentHash, read.Value)
-            : null);
+        StateOf(review, read.Succeeded && read.Value is not null ? Matches(review, read.Value) : null);
+
+    private static bool Matches(FileReview? review, byte[] content) =>
+        review is not null && ReviewContentHash.Matches(review.ReviewedContentHash, content, review.Path);
 
     private static ReviewState StateOf(FileReview? review, bool? matches)
     {

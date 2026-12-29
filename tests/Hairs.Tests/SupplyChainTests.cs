@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -190,6 +191,107 @@ public sealed class SupplyChainTests
     }
 
     [Theory]
+    [InlineData("build.ps1", "a\nb\n", "a\r\nb\r\n", true)]
+    [InlineData("build.ps1", "a\nb\n", "a\r\nb\n", false)]
+    [InlineData("build.ps1", "# verify\n./verify\n", "# verify\r./verify\n", false)]
+    [InlineData("build.sh", "set -e\n./verify\n", "set -e\r\n./verify\r\n", false)]
+    public async Task Only_A_Checkout_May_Change_Line_Endings_And_Not_Those_Of_A_Shell_Script(
+        string path, string reviewed, string current, bool verified)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write(path, current);
+        await RecordAsync(repository, FileReview.Empty(path)
+            .WithDecision(ReviewStatus.Reviewed, "Alice", Encoding.UTF8.GetBytes(reviewed), Stamp));
+
+        SupplyChainAuditReport report = await AuditAsync(repository, path);
+
+        Assert.Equal(verified, Assert.Single(report.Assets).IsVerified);
+        Assert.Equal(verified, report.IsCompliant);
+    }
+
+    [Theory]
+    [InlineData("vendor/tool/bin/tool.exe", true)]
+    [InlineData("vendor/obj/tool.exe", true)]
+    [InlineData("vendor/tool/.vs/tool.exe", true)]
+    [InlineData("vendor/tool/node_modules/tool.js", true)]
+    [InlineData("vendor/tool/.hairs-review/tool.sh", true)]
+    [InlineData("third_party/tool/artifacts/tool.exe", true)]
+    [InlineData("vendor/tool/.git/config", false)]
+    [InlineData("src/App/obj/App.csproj", false)]
+    [InlineData("bin/Directory.Build.props", false)]
+    public async Task Directories_Named_Like_Build_Output_Are_Audited_Only_Below_Vendored_Code(string path, bool audited)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write(path, "content");
+
+        Assert.Equal(audited ? [path] : [], await AuditedPathsAsync(repository));
+    }
+
+    [Fact]
+    public async Task A_Link_Back_Up_Is_Not_Followed_Without_End()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("vendor/a/one.c", "int x;");
+        Assert.True(repository.TryLinkDirectory("vendor/a/up", repository.PathOf("vendor")), "no link could be made");
+        Assert.True(repository.TryLinkDirectory("vendor/a/top", repository.Root), "no link could be made");
+
+        Assert.Equal(["vendor/a/one.c"], await AuditedPathsAsync(repository));
+    }
+
+    [Fact]
+    public async Task Any_Other_Link_Is_Followed_To_Files_That_Are_Assets_Only_Behind_It()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("shared/tool/x.bin", "tool");
+        repository.Write("top.bin", "top");
+        Assert.True(repository.TryLinkDirectory("vendor/tool", repository.PathOf("shared/tool")), "no link could be made");
+        Assert.True(repository.TryLinkDirectory("vendor/top", repository.Root), "no link could be made");
+
+        Assert.Equal(
+            ["vendor/tool/x.bin", "vendor/top/shared/tool/x.bin", "vendor/top/top.bin"],
+            await AuditedPathsAsync(repository));
+    }
+
+    [Fact]
+    public async Task A_Link_Cannot_Pass_For_One_That_Leads_Back_Up()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating a relative link needs a privilege there.");
+
+        using var repository = new TemporaryComponent();
+        repository.Write("hidden/vendor/x.bin", "payload");
+        repository.Folder("hidden/a/b");
+        repository.Folder("vendor");
+
+        // Read as text, x/../../vendor is the vendor directory itself. Behind the link x, it is hidden/vendor.
+        Directory.CreateSymbolicLink(repository.PathOf("vendor/x"), "../hidden/a/b");
+        Directory.CreateSymbolicLink(repository.PathOf("vendor/y"), "x/../../vendor");
+
+        Assert.Equal(["vendor/y/x.bin"], await AuditedPathsAsync(repository));
+    }
+
+    [Fact]
+    public void Every_Asset_Is_In_One_Count_And_Only_A_Verified_One_Complies()
+    {
+        foreach (ReviewStatus status in Enum.GetValues<ReviewStatus>())
+        {
+            foreach (bool isFresh in (bool[])[true, false])
+            {
+                foreach (StorageFailure? failure in (StorageFailure?[])[null, new(StorageFailureKind.Unknown, "locked")])
+                {
+                    var asset = new SupplyChainAsset(
+                        "pack.ps1", SupplyChainAssetType.BuildPipeline, "Build script", status, isFresh, ReadFailure: failure);
+                    var report = new SupplyChainAuditReport { Assets = [asset] };
+
+                    Assert.Equal(1, report.VerifiedCount + report.StaleCount + report.FlaggedCount +
+                        report.UnreviewedCount + report.UnreadableCount);
+                    Assert.Equal(status == ReviewStatus.Reviewed && isFresh && failure is null, report.IsCompliant);
+                    Assert.Equal(!report.IsCompliant, asset.NeedsReview);
+                }
+            }
+        }
+    }
+
+    [Theory]
     [InlineData(ReviewStatus.Unreviewed)]
     [InlineData(ReviewStatus.InReview)]
     [InlineData(ReviewStatus.Reviewed)]
@@ -259,7 +361,9 @@ public sealed class SupplyChainTests
 
         SupplyChainAsset asset = Assert.Single(report.Assets);
         Assert.Equal(!readable, asset.IsUnreadable);
-        Assert.Equal(readable ? ReviewContentHash.Compute(text) : null, asset.ContentHash);
+        Assert.Equal(
+            readable ? ReviewContentHash.Compute(Encoding.UTF8.GetBytes(text), asset.Path) : null,
+            asset.ContentHash);
     }
 
     [Fact]
@@ -309,6 +413,16 @@ public sealed class SupplyChainTests
 
     private static async Task RecordAsync(TemporaryComponent repository, FileReview review) =>
         Assert.True((await new ReviewStore(new FileSystemHairsStorage(repository.Root)).WriteAsync(review)).Succeeded);
+
+    /// <summary>What an audit of the whole repository lists, unless it does not come to an end.</summary>
+    private static async Task<IEnumerable<string>> AuditedPathsAsync(TemporaryComponent repository)
+    {
+        SupplyChainAuditReport report = await Task
+            .Run(async () => await SupplyChainAuditor.AuditRepositoryAsync(repository.Root))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        return report.Assets.Select(asset => asset.Path).Order(StringComparer.Ordinal);
+    }
 
     private static async Task<SupplyChainAuditReport> AuditAsync(TemporaryComponent repository, string path) =>
         await SupplyChainAuditor.AuditAsync(new FileSystemHairsStorage(repository.Root), [path]);
