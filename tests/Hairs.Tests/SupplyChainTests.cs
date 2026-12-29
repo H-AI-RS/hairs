@@ -263,6 +263,19 @@ public sealed class SupplyChainTests
     }
 
     [Fact]
+    public async Task A_Directory_That_Cannot_Be_Listed_Does_Not_Pass_For_Empty()
+    {
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditAsync(
+            new TextOnlyStorage(string.Empty, "utf-8"));
+
+        SupplyChainAsset directory = Assert.Single(report.Assets);
+        Assert.Equal("vendor", directory.Path);
+        Assert.Equal(SupplyChainAssetType.ThirdPartyCode, directory.AssetType);
+        Assert.Equal(StorageFailureKind.PermissionDenied, directory.ReadFailure!.Kind);
+        Assert.False(report.IsCompliant);
+    }
+
+    [Fact]
     public void Markdown_And_Json_Reports_Render_Properly()
     {
         var assets = new List<SupplyChainAsset>
@@ -300,7 +313,10 @@ public sealed class SupplyChainTests
     private static async Task<SupplyChainAuditReport> AuditAsync(TemporaryComponent repository, string path) =>
         await SupplyChainAuditor.AuditAsync(new FileSystemHairsStorage(repository.Root), [path]);
 
-    /// <summary>A storage written before <see cref="IHairsStorage.ReadBytesAsync"/> existed.</summary>
+    /// <summary>
+    /// A storage written before <see cref="IHairsStorage.ReadBytesAsync"/> existed. It holds a
+    /// vendor directory that it may not list, and a src directory that vanishes meanwhile.
+    /// </summary>
     private sealed class TextOnlyStorage(string text, string encoding) : IHairsStorage
     {
         public StorageCapabilities Capabilities => StorageCapabilities.Read;
@@ -314,8 +330,13 @@ public sealed class SupplyChainTests
 
         public ValueTask<StorageResult<IReadOnlyList<StorageEntry>>> ListAsync(
             string relativeDirectory, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(StorageResult<IReadOnlyList<StorageEntry>>.Fail(
-                StorageFailureKind.NotFound, relativeDirectory));
+            ValueTask.FromResult(relativeDirectory switch
+            {
+                "" => StorageResult<IReadOnlyList<StorageEntry>>.Ok(
+                    [new StorageEntry("src", true, 0, null, null), new StorageEntry("vendor", true, 0, null, null)]),
+                "vendor" => StorageResult<IReadOnlyList<StorageEntry>>.Fail(StorageFailureKind.PermissionDenied, "denied"),
+                _ => StorageResult<IReadOnlyList<StorageEntry>>.Fail(StorageFailureKind.NotFound, relativeDirectory),
+            });
 
         public ValueTask<StorageResult<string>> WriteTextAsync(
             string relativePath, string text, TextEncodingInfo encoding, string? expectedRevision,

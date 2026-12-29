@@ -162,8 +162,8 @@ public static class SupplyChainAuditor
         ReviewStore.ReviewRecordSet records = await store.ReadAllAsync(cancellationToken).ConfigureAwait(false);
         IReadOnlyDictionary<string, FileReview> reviewMap = records.Reviews;
 
-        var paths = candidatePaths ?? await DiscoverAssetsAsync(storage, cancellationToken).ConfigureAwait(false);
         var audited = new List<SupplyChainAsset>();
+        var paths = candidatePaths ?? await DiscoverAssetsAsync(storage, audited, cancellationToken).ConfigureAwait(false);
 
         foreach (string path in paths)
         {
@@ -257,6 +257,7 @@ public static class SupplyChainAuditor
 
     private static async ValueTask<IReadOnlyList<string>> DiscoverAssetsAsync(
         IHairsStorage storage,
+        List<SupplyChainAsset> unlisted,
         CancellationToken cancellationToken)
     {
         var found = new List<string>();
@@ -265,7 +266,21 @@ public static class SupplyChainAuditor
         {
             StorageResult<IReadOnlyList<StorageEntry>> list = await storage.ListAsync(dir, cancellationToken).ConfigureAwait(false);
             if (!list.Succeeded || list.Value is null)
+            {
+                if (list.Failure?.Kind == StorageFailureKind.NotFound)
+                    return;
+
+                // Any assets in there would go unaudited, so report the directory in their place.
+                TryClassify(dir + "/", out SupplyChainAssetType type, out _);
+                unlisted.Add(new SupplyChainAsset(
+                    Path: dir,
+                    AssetType: type,
+                    Description: "Directory that could not be listed",
+                    Status: ReviewStatus.Unreviewed,
+                    IsFresh: false,
+                    ReadFailure: list.Failure ?? new StorageFailure(StorageFailureKind.Unknown, $"'{dir}' could not be listed.")));
                 return;
+            }
 
             foreach (StorageEntry entry in list.Value)
             {
