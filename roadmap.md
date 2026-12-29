@@ -52,7 +52,7 @@ Two areas have a roadmap of their own: the [review wizard](review-wizard-roadmap
 
 The only workflow is the NuGet one, and it is started by hand.
 
-- [ ] Build and test on Windows and Linux. Started by hand, all tests pass on Linux, and on Windows all but the 15 that need the pinned metadata, which are skipped there.
+- [ ] Build and test on Windows and Linux. Started by hand, all tests pass on Linux. On Windows, all pass except 16 that are skipped: 15 need the pinned metadata, and one needs the privilege to create a relative link.
 - [ ] Run `assurance check`, `coverage` and `supply-chain` on HAIRS itself, as information first and as a required check once item 2 is done.
 - [ ] Download the pinned Windows metadata so that the 15 test cases that need it are no longer skipped.
 
