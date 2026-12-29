@@ -191,18 +191,19 @@ public sealed class SupplyChainTests
     }
 
     [Theory]
-    [InlineData("set -e\n./verify\n", "set -e\r\n./verify\r\n", true)]
-    [InlineData("set -e\n./verify\n", "set -e\r\n./verify\n", false)]
-    [InlineData("# verify\n./verify\n", "# verify\r./verify\n", false)]
-    public async Task A_Script_Stays_Verified_Only_If_All_Its_Line_Endings_Changed(
-        string reviewed, string current, bool verified)
+    [InlineData("build.ps1", "a\nb\n", "a\r\nb\r\n", true)]
+    [InlineData("build.ps1", "a\nb\n", "a\r\nb\n", false)]
+    [InlineData("build.ps1", "# verify\n./verify\n", "# verify\r./verify\n", false)]
+    [InlineData("build.sh", "set -e\n./verify\n", "set -e\r\n./verify\r\n", false)]
+    public async Task Only_A_Checkout_May_Change_Line_Endings_And_Not_Those_Of_A_Shell_Script(
+        string path, string reviewed, string current, bool verified)
     {
         using var repository = new TemporaryComponent();
-        repository.Write("build.sh", current);
-        await RecordAsync(repository, FileReview.Empty("build.sh")
+        repository.Write(path, current);
+        await RecordAsync(repository, FileReview.Empty(path)
             .WithDecision(ReviewStatus.Reviewed, "Alice", Encoding.UTF8.GetBytes(reviewed), Stamp));
 
-        SupplyChainAuditReport report = await AuditAsync(repository, "build.sh");
+        SupplyChainAuditReport report = await AuditAsync(repository, path);
 
         Assert.Equal(verified, Assert.Single(report.Assets).IsVerified);
         Assert.Equal(verified, report.IsCompliant);
@@ -360,7 +361,9 @@ public sealed class SupplyChainTests
 
         SupplyChainAsset asset = Assert.Single(report.Assets);
         Assert.Equal(!readable, asset.IsUnreadable);
-        Assert.Equal(readable ? ReviewContentHash.Compute(text) : null, asset.ContentHash);
+        Assert.Equal(
+            readable ? ReviewContentHash.Compute(Encoding.UTF8.GetBytes(text), asset.Path) : null,
+            asset.ContentHash);
     }
 
     [Fact]

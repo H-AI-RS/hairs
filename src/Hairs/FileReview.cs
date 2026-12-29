@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 
 namespace Hairs;
 
@@ -50,8 +51,8 @@ public sealed record FileReview
     public static FileReview Empty(string path) => new() { Path = path };
 
     /// <summary>
-    /// Records a decision about text. For a file, pass its bytes instead: a review of its text
-    /// never matches a file that is hashed byte for byte, such as a binary.
+    /// Records a decision about text. For a file, pass its bytes instead: decoding can lose content
+    /// that counts, such as a BOM or invalid UTF-8, and then the review never matches the file.
     /// </summary>
     public FileReview WithDecision(
         ReviewStatus status,
@@ -61,7 +62,7 @@ public sealed record FileReview
         string? revision = null)
     {
         ArgumentNullException.ThrowIfNull(content);
-        return Decide(status, reviewer, ReviewContentHash.Compute(content), at, revision);
+        return WithDecision(status, reviewer, Encoding.UTF8.GetBytes(content), at, revision);
     }
 
     /// <summary>Records a decision about a file's bytes, whether they are text or not.</summary>

@@ -16,6 +16,8 @@
 // GENERATED - DO NOT EDIT MANUALLY
 
 using System;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Unicode;
@@ -38,44 +40,33 @@ public static class ReviewContentHash
 
     private const char ByteOrderMark = (char)0xFEFF;
 
-    /// <summary>Hashes text. For a file, pass its bytes instead, since decoding can lose content.</summary>
-    public static string Compute(string text)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        return Hash(Algorithm, Encoding.UTF8.GetBytes(Normalize(text)));
-    }
+    private static readonly string[] Shells = ["sh", "ash", "bash", "csh", "dash", "ksh", "mksh", "tcsh", "zsh"];
 
     /// <summary>
     /// Hashes a file's bytes: as normalized text when they are valid UTF-8 and normalizing hides
     /// nothing, and exactly as they are otherwise. Decoding invalid UTF-8 would turn every invalid
-    /// byte into the same U+FFFD, so different files would share a hash. Pass the file's
-    /// <paramref name="path"/>, because its name can be what shows that it is a shell script.
+    /// byte into the same U+FFFD, so different files would share a hash. The file's
+    /// <paramref name="path"/> can be what shows that it is a shell script.
     /// </summary>
-    public static string Compute(byte[] content, string? path = null)
+    public static string Compute(byte[] content, string path)
     {
         ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(path);
 
         if (!Utf8.IsValid(content) || NormalizingCouldHideAChange(content, path))
             return Hash(RawAlgorithm, content);
 
         int start = content.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
-        return Compute(Encoding.UTF8.GetString(content, start, content.Length - start));
-    }
-
-    public static bool Matches(string? recorded, string text)
-    {
-        if (string.IsNullOrEmpty(recorded) || !IsKnownAlgorithm(recorded))
-            return false;
-
-        return string.Equals(recorded, Compute(text), StringComparison.OrdinalIgnoreCase);
+        string text = Encoding.UTF8.GetString(content, start, content.Length - start);
+        return Hash(Algorithm, Encoding.UTF8.GetBytes(Normalize(text)));
     }
 
     /// <summary>
     /// Whether a recorded hash still identifies a file's bytes. A normalized hash never matches
-    /// bytes that <see cref="Compute(byte[], string?)"/> hashes as they are, even if it was
-    /// computed from text decoded out of them.
+    /// bytes that <see cref="Compute"/> hashes as they are, even if it was computed from text
+    /// decoded out of them.
     /// </summary>
-    public static bool Matches(string? recorded, byte[] content, string? path = null) =>
+    public static bool Matches(string? recorded, byte[] content, string path) =>
         IsKnownAlgorithm(recorded) && string.Equals(recorded, Compute(content, path), StringComparison.OrdinalIgnoreCase);
 
     public static bool IsKnownAlgorithm(string? recorded) =>
@@ -112,27 +103,34 @@ public static class ReviewContentHash
     }
 
     /// <summary>
-    /// Whether the text has a carriage return or BOM that can change what the file does and that
-    /// no checkout puts there. The most a checkout does is turn every LF into CRLF.
+    /// Whether the text has a carriage return or BOM that can change what the file does.
     /// </summary>
-    private static bool NormalizingCouldHideAChange(ReadOnlySpan<byte> content, string? path)
+    private static bool NormalizingCouldHideAChange(ReadOnlySpan<byte> content, string path)
     {
-        int windowsLineEndings = content.Count("\r\n"u8);
+        int carriageReturns = content.Count((byte)'\r');
+        int lineFeeds = content.Count((byte)'\n');
+        int pairs = content.Count("\r\n"u8);
 
-        // Alone, a carriage return ends no line for a shell, Git, make or Perl. Behind a comment
-        // it turns the next line into part of that comment.
-        if (content.Count((byte)'\r') > windowsLineEndings)
+        // The most a checkout does is turn every LF into CRLF. Any other carriage return is an
+        // edit. Behind a comment, one without a line feed makes the next line part of that comment.
+        if (carriageReturns > pairs || (pairs > 0 && lineFeeds > pairs))
             return true;
 
-        bool hasByteOrderMark = content.StartsWith(Encoding.UTF8.Preamble);
-        ReadOnlySpan<byte> text = hasByteOrderMark ? content[Encoding.UTF8.Preamble.Length..] : content;
-        bool isShellScript = text.StartsWith("#!"u8) ||
-                             path?.EndsWith(".sh", StringComparison.OrdinalIgnoreCase) == true;
+        // A shell reads a BOM or carriage return as part of the command there, so that even
+        // converting a whole script can disable its "set -e" and leave everything else working.
+        return (carriageReturns > 0 || content.StartsWith(Encoding.UTF8.Preamble)) && IsShellScript(content, path);
+    }
 
-        // A shell reads a BOM, or the carriage return of a CRLF, as part of the command there. One
-        // CRLF line in an LF script can disable "set -e" and leave everything else working.
-        return isShellScript &&
-               (hasByteOrderMark || (windowsLineEndings > 0 && windowsLineEndings < content.Count((byte)'\n')));
+    /// <summary>Whether a Unix shell runs the file, going by its extension or its "#!" line.</summary>
+    private static bool IsShellScript(ReadOnlySpan<byte> content, string path)
+    {
+        if (Shells.Contains(Path.GetExtension(path).TrimStart('.'), StringComparer.OrdinalIgnoreCase))
+            return true;
+
+        int end = content.IndexOfAny((byte)'\r', (byte)'\n');
+        string firstLine = Encoding.UTF8.GetString(end < 0 ? content : content[..end]).TrimStart(ByteOrderMark);
+        return firstLine.StartsWith("#!", StringComparison.Ordinal) &&
+               firstLine.Split('/', ' ', '\t').Intersect(Shells).Any();
     }
 
     private static string Hash(string algorithm, byte[] bytes) =>
