@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   10
-// Annotated:        0/10
+// Relevant units:   11
+// Annotated:        0/11
 // Exempt:           0
-// Human-reviewed:   0/10
+// Human-reviewed:   0/11
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       10
+// Unverified:       11
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -135,8 +135,7 @@ public static class SupplyChainAuditor
         }
 
         // 4. Vendored / Third-Party Code Paths
-        if (normalized.StartsWith("vendor/", StringComparison.OrdinalIgnoreCase) ||
-            normalized.StartsWith("third_party/", StringComparison.OrdinalIgnoreCase))
+        if (IsVendored(normalized))
         {
             assetType = SupplyChainAssetType.ThirdPartyCode;
             description = "Vendored external code dependency";
@@ -147,6 +146,10 @@ public static class SupplyChainAuditor
         description = string.Empty;
         return false;
     }
+
+    private static bool IsVendored(string normalized) =>
+        normalized.StartsWith("vendor/", StringComparison.OrdinalIgnoreCase) ||
+        normalized.StartsWith("third_party/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Audits all supply-chain assets in the storage against recorded file reviews.
@@ -176,7 +179,7 @@ public static class SupplyChainAuditor
             string? currentHash = null;
             StorageFailure? readFailure = null;
             if (read.Succeeded && read.Value is not null)
-                currentHash = ReviewContentHash.Compute(read.Value);
+                currentHash = ReviewContentHash.Compute(read.Value, path);
             else
                 readFailure = read.Failure ?? new StorageFailure(StorageFailureKind.Unknown, $"'{path}' could not be read.");
 
@@ -230,22 +233,31 @@ public static class SupplyChainAuditor
     private static IReadOnlyList<string> EnumeratePhysicalCandidates(string root)
     {
         var found = new List<string>();
-        string[] ignoredDirs = [".git", "bin", "obj", ".vs", "artifacts", "node_modules", ".hairs-review"];
+        string[] ignoredDirs = ["bin", "obj", ".vs", "artifacts", "node_modules", ".hairs-review"];
+
+        string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+
+        // Build output and tool state are not part of the repository. Vendored code ships its
+        // binaries in directories with the same names, so there only .git is left out, which Git
+        // never tracks.
+        bool IsIgnored(string dir)
+        {
+            string dirName = Path.GetFileName(dir);
+            return dirName.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+                   (ignoredDirs.Contains(dirName, StringComparer.OrdinalIgnoreCase) && !IsVendored(Relative(dir)));
+        }
 
         void Walk(string currentDir)
         {
             foreach (string dir in Directory.EnumerateDirectories(currentDir))
             {
-                string dirName = Path.GetFileName(dir);
-                if (ignoredDirs.Contains(dirName, StringComparer.OrdinalIgnoreCase))
-                    continue;
-
-                Walk(dir);
+                if (!IsIgnored(dir))
+                    Walk(dir);
             }
 
             foreach (string file in Directory.EnumerateFiles(currentDir))
             {
-                string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+                string rel = Relative(file);
                 if (IsSupplyChainAsset(rel))
                     found.Add(rel);
             }

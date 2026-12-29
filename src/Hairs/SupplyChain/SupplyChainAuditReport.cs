@@ -38,7 +38,8 @@ public sealed record SupplyChainAuditReport
 
     public int StaleCount => Assets.Count(a => a.IsStale);
 
-    public int UnreviewedCount => Assets.Count(a => a.Status == ReviewStatus.Unreviewed && !a.IsUnreadable);
+    /// <summary>Assets without a finished review, including those still in review.</summary>
+    public int UnreviewedCount => Assets.Count(a => a.Status is ReviewStatus.Unreviewed or ReviewStatus.InReview && !a.IsUnreadable);
 
     public int FlaggedCount => Assets.Count(a => a.Status is ReviewStatus.Question or ReviewStatus.NeedsChange && !a.IsUnreadable);
 
@@ -47,7 +48,11 @@ public sealed record SupplyChainAuditReport
 
     public double CoveragePercent => TotalAssets == 0 ? 100.0 : Math.Round(VerifiedCount * 100.0 / TotalAssets, 2);
 
-    public bool IsCompliant => StaleCount == 0 && FlaggedCount == 0 && UnreviewedCount == 0 && UnreadableCount == 0;
+    /// <summary>
+    /// Whether every asset is verified. It asks for that instead of the absence of known problems,
+    /// so that a state nobody thought of fails the gate.
+    /// </summary>
+    public bool IsCompliant => VerifiedCount == TotalAssets;
 
     public IReadOnlyDictionary<SupplyChainAssetType, int> BreakdownByType =>
         Assets.GroupBy(a => a.AssetType).ToDictionary(g => g.Key, g => g.Count());

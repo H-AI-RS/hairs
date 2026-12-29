@@ -36,7 +36,7 @@ public static class ReviewStateEvaluator
     /// </summary>
     public static ReviewState Evaluate(FileReview? review, StorageResult<byte[]> read) =>
         StateOf(review, read.Succeeded && read.Value is not null
-            ? ReviewContentHash.Matches(review?.ReviewedContentHash, read.Value)
+            ? ReviewContentHash.Matches(review?.ReviewedContentHash, read.Value, review?.Path)
             : null);
 
     private static ReviewState StateOf(FileReview? review, bool? matches)

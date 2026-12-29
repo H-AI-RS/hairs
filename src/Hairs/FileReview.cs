@@ -50,8 +50,8 @@ public sealed record FileReview
     public static FileReview Empty(string path) => new() { Path = path };
 
     /// <summary>
-    /// Records a decision about text. For a file that may not be valid UTF-8, pass its bytes
-    /// instead: a review of text decoded from such a file never matches the file.
+    /// Records a decision about text. For a file, pass its bytes instead: a review of its text
+    /// never matches a file that is hashed byte for byte, such as a binary.
     /// </summary>
     public FileReview WithDecision(
         ReviewStatus status,
@@ -73,7 +73,7 @@ public sealed record FileReview
         string? revision = null)
     {
         ArgumentNullException.ThrowIfNull(content);
-        return Decide(status, reviewer, ReviewContentHash.Compute(content), at, revision);
+        return Decide(status, reviewer, ReviewContentHash.Compute(content, Path), at, revision);
     }
 
     private FileReview Decide(

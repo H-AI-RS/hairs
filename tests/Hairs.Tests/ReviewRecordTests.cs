@@ -98,13 +98,55 @@ public sealed class ReviewRecordTests
     [Theory(Timeout = 600000)]
     [InlineData("a\nb\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
     [InlineData("a\r\nb\r\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
-    [InlineData("a\rb\r", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
     [InlineData("\uFEFFa\r\nb\r\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
     [InlineData("\uFEFF\uFEFFa\nb\n", "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2")]
     [InlineData("\uFFFD\n", "8d75cfafa290dea108e554948eae67ba5c418cad73059f9452ff6fc652d5c869")]
     [InlineData("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")]
     public void A_Utf8_File_Keeps_The_Hash_It_Had_Before_Binaries_Were_Told_Apart(string text, string expected) =>
         Assert.Equal("sha256-nlf:" + expected, ReviewContentHash.Compute(Encoding.UTF8.GetBytes(text)));
+
+    [Theory(Timeout = 600000)]
+    [InlineData("a.txt", "# verify\r./verify\n")]
+    [InlineData("a.txt", "a\rb\r")]
+    [InlineData("a.txt", "a\r\r\nb\r\n")]
+    [InlineData("a.sh", "set -e\r\n./verify\n")]
+    [InlineData("a.SH", "set -e\n./verify\r\n")]
+    [InlineData("a.sh", "\uFEFFset -e\n./verify\n")]
+    [InlineData("a", "#!/bin/sh\nset -e\r\n./verify\n")]
+    [InlineData("a", "\uFEFF#!/bin/sh\nset -e\r\n./verify\n")]
+    public void A_Carriage_Return_Or_Mark_That_Can_Change_What_A_File_Does_Is_Hashed(string path, string text) =>
+        Assert.StartsWith(
+            "sha256-raw:",
+            ReviewContentHash.Compute(Encoding.UTF8.GetBytes(text), path),
+            StringComparison.Ordinal);
+
+    [Theory(Timeout = 600000)]
+    [InlineData("a.sh", "set -e\n./verify\n")]
+    [InlineData("a.sh", "set -e\r\n./verify\r\n")]
+    [InlineData("a", "#!/bin/sh\r\nset -e\r\n./verify")]
+    [InlineData("a.ps1", "a\r\nb\n")]
+    [InlineData("a.cs", "\uFEFFa\nb\r\n")]
+    [InlineData(null, "a\r\nb\n")]
+    public void Any_Other_Line_Ending_Or_Mark_Is_Ignored(string? path, string text) =>
+        Assert.Equal(ReviewContentHash.Compute(text), ReviewContentHash.Compute(Encoding.UTF8.GetBytes(text), path));
+
+    [Fact(Timeout = 600000)]
+    public void A_Script_Review_Survives_A_Checkout_But_Not_A_Swapped_Line()
+    {
+        byte[] script = "set -e\n./verify\n"u8.ToArray();
+        byte[] checkout = "set -e\r\n./verify\r\n"u8.ToArray();
+        byte[] swapped = "set -e\r\n./verify\n"u8.ToArray();
+
+        FileReview review = FileReview.Empty("build.sh")
+            .WithDecision(ReviewStatus.Reviewed, "Enrico", script, Stamp);
+        Assert.True(ReviewStateEvaluator.Evaluate(review, StorageResult<byte[]>.Ok(checkout)).IsVerified);
+        Assert.True(ReviewStateEvaluator.Evaluate(review, StorageResult<byte[]>.Ok(swapped)).IsStaleApproval);
+
+        // Reviewed as it is, such a file can still be approved.
+        review = review.WithDecision(ReviewStatus.Reviewed, "Enrico", swapped, Stamp);
+        Assert.True(ReviewStateEvaluator.Evaluate(review, StorageResult<byte[]>.Ok(swapped)).IsVerified);
+        Assert.True(ReviewStateEvaluator.Evaluate(review, StorageResult<byte[]>.Ok(script)).IsStaleApproval);
+    }
 
     [Fact(Timeout = 600000)]
     public void A_Review_Of_An_Unchanged_Binary_Is_Verified()

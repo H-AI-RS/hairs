@@ -44,5 +44,5 @@ public sealed record SupplyChainAsset(
 
     public bool IsStale => Status is ReviewStatus.Reviewed && !IsFresh && !IsUnreadable;
 
-    public bool NeedsReview => IsUnreadable || Status is ReviewStatus.Unreviewed || IsStale || Status is ReviewStatus.NeedsChange or ReviewStatus.Question;
+    public bool NeedsReview => !IsVerified;
 }

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -187,6 +188,66 @@ public sealed class SupplyChainTests
 
         Assert.True(Assert.Single(report.Assets).IsVerified);
         Assert.True(report.IsCompliant);
+    }
+
+    [Theory]
+    [InlineData("set -e\n./verify\n", "set -e\r\n./verify\r\n", true)]
+    [InlineData("set -e\n./verify\n", "set -e\r\n./verify\n", false)]
+    [InlineData("# verify\n./verify\n", "# verify\r./verify\n", false)]
+    public async Task A_Script_Stays_Verified_Only_If_All_Its_Line_Endings_Changed(
+        string reviewed, string current, bool verified)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("build.sh", current);
+        await RecordAsync(repository, FileReview.Empty("build.sh")
+            .WithDecision(ReviewStatus.Reviewed, "Alice", Encoding.UTF8.GetBytes(reviewed), Stamp));
+
+        SupplyChainAuditReport report = await AuditAsync(repository, "build.sh");
+
+        Assert.Equal(verified, Assert.Single(report.Assets).IsVerified);
+        Assert.Equal(verified, report.IsCompliant);
+    }
+
+    [Theory]
+    [InlineData("vendor/tool/bin/tool.exe", true)]
+    [InlineData("vendor/obj/tool.exe", true)]
+    [InlineData("vendor/tool/.vs/tool.exe", true)]
+    [InlineData("vendor/tool/node_modules/tool.js", true)]
+    [InlineData("vendor/tool/.hairs-review/tool.sh", true)]
+    [InlineData("third_party/tool/artifacts/tool.exe", true)]
+    [InlineData("vendor/tool/.git/config", false)]
+    [InlineData("src/App/obj/App.csproj", false)]
+    [InlineData("bin/Directory.Build.props", false)]
+    public async Task Directories_Named_Like_Build_Output_Are_Audited_Only_Below_Vendored_Code(string path, bool audited)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write(path, "content");
+
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+
+        Assert.Equal(audited ? [path] : [], report.Assets.Select(asset => asset.Path));
+    }
+
+    [Fact]
+    public void Every_Asset_Is_In_One_Count_And_Only_A_Verified_One_Complies()
+    {
+        foreach (ReviewStatus status in Enum.GetValues<ReviewStatus>())
+        {
+            foreach (bool isFresh in (bool[])[true, false])
+            {
+                foreach (StorageFailure? failure in (StorageFailure?[])[null, new(StorageFailureKind.Unknown, "locked")])
+                {
+                    var asset = new SupplyChainAsset(
+                        "pack.ps1", SupplyChainAssetType.BuildPipeline, "Build script", status, isFresh, ReadFailure: failure);
+                    var report = new SupplyChainAuditReport { Assets = [asset] };
+
+                    Assert.Equal(1, report.VerifiedCount + report.StaleCount + report.FlaggedCount +
+                        report.UnreviewedCount + report.UnreadableCount);
+                    Assert.Equal(status == ReviewStatus.Reviewed && isFresh && failure is null, report.IsCompliant);
+                    Assert.Equal(!report.IsCompliant, asset.NeedsReview);
+                }
+            }
+        }
     }
 
     [Theory]
