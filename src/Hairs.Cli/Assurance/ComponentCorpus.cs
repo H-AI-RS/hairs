@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   8
-// Annotated:        0/8
+// Relevant units:   9
+// Annotated:        0/9
 // Exempt:           6
-// Human-reviewed:   0/8
+// Human-reviewed:   0/9
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       8
+// Unverified:       9
 //
 // GENERATED - DO NOT EDIT MANUALLY
 

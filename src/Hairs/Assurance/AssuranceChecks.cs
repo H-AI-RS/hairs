@@ -5,7 +5,7 @@
 // --------------------
 // Relevant units:   15
 // Annotated:        15/15
-// Exempt:           0
+// Exempt:           1
 // Human-reviewed:   0/15
 // IP risk:          Low
 // Security risk:    High
