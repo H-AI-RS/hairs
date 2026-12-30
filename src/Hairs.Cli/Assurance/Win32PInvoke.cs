@@ -77,6 +77,11 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 return Incomplete(project?.References.Problem ?? missing ?? "The declaration was not found.");
             if (ReadImport(method, out string? unsupported) is not { } managed)
                 return Incomplete(unsupported!);
+            if (managed.Parameters.Append(managed.Return).Any(IsConverted) && project?.MarshallingDoubt is { } doubt)
+            {
+                layoutProblem = doubt;
+                managed = managed with { Return = WithoutForm(managed.Return), Parameters = [.. managed.Parameters.Select(WithoutForm)] };
+            }
 
             string module = reader.GetString(reader.GetModuleReference(import.Module).Name);
             Add("library", module, managed.Library, IsLibrary(module, managed.Library));
@@ -130,6 +135,10 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         }
 
         Evidence Incomplete(string problem) => new("incomplete", reference, properties, problem, layoutInputs);
+
+        // .NET converts text and bool, so what crosses the border is not what the code has.
+        static bool IsConverted(Slot slot) => slot.Type is "bool" or "string";
+        static Slot WithoutForm(Slot slot) => IsConverted(slot) ? slot with { Type = null, Marshalling = null } : slot;
 
         // What a compiled result depends on, whether it passes or not.
         void CaptureInputs()

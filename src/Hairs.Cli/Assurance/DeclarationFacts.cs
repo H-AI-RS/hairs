@@ -39,6 +39,9 @@ internal sealed class DeclarationFacts
     /// <summary>Why the declaration cannot be compared, or null.</summary>
     internal string? Problem { get; }
 
+    /// <summary>Why some of what the declaration states cannot be judged, or null.</summary>
+    internal string? Doubt { get; private set; }
+
     /// <summary>
     /// Whether nothing elsewhere can change what the declaration means. <c>nint</c> and <c>nuint</c> are no
     /// keywords, so an alias or a type of that name can stand for something else.
@@ -76,10 +79,11 @@ internal sealed class DeclarationFacts
     /// <param name="node">The declaration.</param>
     /// <param name="import">Whether to read an import.</param>
     /// <param name="statedOnly">Leave the accessibility out unless the declaration states one, as for a reference.</param>
-    internal static DeclarationFacts Read(MemberDeclarationSyntax? node, bool import, bool statedOnly) =>
+    /// <param name="marshallingDoubt">Why it is not certain how .NET passes text and bool here, or null.</param>
+    internal static DeclarationFacts Read(MemberDeclarationSyntax? node, bool import, bool statedOnly, string? marshallingDoubt = null) =>
         node is null || node.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             ? new("The declaration does not parse.")
-            : import ? ReadImport(node, statedOnly) : ReadConstant(node, statedOnly);
+            : import ? ReadImport(node, statedOnly, marshallingDoubt) : ReadConstant(node, statedOnly);
 
     // The type, name and value of a constant that depends on nothing but itself.
     private static DeclarationFacts ReadConstant(MemberDeclarationSyntax node, bool statedOnly)
@@ -124,7 +128,7 @@ internal sealed class DeclarationFacts
     }
 
     // What a DllImport method imports, and how.
-    private static DeclarationFacts ReadImport(MemberDeclarationSyntax node, bool statedOnly)
+    private static DeclarationFacts ReadImport(MemberDeclarationSyntax node, bool statedOnly, string? marshallingDoubt)
     {
         var attributes = node.AttributeLists.Where(list => list.Target is null).SelectMany(list => list.Attributes).ToLookup(AttributeName);
         if (attributes["LibraryImport"].Any())
@@ -169,7 +173,7 @@ internal sealed class DeclarationFacts
             read.Add(char.ToLowerInvariant(option[0]) + option[1..], fact);
         read.AddAttributes("attribute", attributes.Where(group => group.Key != "DllImport").SelectMany(group => group));
 
-        string charSet = options["CharSet"].Text;
+        string? charSet = marshallingDoubt is null ? options["CharSet"].Text : null;
         read.AddSlot("return", method.AttributeLists.Where(list => list.Target?.Identifier.ValueText == "return"), default, method.ReturnType, charSet);
         var parameters = method.ParameterList.Parameters;
         string count = FormattableString.Invariant($"{parameters.Count}");
@@ -180,6 +184,9 @@ internal sealed class DeclarationFacts
                 parameters[index].AttributeLists, parameters[index].Modifiers, parameters[index].Type, charSet);
         }
 
+        if (method.ParameterList.Parameters.Select(parameter => parameter.Type).Append(method.ReturnType)
+            .Any(type => type is not null && IsConverted(Plain(WithoutAnnotation(type)))))
+            read.Doubt = marshallingDoubt;
         return read;
     }
 
@@ -217,14 +224,19 @@ internal sealed class DeclarationFacts
         }
     }
 
+    // Text and bool are not passed as they are in the code.
+    private static bool IsConverted(string type) => type.Replace("[]", "", StringComparison.Ordinal) is "string" or "StringBuilder" or "char" or "bool";
+
     // The return value or a parameter: what crosses the border to native code, and what else its attributes say.
-    private void AddSlot(string name, IEnumerable<AttributeListSyntax> lists, SyntaxTokenList modifiers, TypeSyntax? type, string charSet)
+    // Without a character set, it is not certain what happens to text and bool.
+    private void AddSlot(string name, IEnumerable<AttributeListSyntax> lists, SyntaxTokenList modifiers, TypeSyntax? type, string? charSet)
     {
         AttributeSyntax[] attributes = [.. lists.SelectMany(list => list.Attributes)];
         AttributeSyntax[] marshalAs = [.. attributes.Where(attribute => AttributeName(attribute) == "MarshalAs")];
         string? unmanaged = marshalAs is [{ ArgumentList.Arguments: [{ NameEquals: null } kind] }] ? Plain(kind.Expression) : null;
         string plain = type is null ? "" : Plain(WithoutAnnotation(type));
-        (string Form, string? Storage)? passed = marshalAs.Length == 0 || unmanaged is not null ? Passed(plain, unmanaged, charSet) : null;
+        (string Form, string? Storage)? passed = marshalAs.Length != 0 && unmanaged is null || charSet is null && IsConverted(plain) ? null
+            : Passed(plain, unmanaged, charSet ?? "");
 
         string? storage = passed?.Storage;
         if (modifiers.Any(SyntaxKind.OutKeyword))

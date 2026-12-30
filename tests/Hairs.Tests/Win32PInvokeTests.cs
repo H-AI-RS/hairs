@@ -1425,6 +1425,36 @@ public sealed class Win32PInvokeTests
         Assert.Equal(expected, result.Result);
     }
 
+    // Both attributes count for a whole project, and the SDK writes the second one if the project file asks for it.
+    [Theory(Timeout = 600000)]
+    [InlineData("", "", "passed")]
+    [InlineData("[module: System.Runtime.InteropServices.DefaultCharSet(System.Runtime.InteropServices.CharSet.Unicode)]", "", "incomplete")]
+    [InlineData("[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]", "", "incomplete")]
+    [InlineData("", "<DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>", "incomplete")]
+    [InlineData("", "<DisableRuntimeMarshalling>false</DisableRuntimeMarshalling>", "passed")]
+    public void A_project_can_change_how_text_and_bool_are_passed(string attribute, string property, string expected)
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        using var component = new TemporaryComponent();
+        component.Write("Probe.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>{property}</PropertyGroup></Project>");
+        string native = $"static class Native {{ [{interop}DllImport(\"kernel32.dll\", SetLastError = true)] " +
+            $"[return: {interop}MarshalAs({interop}UnmanagedType.Bool)] static extern bool CloseHandle(nint handle); }}";
+        var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject>
+        {
+            ["Probe.csproj"] = new("Probe.csproj", [("Native.cs", native, true), ("Assembly.cs", attribute, true)]),
+        });
+        Win32PInvoke.LayoutProject project = graph.Resolve("Probe.csproj", new("Release", "x64", "net10.0"))!;
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project);
+
+        Assert.Equal(expected, result.Result);
+        Assert.Equal((expected, expected), (Result("signature.return"), Result("marshalling.return")));
+        Assert.Equal("passed", Result("signature.parameter[0]"));
+        Assert.Equal(expected == "passed" ? null
+            : "The project uses DefaultCharSet or DisableRuntimeMarshalling, which change how .NET passes text and bool.", result.Problem);
+        string Result(string name) => Assert.Single(result.Properties, item => item.Name == name).Result;
+    }
+
     [Fact(Timeout = 600000)]
     public void A_raw_handle_does_not_say_who_releases_it()
     {

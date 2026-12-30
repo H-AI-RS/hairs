@@ -47,7 +47,7 @@ Declarations in the right column come back as incomplete today and fall back to 
 | Strings | `char*`, `ushort*`, and input strings as `LPWStr` | ANSI strings, other output buffers |
 | Arrays | Input `byte[]` with `SizeParamIndex` | Output arrays, other element types |
 | Callbacks | Function pointer for `WNDENUMPROC` | Other callback types, delegates |
-| Owned handles | `SafeHandleMinusOneIsInvalid`, released through `kernel32.dll` | Other `SafeHandle` base classes and libraries |
+| Owned handles | `SafeHandleMinusOneIsInvalid`, released through `kernel32.dll` | Raw handles, other `SafeHandle` base classes and libraries |
 | Windows types | `BOOL`, `HANDLE`, `HWND`, `LPARAM`, `PWSTR` | `WPARAM`, `LRESULT`, `HRESULT`, `HMODULE`, `PSTR` |
 | Structs behind pointers | `SECURITY_ATTRIBUTES`, `OVERLAPPED` | Other structs, inline arrays, fixed buffers |
 

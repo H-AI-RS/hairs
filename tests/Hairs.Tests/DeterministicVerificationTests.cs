@@ -281,6 +281,26 @@ public sealed class DeterministicVerificationTests
     }
 
     [Theory(Timeout = 600000)]
+    [InlineData("string text", "failed", "string as ANSI", null)]
+    [InlineData("string text", "incomplete", "string", "[module: System.Runtime.InteropServices.DefaultCharSet(System.Runtime.InteropServices.CharSet.Unicode)]")]
+    [InlineData("string text", "incomplete", "string", "[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]")]
+    [InlineData("uint* text", "failed", "uint*", "[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]")]
+    public void An_attribute_of_the_assembly_can_change_how_text_is_passed(string parameter, string result, string shown, string? attribute)
+    {
+        using var project = new TemporaryComponent();
+        if (attribute is not null)
+            project.Write("Assembly.cs", attribute + "\n");
+        string source = Constants($"[System.Runtime.InteropServices.DllImport(\"libc\")] internal static extern unsafe int close({parameter});");
+        JsonNode evidence = Single(Verify(project, source, Entry($"Probe.Constants.close({parameter.Split(' ')[0]})", "native-api-declaration-syntax",
+            "[DllImport(\"libc\", CharSet = CharSet.Unicode)] static extern int close(string text);"), tier: 2));
+
+        JsonNode property = Assert.Single(evidence["properties"]!.AsArray(), item => item!["name"]!.GetValue<string>() == "parameter[0]")!;
+        Assert.Equal((result, "string as UTF-16", shown), (property["result"]!.GetValue<string>(), property["expected"]!.GetValue<string>(), property["actual"]!.GetValue<string>()));
+        Assert.Equal(result == "failed" ? null
+            : "The project uses DefaultCharSet or DisableRuntimeMarshalling, which change how .NET passes text and bool.", evidence["problem"]?.GetValue<string>());
+    }
+
+    [Theory(Timeout = 600000)]
     [InlineData(true, "reviewed", true)]
     [InlineData(true, "reviewed", false)]
     [InlineData(false, "watched", true)]

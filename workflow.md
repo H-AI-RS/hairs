@@ -272,7 +272,7 @@ This changes `// Broiler-AI:`, `// Broiler-Human:` and `// Broiler-Falsified-If:
 | `schema` | | Format version. Must be `1`. |
 | `component` | Directory name | Name used in reports. |
 | `projects` | Required | The `.csproj` files whose sources are covered. |
-| `exclude` | None | Globs to leave out, each a string or `{ "glob", "reason" }`. A glob without `/` matches file names in any directory. The manifest records the content of each excluded file, so that a change to it is noticed. It leaves out files in `bin` and `obj` directories, links that lead out of the component, and everything in `external` mode. |
+| `exclude` | None | Globs to leave out, each a string or `{ "glob", "reason" }`. A glob without `/` matches file names in any directory. The manifest records the content of each excluded file, so that a change to it is noticed. It leaves out files in `bin` and `obj` directories and outside the component, also behind links, and everything in `external` mode. |
 | `excludeBuildOutputAtAnyDepth` | `true` | Also leave out `bin` and `obj` directories below the top level of a project. |
 | `mode` | `"owned"` | `"external"` if another tool writes the annotations. HAIRS then only reads them. |
 | `exemptionPredicate` | `"strict"` | `"owning-component"` exempts more code. See [exemptions](concepts.md#exemptions). |
@@ -404,7 +404,9 @@ lineage when multiple references appear to agree.
    controls and run a trusted HAIRS build in CI. The reviewer field records
    who approved the policy. Repository review authenticates that approval.
    `hairs supply-chain` lists the policy, its catalogs and the files they pin,
-   so each of them needs a current review.
+   so each of them needs a current review. It finds them through the
+   configuration in the component root, not through one that you pass to the
+   check with `--config`.
    Archive the JSON check report alongside the release evidence.
 
 #### Scopes and Results
@@ -423,13 +425,14 @@ how it is written:
 - **Constants** are compared by type, name and value, so `0x2A` equals `42`. A
   value can consist of literals, operators, casts and built-in types, for
   example `-1`, `1 << 3` or `int.MaxValue`. A value that uses other code, a
-  constant with an attribute, a string with a line break of the file, and a file
-  with `#if` or `#define` are incomplete.
+  constant with an attribute, a value that depends on a line break of the file,
+  and a file with `#if` or `#define` are incomplete.
 - **`DllImport` methods** are compared by library, entry point, options, return
   value and parameters. Qualified names, the order of attributes, stated
-  defaults and parameter names make no difference. `LibraryImport` methods are
-  incomplete. For Windows, use the `win32-pinvoke` scope, which does not rely on
-  a hand-written reference.
+  defaults and parameter names make no difference. Text is compared by its
+  encoding, whether `CharSet` or `MarshalAs` states it, and a `bool` by its
+  size. `LibraryImport` methods are incomplete. For Windows, use the
+  `win32-pinvoke` scope, which does not rely on a hand-written reference.
 
 Names of parameters are not compared in any scope. Two parameters of the same
 type can be swapped without a difference, so check their order yourself.
@@ -552,19 +555,22 @@ only if the bytes cannot be the same:
 | The metadata has | Passes | Is incomplete | Fails, for example |
 |---|---|---|---|
 | An integer or an enum | An integer of the same size, with either sign | A type that your code defines | An integer of another size, `float` |
-| `BOOL` | `int`, `uint`, a `bool` marked `Bool` | A `bool` without `MarshalAs` | A `bool` marked `U1` |
-| Any pointer, a handle, `LPARAM` | `nint`, `nuint`, `void*` | Other pointers, except as below | `uint` |
+| `BOOL` | `int`, `uint`, `bool` | A type that your code defines | A `bool` marked `U1` |
+| Any pointer, a handle, `LPARAM` | `nint`, `nuint`, `void*` | `long`, and other pointers except as below | `uint` |
 | `void*` | Any pointer | `byte[]` and strings | `uint` |
 | `uint*` | `uint*`, `int*` | `byte*`, a pointer to a type that your code defines | `ulong*` |
 | `byte*` | `byte*`, `sbyte*` | Any other pointer | `uint` |
-| An input `PWSTR` | `char*`, `ushort*`, a string marked `LPWStr` | `byte*`, a string without `MarshalAs` | `uint*`, a string marked `LPStr` |
+| An input `PWSTR` | `char*`, `ushort*`, a string marked `LPWStr` | `byte*` | `uint*`, a string without `LPWStr` |
 
 The metadata does not say how .NET has to pass a `byte[]` or a string for another
 type, so both are incomplete there. The exception is an input `byte[]` whose
 `LPArray` attribute names the parameter that the metadata gives for its size. A
-number of the size of a pointer, such as `long` for a handle, is incomplete if
-the selected platform has pointers of that size, and fails otherwise. The review
-wizard lists every type that differs from the reference but has the same storage.
+`long` can hold a pointer only where pointers have eight bytes. With
+`--platform x86` it fails, and an `int` is incomplete instead. Text and `bool`
+are incomplete in a project that uses `DefaultCharSet` or
+`DisableRuntimeMarshalling`, because .NET then passes them in another way. The
+review wizard lists every type that differs from the reference but has the same
+storage.
 
 `SECURITY_ATTRIBUTES*` and `OVERLAPPED*` can be passed as opaque
 `void*` or `nint` values, or as typed pointers to verify their layouts.
@@ -956,6 +962,7 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32ProjectEvaluat
   in the same compiled source project, with a parameterless owning constructor
   and a direct `ReleaseHandle` call passing its handle to the matching
   `kernel32.dll` import. The fixture verifies `FindCloseChangeNotification` separately.
+  A raw handle is incomplete, because it does not say who releases it.
   Review call-site disposal and lifetime as part of human review.
 
 ##### Reproduce the pinned WinMD validation

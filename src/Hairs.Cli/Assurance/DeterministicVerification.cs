@@ -312,14 +312,15 @@ internal sealed class DeterministicVerification
                     }
 
                     DeclarationFacts expected = DeclarationFacts.Read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), entry.Scope == Native, statedOnly: true);
-                    DeclarationFacts found = DeclarationFacts.Read(actual, entry.Scope == Native, statedOnly: false);
+                    DeclarationFacts found = DeclarationFacts.Read(actual, entry.Scope == Native, statedOnly: false,
+                        entry.Scope == Native ? project?.MarshallingDoubt : null);
                     string? ambiguous = severalEntries ?? (matches.Length > 1 ? SeveralDeclarations : null);
                     string? problem = ambiguous ?? unusable ?? (unit is null ? "The file has no declaration with this name." : found.Problem) ??
                         (expected.Problem is { } wrong ? "The declaration in the catalog cannot be used. " + wrong : null);
                     var properties = problem is not null ? null : DeclarationFacts.Compare(expected, found);
                     string result = ambiguous is not null ? "ambiguous" : properties is null ? "incomplete" : Win32PInvoke.Overall(properties);
                     if (properties is not null && result == "incomplete")
-                        problem = "HAIRS cannot judge every difference.";
+                        problem = found.Doubt ?? "HAIRS cannot judge every difference.";
                     bool credit = result == "passed" && entry.Scope == Constant && found.IsUnmistakable && unit is { State: AssuranceUnitState.HumanPending } &&
                         unit.Annotation?.Field("Security") is "None" or "Low" &&
                         unit.Annotation?.Field("IP") is "None" or "Low";

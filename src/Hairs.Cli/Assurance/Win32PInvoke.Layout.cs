@@ -59,6 +59,7 @@ internal sealed partial class Win32PInvoke
     {
         internal string Culture { get; init; } = "";
         internal IReadOnlyList<LayoutFileTime>? FileTimes { get; init; }
+        internal bool DisablesMarshalling { get; init; }
         internal string? Problem => SymbolProblem ?? CompileProblem ?? ReferenceProblem;
     }
 
@@ -77,6 +78,16 @@ internal sealed partial class Win32PInvoke
             sources.Select(item => (item.Key, item.Value.Text, item.Value.Usable)));
         internal Func<LayoutReferences>? ResolveReferences { private get; set; }
         internal LayoutReferences References => references ??= EvaluateReferences();
+
+        /// <summary>
+        /// Why the project may pass text and bool in another way than usual, or null. A module can have another default
+        /// than <c>CharSet.Ansi</c>. Without runtime marshalling, a bool is one byte, whatever <c>MarshalAs</c> says.
+        /// </summary>
+        internal string? MarshallingDoubt => (changesMarshalling ??= References.DisablesMarshalling || sources.Values.Any(source =>
+            source.Text is { } text && (text.Contains("DefaultCharSet", StringComparison.Ordinal) || text.Contains("DisableRuntimeMarshalling", StringComparison.Ordinal))))
+            ? "The project uses DefaultCharSet or DisableRuntimeMarshalling, which change how .NET passes text and bool." : null;
+
+        private bool? changesMarshalling;
 
         private LayoutReferences EvaluateReferences()
         {
@@ -154,6 +165,7 @@ internal sealed partial class Win32PInvoke
         string? referenceProblem = null;
         BuildSelection effectiveBuild = build;
         IReadOnlyList<LayoutFileTime>? fileTimes = null;
+        bool disablesMarshalling = false;
         var symbolImports = new List<LayoutSource>();
         try
         {
@@ -175,6 +187,7 @@ internal sealed partial class Win32PInvoke
             compileProblem = inputs.CompileProblem;
             referenceProblem = inputs.ReferenceProblem;
             fileTimes = inputs.FileTimes.Count == 0 ? null : inputs.FileTimes;
+            disablesMarshalling = inputs.DisablesMarshalling;
             if (inputs.ProjectReferences is null)
                 return Result(false);
             var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -203,7 +216,8 @@ internal sealed partial class Win32PInvoke
         }
 
         LayoutReferences Result(bool supported) => new(fingerprint, references, supported, effectiveBuild, symbols, symbolProblem,
-            symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem) { FileTimes = fileTimes };
+            symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem)
+            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling };
     }
 
     internal static bool IsBuildSelectionName(string value) =>
