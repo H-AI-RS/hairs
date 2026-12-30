@@ -36,10 +36,10 @@ internal sealed class DeterministicVerification
     /// <param name="ReferenceFile">With <paramref name="ReferenceFingerprint"/>, the short form for a single catalog.</param>
     internal sealed record Policy(
         int Schema, string? Reviewer, string? RulesetVersion, string? ReferenceFile,
-        string? ReferenceFingerprint, string? VerifierFingerprint, Approval[]? References = null);
+        string? ReferenceFingerprint, string? VerifierFingerprint, Pin[]? References = null);
 
     /// <summary>One catalog, and the content of it that a person approved.</summary>
-    internal sealed record Approval(string? File, string? Fingerprint);
+    internal sealed record Pin(string? File, string? Fingerprint);
 
     /// <summary>One catalog as it was read.</summary>
     internal sealed record Source(string File, string? Reference, string? Version, int Tier, string Fingerprint);
@@ -87,22 +87,22 @@ internal sealed class DeterministicVerification
             report.VerifierFingerprint = FingerprintVerifier();
             Policy policy = Read<Policy>(policyPath, ReadInput(root, policyPath));
             report.Reviewer = policy.Reviewer;
-            Approval[] approvals = policy.References ?? (policy.ReferenceFile is null ? [] : [new(policy.ReferenceFile, policy.ReferenceFingerprint)]);
-            report.Problem = Unusable(policy, approvals);
+            Pin[] pins = policy.References ?? (policy.ReferenceFile is null ? [] : [new(policy.ReferenceFile, policy.ReferenceFingerprint)]);
+            report.Problem = Unusable(policy, pins);
             if (report.Problem is not null)
                 return report;
 
             var catalogs = new List<(string File, Catalog Catalog)>();
-            foreach (Approval approval in approvals)
+            foreach (Pin pin in pins)
             {
-                byte[] bytes = ReadInput(root, approval.File);
-                Catalog catalog = Read<Catalog>(approval.File!, bytes);
-                catalogs.Add((approval.File!, catalog));
-                report.References.Add(new Source(approval.File!, catalog.Reference, catalog.Version, catalog.Tier, Fingerprint(bytes)));
+                byte[] bytes = ReadInput(root, pin.File);
+                Catalog catalog = Read<Catalog>(pin.File!, bytes);
+                catalogs.Add((pin.File!, catalog));
+                report.References.Add(new Source(pin.File!, catalog.Reference, catalog.Version, catalog.Tier, Fingerprint(bytes)));
             }
 
             report.Problem = catalogs.Select(item => Unusable(item.File, item.Catalog)).FirstOrDefault(problem => problem is not null)
-                ?? report.Unapproved(policy, approvals);
+                ?? report.Unapproved(policy, pins);
             if (report.Problem is null)
             {
                 report.Compare(root, plan, sources, catalogs, build);
@@ -162,14 +162,14 @@ internal sealed class DeterministicVerification
     internal static string Visible(string value) =>
         string.Concat(value.Select(character => character < 0x7F ? character.ToString() : $"\\u{(int)character:X4}"));
 
-    private static string? Unusable(Policy policy, Approval[] approvals) =>
+    private static string? Unusable(Policy policy, Pin[] pins) =>
         policy.Schema != 1 ? "Its schema must be 1."
         : string.IsNullOrWhiteSpace(policy.Reviewer) ? "It names no reviewer."
         : policy.References is not null && (policy.ReferenceFile ?? policy.ReferenceFingerprint) is not null
             ? "It can use references or referenceFile, but not both."
-        : approvals.Length == 0 ? "It names no reference catalog."
-        : approvals.Any(static approval => string.IsNullOrWhiteSpace(approval?.File)) ? "One of its references names no file."
-        : approvals.GroupBy(static approval => approval.File, StringComparer.Ordinal).FirstOrDefault(static group => group.Count() > 1) is { } repeated
+        : pins.Length == 0 ? "It names no reference catalog."
+        : pins.Any(static pin => string.IsNullOrWhiteSpace(pin?.File)) ? "One of its references names no file."
+        : pins.GroupBy(static pin => pin.File, StringComparer.Ordinal).FirstOrDefault(static group => group.Count() > 1) is { } repeated
             ? $"It names {repeated.Key} twice."
         : null;
 
@@ -187,15 +187,15 @@ internal sealed class DeterministicVerification
         return invalid < 0 ? null : FormattableString.Invariant($"Entry {invalid + 1} of {path} is incomplete or has an unknown scope.");
     }
 
-    // Name each approval that is out of date, with the value a person has to check.
-    private string? Unapproved(Policy policy, Approval[] approvals)
+    // Name each pin that is out of date, with the value a person has to check.
+    private string? Unapproved(Policy policy, Pin[] pins)
     {
         var changed = new List<string>();
         if (policy.RulesetVersion != RulesetVersion)
             changed.Add($"It approves ruleset {policy.RulesetVersion}, and this is ruleset {RulesetVersion}.");
         if (policy.VerifierFingerprint != VerifierFingerprint)
             changed.Add($"It does not approve this build of HAIRS, whose verifier fingerprint is {VerifierFingerprint}.");
-        foreach (var (approval, source) in approvals.Zip(References).Where(pair => pair.First.Fingerprint != pair.Second.Fingerprint))
+        foreach (var (pin, source) in pins.Zip(References).Where(pair => pair.First.Fingerprint != pair.Second.Fingerprint))
             changed.Add($"It does not approve the current content of {source.File}, whose fingerprint is {source.Fingerprint}.");
         return changed.Count == 0 ? null : string.Join(' ', changed) + " A person has to review the change and approve it there.";
     }

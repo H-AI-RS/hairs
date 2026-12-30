@@ -264,6 +264,8 @@ internal sealed partial class Win32PInvoke
                     : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
                 if (owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
                     actual = size => Layout(owner, definitionInOwner, size);
+                else
+                    problem ??= $"The covered sources do not declare {managedType.WithoutTrivia()}, so its layout cannot be compared.";
             }
 
             if (expected(pointerSize) is null || actual(pointerSize) is null)

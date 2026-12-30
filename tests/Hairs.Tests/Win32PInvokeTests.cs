@@ -1382,6 +1382,19 @@ public sealed class Win32PInvokeTests
             Assert.StartsWith(reason, result.Problem);
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("SecurityAttributes*", "Inherit", "public bool Inherit", "The layout of SecurityAttributes cannot be compared. HAIRS reads only structs whose fields are numbers, pointers or such structs.")]
+    [InlineData("SecurityAttributes*", "uint Size;", "uint SizeLow; public float SizeHigh;", null)]
+    [InlineData("System.Guid*", "", "", "The covered sources do not declare System.Guid, so its layout cannot be compared.")]
+    public void A_layout_that_cannot_be_compared_says_why(string security, string from, string to, string? reason)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject(security, "nint", "", from == "Inherit" ? "public int Inherit" : from, to);
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
+        Assert.Equal((reason is null ? "failed" : "incomplete", reason), (result.Result, result.Problem));
+    }
+
     [Fact(Timeout = 600000)]
     public void File_times_used_in_a_project_are_recorded()
     {
