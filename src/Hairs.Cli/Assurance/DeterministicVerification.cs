@@ -275,6 +275,10 @@ internal sealed class DeterministicVerification
                     if (entry.Scope == Win32)
                     {
                         var methods = win32Methods?[targets.Key!].Take(2).ToArray() ?? [];
+                        // The scan numbers equal names, but a build may contain only one of them.
+                        if (methods.Length == 0 && unit is not null && win32Methods is not null)
+                            methods = [.. win32Methods.SelectMany(named => named).Where(method => method.Unit.DeclarationLine == unit.Line - 1 &&
+                                method.Unit.DeclarationColumn == unit.Candidate.Unit.DeclarationColumn)];
                         string? several = severalEntries ?? (methods.Length > 1 ? SeveralDeclarations : null);
                         Win32PInvoke.Evidence? details = several is not null ? null
                             : win32.Check(methods.SingleOrDefault()?.Declaration as MethodDeclarationSyntax, entry.Win32!, project,
@@ -283,7 +287,8 @@ internal sealed class DeterministicVerification
                                 : win32Methods is null ? "The file does not parse."
                                 : "The file has no method with this name in the selected build.");
                         Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
-                            sourceFingerprint, details?.Result ?? "ambiguous", true, unit?.Line, several, Win32: details));
+                            sourceFingerprint, details?.Result ?? "ambiguous", true,
+                            methods is [var compared] ? compared.Unit.DeclarationLine + 1 : unit?.Line, several, Win32: details));
                         continue;
                     }
 

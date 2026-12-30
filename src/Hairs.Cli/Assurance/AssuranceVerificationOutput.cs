@@ -77,6 +77,7 @@ internal static partial class AssuranceCommand
         {
             DeterministicVerification.Source source = verification.References.Single(source => source.File == evidence.Catalog);
             WriteLine(output, $"Reference check: {evidence.Result} ({source.Reference} {source.Version}, {evidence.Locator})" +
+                (evidence.Line is { } line && line != unit.Line ? Invariant($" for line {line}, which the selected build contains instead") : string.Empty) +
                 (evidence.HumanReviewRequired ? string.Empty : ". A release needs no signature here."));
 
             // Name a group such as the signature once if all of it matches.
@@ -85,7 +86,8 @@ internal static partial class AssuranceCommand
             if (matches.Length != 0)
                 WriteLine(output, $"  Matches: {string.Join(", ", matches)}");
             string[] projected = [.. PropertiesOf(evidence).Where(property => Matches(property) &&
-                property.Name.StartsWith("signature.", StringComparison.Ordinal) && property.Expected != property.Actual)
+                (property.Name.StartsWith("signature.", StringComparison.Ordinal) || property.Name.StartsWith("layout.", StringComparison.Ordinal)) &&
+                property.Expected != property.Actual)
                 .Select(property => $"{property.Name} ({property.Actual} for {property.Expected})")];
             if (projected.Length != 0)
                 WriteLine(output, $"  Other type, same storage: {string.Join(", ", projected)}");
@@ -110,9 +112,9 @@ internal static partial class AssuranceCommand
         if (evidence.Win32?.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
             WriteLine(output, $"{indent}This result depends on file times, which differ between machines: {string.Join(", ", files)}");
 
-        // A declaration leaves something out. In metadata and next to it, a type can also be unknown to HAIRS.
+        // One of two declarations can leave something out. Metadata can also have something that HAIRS does not know.
         string Shown(string? value) => value is not null ? DeterministicVerification.Visible(value)
-            : evidence.Win32 is null ? "nothing" : "unsupported";
+            : evidence.Win32 is null ? "nothing" : "unknown";
     }
 
     // Names, values and messages come from files. A line break in them must not start a line of its own,

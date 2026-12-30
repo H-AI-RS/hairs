@@ -244,12 +244,7 @@ internal sealed partial class Win32PInvoke
         string? problem = project?.References.Problem;
         // The importing project's platform determines the process ABI for
         // both sides, even when a reference uses a different build platform.
-        int pointerSize = project?.References.Build.Platform?.ToUpperInvariant() switch
-        {
-            "X86" => 4,
-            "X64" or "ARM64" => 8,
-            _ => 0
-        };
+        int pointerSize = PointerSize(project);
         Func<int, LayoutStorage?> expected = native.FindType(nativeType) is { } definition
             ? size => Layout(native, definition, size) : static _ => null;
         Func<int, LayoutStorage?> actual = static _ => null;
@@ -410,7 +405,10 @@ internal sealed partial class Win32PInvoke
         MetadataReader reader = image.Reader;
         TypeAttributes kind = type.Attributes & TypeAttributes.LayoutMask;
         if (depth >= 16 || !IsBasedOn(reader, type, "ValueType") || type.GetGenericParameters().Count != 0 ||
-            kind is not (TypeAttributes.SequentialLayout or TypeAttributes.ExplicitLayout))
+            kind is not (TypeAttributes.SequentialLayout or TypeAttributes.ExplicitLayout) ||
+            // An inline array or a fixed buffer declares one field and takes up the space of many.
+            AttributeValue(reader, type.GetCustomAttributes(), "System.Runtime.CompilerServices", "InlineArrayAttribute") is not null ||
+            AttributeValue(reader, type.GetCustomAttributes(), "System.Runtime.CompilerServices", "UnsafeValueTypeAttribute") is not null)
             return null;
 
         TypeLayout layout = type.GetLayout();

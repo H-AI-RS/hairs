@@ -604,17 +604,7 @@ public sealed class DeterministicVerificationTests
         string source = Constants($$"""
             [{{interop}}DllImport("kernel32.dll", SetLastError = true)] internal static extern int CloseHandle(nint handle);
             """).Replace($"    {Pending}\n    [", $"#if RELEASE\n    {Pending}\n    [").Replace(";\n}", ";\n#endif\n}");
-        Verify(project, source, new
-        {
-            file = "Constants.cs", assembly = "Probe", subject = "Probe.Constants.CloseHandle(nint)", scope = "win32-pinvoke", locator = "CloseHandle",
-            win32 = new
-            {
-                metadata = new { file = "Windows.Win32.winmd", version = "test", fingerprint = Pin("Windows.Win32.winmd") },
-                metadataType = "Windows.Win32.Foundation.Apis",
-                entryPoint = "CloseHandle",
-                documentation = new { file = "docs.md", version = "test", fingerprint = Pin("docs.md"), locator = "docs.md#-returns", setLastError = true },
-            },
-        });
+        Verify(project, source, Win32Entry(project, "Probe.Constants.CloseHandle(nint)"));
         string[] build = configuration is null ? [] : ["--configuration", configuration];
         Assert.Equal(0, Wizard(project, "--prepare").Exit);
 
@@ -632,6 +622,44 @@ public sealed class DeterministicVerificationTests
         Assert.Contains("  References:      " + counts, project.Run(["status", "--root", project.Root, .. build]).Output);
         string finalized = Wizard(project, "--finalize", args: build).Output;
         Assert.Equal(2, finalized.Split("  Results: " + counts).Length - 1);
+    }
+
+    // The names come from a scan that sees DEBUG and RELEASE code, but only one of them is in a build.
+    [Theory(Timeout = 600000)]
+    [InlineData("#if DEBUG", "#else", "#endif", "")]
+    [InlineData("#if DEBUG", "#endif\n#if RELEASE", "#endif", "")]
+    [InlineData("#if DEBUG", "#endif\n#if RELEASE", "#endif", "#2")]
+    public void A_contradiction_is_reported_where_the_selected_build_declares_it(string open, string middle, string close, string number)
+    {
+        const string import = "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] internal static extern int CloseHandle(nint handle);";
+        using var project = new TemporaryComponent();
+        project.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
+        project.Write("docs.md", "Test snapshot: last error is available on failure.");
+        string source = Constants("PLACE").Replace($"    {Pending}\n    PLACE",
+            $"{open}\n    {Pending}\n    {import}\n{middle}\n    {Pending}\n    {import.Replace("true", "false")}\n{close}");
+        Verify(project, source, Win32Entry(project, "Probe.Constants.CloseHandle(nint)" + number));
+
+        var release = project.Run("check", "--root", project.Root, "--configuration", "Release");
+        int line = project.Read("Constants.cs").Split('\n').TakeWhile(text => !text.Contains("SetLastError = false")).Count() + 1;
+        Assert.Contains($"::error file=Constants.cs,line={line}::J12 Probe.Constants.CloseHandle(nint){number} contradicts", release.Output);
+
+        var debug = project.Run("check", "--root", project.Root, "--configuration", "Debug");
+        Assert.Contains(number.Length == 0 ? "[win32-pinvoke] passed" : "The file has no method with this name in the selected build.", debug.Output);
+    }
+
+    private static object Win32Entry(TemporaryComponent project, string subject)
+    {
+        return new
+        {
+            file = "Constants.cs", assembly = "Probe", subject, scope = "win32-pinvoke", locator = "CloseHandle",
+            win32 = new
+            {
+                metadata = new { file = "Windows.Win32.winmd", version = "test", fingerprint = Pin("Windows.Win32.winmd") },
+                metadataType = "Windows.Win32.Foundation.Apis",
+                entryPoint = "CloseHandle",
+                documentation = new { file = "docs.md", version = "test", fingerprint = Pin("docs.md"), locator = "docs.md#-returns", setLastError = true },
+            },
+        };
 
         string Pin(string path) => DeterministicVerification.Fingerprint(project.ReadBytes(path));
     }

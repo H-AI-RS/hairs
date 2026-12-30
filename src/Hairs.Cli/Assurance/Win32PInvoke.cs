@@ -120,7 +120,9 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 CompareSlot(image, FormattableString.Invariant($"parameter[{index}]"), nativeParameters[index + 1],
                     NativeType(image, ref signature), managed.Parameters[index]);
 
-            return new Evidence(Overall(properties), reference, properties, layoutProblem, layoutInputs);
+            string result = Overall(properties);
+            return new Evidence(result, reference, properties,
+                layoutProblem ?? (result == "incomplete" ? "HAIRS cannot judge every difference." : null), layoutInputs);
         }
         catch (ChangedSnapshotException exception)
         {
@@ -160,34 +162,42 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             else if (ownedReturn)
             {
                 Add("ownership.release", reference.Documentation!.ReleaseMethod,
-                    managedType is "intptr" or "void*" ? "raw handle" : null);
+                    managedType is "intptr" or "uintptr" or "void*" ? "raw handle" : null);
             }
 
             int? byteCountIndex = expected == "u1*" && managedType == "u1[]"
                 ? ReadByteCountIndex(image.Reader, metadataParameters) : null;
-            bool structPointer = expected is SecurityAttributesPointer or OverlappedPointer;
-            bool typedPointer = structPointer && slot.Pointee is not null;
-            bool compatible = SameStorage(expected, managedType) || byteCountIndex is not null || typedPointer ||
-                (ownedReturn && managedType == "SafeHandle") || (expected, managedType) is ("BOOL", "bool") or ("PWSTR", "string");
-            Add($"signature.{name}", expected, managedType, compatible);
+            bool typedPointer = expected is SecurityAttributesPointer or OverlappedPointer && slot.Pointee is not null;
+            bool ownedHandle = ownedReturn && managedType == "SafeHandle";
+            // What a bool takes up depends on how it is passed.
+            string? storage = managedType != "bool" ? managedType : slot.Marshalling switch
+            {
+                null or "Bool" => "BOOL",
+                "U1" or "I1" => "u1",
+                "VariantBool" => "u2",
+                _ => null,
+            };
+            string signature = typedPointer || ownedHandle ? "passed" : CompareStorage(expected, storage, PointerSize(project));
+            properties.Add(new Property($"signature.{name}", signature, expected, slot.Pointee is null ? managedType : slot.Shown));
+            if (signature == "incomplete" && expected is not null && slot.Pointee is not null)
+                layoutProblem ??= $"HAIRS cannot tell what {slot.Shown} leads to, because other code defines the type.";
+
             bool output = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.Out));
             bool documentedInput = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.In));
-            bool rawPointer = managedType?.EndsWith('*') == true || IsPointer(expected) && managedType == "intptr";
-            string? expectedMarshal = metadataParameters.Any(parameter => !parameter.GetMarshallingDescriptor().IsNil)
-                || (output && !rawPointer) ? null : expected switch
-            {
-                null => null,
-                "BOOL" when managedType == "bool" => "Bool",
-                "PWSTR" when managedType == "string" => documentedInput && !output ? "LPWStr" : null,
-                _ => "blittable",
-            };
-            if (byteCountIndex is { } index)
-            {
-                expectedMarshal = documentedInput && !output ? ByteArrayMarshalling("In", "U1", index) : null;
-            }
-            if (ownedReturn && managedType == "SafeHandle")
-                expectedMarshal = "SafeHandle";
-            string? marshalling = ownedReturn && managedType == "SafeHandle" && !slot.HasAttributes ? "SafeHandle" : slot.Marshalling;
+            bool rawPointer = managedType?.EndsWith('*') == true || IsPointer(expected) && managedType is "intptr" or "uintptr";
+            string? marshalling = ownedHandle && !slot.HasAttributes ? "SafeHandle" : slot.Marshalling;
+            // Null if the metadata does not say how .NET has to pass such a type.
+            string? expectedMarshal = ownedHandle ? "SafeHandle"
+                : byteCountIndex is { } index ? documentedInput && !output && marshalling != DefaultArray ? ByteArrayMarshalling("In", "U1", index) : null
+                : metadataParameters.Any(parameter => !parameter.GetMarshallingDescriptor().IsNil) || output && !rawPointer ? null
+                : (expected, managedType) switch
+                {
+                    (null, _) => null,
+                    ("BOOL", "bool") => "Bool",
+                    ("PWSTR", "string") => documentedInput ? "LPWStr" : null,
+                    (_, "bool" or "string" or "u1[]") => null,
+                    _ => "blittable",
+                };
             Add($"marshalling.{name}", expectedMarshal, marshalling, expectedMarshal == marshalling ||
                 expectedMarshal == "blittable" && IsDefaultMarshalling(managedType, marshalling) ||
                 (expectedMarshal, marshalling) is ("LPWStr", "LPTStr"));
@@ -206,26 +216,60 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         properties.Any(property => property.Result == "failed") ? "failed"
         : properties.Any(property => property.Result == "incomplete") ? "incomplete" : "passed";
 
-    // The same bits in the same place. An integer with the other sign and an untyped pointer are
-    // other ways to write them, and the evidence keeps both sides for the reviewer.
-    private static bool SameStorage(string? expected, string? actual)
+    /// <summary>
+    /// Whether a C# type can hold what the metadata has. A match needs the same bytes in the same place: an integer
+    /// may have the other sign, and an untyped pointer or a native integer can stand for any pointer. Two types
+    /// contradict each other only if their bytes cannot be the same. Everything else is for a person to judge.
+    /// </summary>
+    /// <param name="pointerSize">The size of a pointer in the selected build, or 0 if no build is selected.</param>
+    private static string CompareStorage(string? expected, string? actual, int pointerSize)
     {
         if (expected is null || actual is null)
-            return false;
-        if (Unsigned(expected) == Unsigned(actual) || (expected, actual) is ("BOOL", "i4" or "u4"))
-            return true;
-        if (!IsPointer(expected) && expected != "HANDLE")
-            return false;
+            return "incomplete";
+        if (Unsigned(expected) == Unsigned(actual) || (expected, actual) is ("BOOL", "i4" or "u4") or ("i4" or "u4", "BOOL"))
+            return "passed";
 
-        return actual is "intptr" or "void*" || Pointee(actual) is { } pointee && (expected == "void*" || Pointee(expected) == pointee);
+        if (IsPointerSized(expected) && IsPointerSized(actual))
+        {
+            if (IsUntyped(actual) || expected == "void*" || (expected, actual) is ("PWSTR", "string"))
+                return "passed";
+            if (IsCallback(expected) && IsCallback(actual))
+                return "failed";
+            return Pointee(expected) is { } wanted && Pointee(actual) is { } found
+                ? wanted == found ? "passed" : "failed" : "incomplete";
+        }
+
+        // A number of the size of a pointer works in this build, and in no other.
+        string other = IsPointerSized(expected) ? actual : expected;
+        return (IsPointerSized(expected) || IsPointerSized(actual)) &&
+            (Unsigned(other), pointerSize) is ("u4", 4) or ("u8", 8) ? "incomplete" : "failed";
     }
 
-    private static bool IsPointer(string? native) =>
-        native is "PWSTR" || native?.EndsWith('*') == true || native?.StartsWith("unmanaged[", StringComparison.Ordinal) == true;
+    private static int PointerSize(LayoutProject? project) => project?.References.Build.Platform?.ToUpperInvariant() switch
+    {
+        "X86" => 4,
+        "X64" or "ARM64" => 8,
+        _ => 0,
+    };
 
-    // A character is two bytes, as a string and behind a pointer.
-    private static string? Pointee(string type) =>
-        type is "PWSTR" or "char*" ? "u2" : type.EndsWith('*') ? Unsigned(type[..^1]) : null;
+    private static bool IsPointer(string? native) =>
+        native is not null && (native == "PWSTR" || native.EndsWith('*') || IsCallback(native));
+
+    private static bool IsCallback(string type) => type.StartsWith("unmanaged[", StringComparison.Ordinal);
+
+    private static bool IsPointerSized(string type) => IsUntyped(type) || IsPointer(type) || type is "string" or "u1[]";
+
+    private static bool IsUntyped(string type) => type is "intptr" or "uintptr" or "void*" or "HANDLE";
+
+    // What a pointer leads to, if it is a number. A character is two bytes, as a string and behind a pointer.
+    private static string? Pointee(string type) => type switch
+    {
+        "PWSTR" or "char*" => "u2",
+        "u1[]" => "u1",
+        "void*" or UnknownPointer => null,
+        _ when type.EndsWith('*') && !type.Contains('.') => Unsigned(type[..^1]),
+        _ => null,
+    };
 
     // Also inside the signature of a callback.
     private static string Unsigned(string type) => SignedInteger.Replace(type, match => match.Value == "intptr" ? "uintptr" : "u" + match.Value[1..]);
@@ -523,8 +567,17 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         _ => null,
     };
 
+    // A pointer to a type that other code defines. Its name says nothing, even if it looks like one of the codes here.
+    private const string UnknownPointer = "?*";
+    private const string DefaultArray = "default array";
+
+    /// <param name="Type">A code for the storage, such as u4, intptr or u4*. Null if HAIRS does not know the type.</param>
+    /// <param name="Pointee">What a pointer leads to, if other code defines it.</param>
     private sealed record Slot(string? Type, string? Marshalling, TypeSyntax? Pointee = null,
-        TypeSyntax? Syntax = null, bool HasAttributes = false);
+        TypeSyntax? Syntax = null, bool HasAttributes = false)
+    {
+        internal string? Shown => Pointee is null ? Type : DeclarationFacts.Join(Pointee) + "*";
+    }
     private sealed record ManagedImport(string Library, string EntryPoint, bool ExactSpelling, string Convention,
         bool SetLastError, Slot Return, Slot[] Parameters);
 
@@ -616,7 +669,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         TypeSyntax? pointee = null;
         if (scalar is null && type is PointerTypeSyntax { ElementType: NameSyntax named })
         {
-            scalar = named.WithoutTrivia().ToString() + "*";
+            scalar = UnknownPointer;
             pointee = named;
         }
 
@@ -636,20 +689,20 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
     private static string? Scalar(TypeSyntax? type) => type?.WithoutTrivia().ToString() switch
     {
         "void" => "void",
-        "bool" => "bool",
-        "string" => "string",
-        "sbyte" => "i1",
-        "byte" => "u1",
-        "short" => "i2",
-        "ushort" => "u2",
-        "int" => "i4",
-        "uint" => "u4",
-        "long" => "i8",
-        "ulong" => "u8",
+        "bool" or "global::System.Boolean" => "bool",
+        "string" or "global::System.String" => "string",
+        "sbyte" or "global::System.SByte" => "i1",
+        "byte" or "global::System.Byte" => "u1",
+        "short" or "global::System.Int16" => "i2",
+        "ushort" or "global::System.UInt16" => "u2",
+        "int" or "global::System.Int32" => "i4",
+        "uint" or "global::System.UInt32" => "u4",
+        "long" or "global::System.Int64" => "i8",
+        "ulong" or "global::System.UInt64" => "u8",
         "nint" or "global::System.IntPtr" => "intptr",
         "nuint" or "global::System.UIntPtr" => "uintptr",
-        "float" => "r4",
-        "double" => "r8",
+        "float" or "global::System.Single" => "r4",
+        "double" or "global::System.Double" => "r8",
         _ => null,
     };
 

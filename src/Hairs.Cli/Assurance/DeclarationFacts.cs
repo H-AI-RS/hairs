@@ -347,9 +347,19 @@ internal sealed class DeclarationFacts
         return text.Length <= limit ? $"'{text}'" : $"'{text[..limit]}...'";
     }
 
-    // The same type or enum member, whether its name is qualified, short or a C# keyword. The tokens are joined
-    // here, because Roslyn's own formatting needs a deep call stack for a long expression.
+    // The same type or enum member, whether its name is qualified, short or a C# keyword.
     private static string Plain(SyntaxNode node)
+    {
+        string text = Join(node).Replace("global::", "", StringComparison.Ordinal)
+            .Replace("System.Runtime.InteropServices.", "", StringComparison.Ordinal);
+        return FrameworkType.Replace(text, match => Keywords[match.Groups["name"].Value]);
+    }
+
+    /// <summary>
+    /// The tokens of a node in one spelling, without comments and line breaks. Roslyn's own formatting needs a deep
+    /// call stack for a long expression.
+    /// </summary>
+    internal static string Join(SyntaxNode node)
     {
         var joined = new StringBuilder();
         foreach (string token in node.DescendantTokens().Select(token => token.Text).Where(token => token.Length != 0))
@@ -359,8 +369,7 @@ internal sealed class DeclarationFacts
             joined.Append(token);
         }
 
-        string text = joined.Replace("global::", "").Replace("System.Runtime.InteropServices.", "").ToString();
-        return FrameworkType.Replace(text, match => Keywords[match.Groups["name"].Value]);
+        return joined.ToString();
 
         static bool IsWord(char character) => char.IsLetterOrDigit(character) || character == '_';
     }

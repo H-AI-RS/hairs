@@ -45,6 +45,8 @@ public sealed class Win32PInvokeTests
                 public struct BOOL { public int Value; }
                 public unsafe struct HANDLE { public void* Value; }
                 public unsafe struct PWSTR { public char* Value; }
+                public unsafe struct HWND { public void* Value; }
+                public struct LPARAM { public nint Value; }
                 public static class Apis
                 {
                     [DllImport("kernel32.dll", SetLastError = true)]
@@ -52,6 +54,9 @@ public sealed class Win32PInvokeTests
 
                     [DllImport("kernel32.dll", SetLastError = true)]
                     public static extern BOOL ProbeA(HANDLE handle);
+
+                    [DllImport("kernel32.dll", SetLastError = true)]
+                    public static extern unsafe BOOL Slots(HWND window, LPARAM value, void* any, byte* bytes, uint* number, nuint size);
                 }
             }
             namespace Windows.Win32.Foundation.Metadata
@@ -153,7 +158,13 @@ public sealed class Win32PInvokeTests
     [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public float Offset; public uint OffsetHigh;")]
     [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "failed", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x86", "net10.0")]
-    [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "nuint buffer")]
+    [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "nuint buffer")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[0]", "nint file", "long file")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(2)] public struct Pair { public uint First; }")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(3)] public struct Pair { public uint First; }")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public struct Offsets { public uint Low; public uint High; }", "public unsafe struct Offsets { public fixed uint Both[2]; }")]
     [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "uint buffer")]
     [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "ushort* buffer")]
     [InlineData("ReadFile", "failed", "signature.parameter[2]", "uint count", "nint count")]
@@ -1242,7 +1253,8 @@ public sealed class Win32PInvokeTests
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", ": base(true)", ": base(false)")]
     [InlineData("FindFirstChangeNotificationW", "ownership.referenceAgreement", "incomplete", "release-pin")]
     [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "passed")]
-    [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "failed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(nuint")]
+    [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "passed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(nuint")]
+    [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "failed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(uint")]
     [InlineData("EnumWindows", null, "incomplete", "missing-doc")]
     public void Representative_apis_match_pinned_signatures(string export, string? property, string outcome,
         string? from = null, string? to = null)
@@ -1316,6 +1328,51 @@ public sealed class Win32PInvokeTests
         var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
             CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
         Assert.Equal(("incomplete", reason), (result.Result, result.Problem));
+    }
+
+    // A difference fails only if the bytes cannot be the same. What stands behind a name of other code is not known.
+    [Theory(Timeout = 600000)]
+    [InlineData(0, "nint", "passed")]
+    [InlineData(0, "void*", "passed")]
+    [InlineData(0, "nuint", "passed")]
+    [InlineData(0, "int*", "incomplete")]
+    [InlineData(0, "uint", "failed")]
+    [InlineData(1, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "incomplete", "incomplete")]
+    [InlineData(1, "byte[]", "incomplete", "incomplete")]
+    [InlineData(2, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "passed", "incomplete")]
+    [InlineData(2, "byte[]", "passed", "incomplete")]
+    [InlineData(2, "[global::System.Runtime.InteropServices.In] byte[]", "passed", "incomplete")]
+    [InlineData(2, "ExitCode*", "passed")]
+    [InlineData(2, "delegate* unmanaged[Stdcall]<nint, int>", "passed")]
+    [InlineData(2, "int", "failed")]
+    [InlineData(3, "byte[]", "passed", "incomplete")]
+    [InlineData(3, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPStr)] string", "incomplete", "incomplete")]
+    [InlineData(3, "ushort*", "failed")]
+    [InlineData(4, "global::System.UInt32*", "passed")]
+    [InlineData(4, "ExitCode*", "incomplete")]
+    [InlineData(4, "i8*", "incomplete")]
+    [InlineData(4, "u4*", "incomplete")]
+    [InlineData(4, "ulong*", "failed")]
+    [InlineData(4, "byte[]", "failed", "incomplete")]
+    [InlineData(5, "nint", "passed")]
+    [InlineData(5, "double", "failed")]
+    public void A_parameter_fails_only_if_its_storage_differs(int index, string type, string signature, string marshalling = "passed")
+    {
+        string[] types = ["nint", "nint", "void*", "byte*", "uint*", "nuint"];
+        types[index] = type;
+        using var component = new TemporaryComponent();
+        string source = "using i8 = System.SByte; enum ExitCode : uint { } struct u4 { long Value; } static unsafe class Native { " +
+            "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] static extern int Slots(" +
+            string.Join(", ", types.Select((text, position) => $"{text} p{position}")) + "); }";
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "Slots",
+            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
+
+        Assert.All(result.Properties.Where(item => !item.Name.EndsWith($"parameter[{index}]")), item => Assert.Equal("passed", item.Result));
+        Assert.Equal((signature, marshalling), (Result("signature"), Result("marshalling")));
+        bool named = type is "ExitCode*" or "i8*" or "u4*";
+        Assert.Equal(result.Result != "incomplete" ? null
+            : named ? $"HAIRS cannot tell what {type} leads to, because other code defines the type." : "HAIRS cannot judge every difference.", result.Problem);
+        string Result(string name) => Assert.Single(result.Properties, item => item.Name == $"{name}.parameter[{index}]").Result;
     }
 
     // Without exact spelling, .NET finds the function with an A as well.

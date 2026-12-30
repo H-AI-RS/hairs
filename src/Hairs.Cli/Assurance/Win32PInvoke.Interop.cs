@@ -74,7 +74,7 @@ internal sealed partial class Win32PInvoke
         if (marshalling is not [var marshal] || marshal.ArgumentList?.Arguments is not [var kind, _, _] || kind.NameEquals is not null ||
             EnumMember(kind.Expression, "UnmanagedType") != "LPArray" ||
             attributes.Any(attribute => attribute != marshal && !AttributeName(attribute, "In") && !AttributeName(attribute, "Out")))
-            return attributes.Length == 0 ? "default array" : null;
+            return attributes.Length == 0 ? DefaultArray : null;
         var options = marshal.ArgumentList.Arguments.Skip(1).ToArray();
         if (options.FirstOrDefault(arg => arg.NameEquals?.Name.Identifier.ValueText == "ArraySubType") is not { } subtype ||
             EnumMember(subtype.Expression, "UnmanagedType") is not { } element ||
