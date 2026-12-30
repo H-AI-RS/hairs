@@ -149,12 +149,24 @@ internal sealed class DeterministicVerification
         {
             Source source = References.Single(reference => reference.File == evidence.Catalog);
             IEnumerable<string> differences = (evidence.Win32?.Properties ?? evidence.Properties ?? [])
-                .Where(property => property.Result == "failed").Select(Difference);
+                .Where(property => property.Result == "failed").Select(property => Difference(Readable(evidence, property)));
             yield return new AssuranceViolation(Rule, evidence.File, evidence.Line,
                 $"{evidence.Subject} contradicts its approved reference ({source.Reference} {source.Version}, {evidence.Locator}): " +
                 $"{string.Join("; ", differences)}. Correct the declaration, or have a person approve a corrected reference.");
         }
     }
+
+    /// <summary>A property for a person. The report keeps the codes that name the storage of a Windows type.</summary>
+    internal static Win32PInvoke.Property Readable(Evidence evidence, Win32PInvoke.Property property) =>
+        evidence.Win32 is null || !IsStorage(property) ? property : property with
+        {
+            Expected = property.Expected is { } expected ? Win32PInvoke.InCSharp(expected) : null,
+            Actual = property.Actual is { } actual ? Win32PInvoke.InCSharp(actual) : null,
+        };
+
+    /// <summary>Whether a property compares a type or a structure.</summary>
+    internal static bool IsStorage(Win32PInvoke.Property property) =>
+        property.Name.StartsWith("signature.", StringComparison.Ordinal) || property.Name.StartsWith("layout.", StringComparison.Ordinal);
 
     private static string Difference(Win32PInvoke.Property property)
     {

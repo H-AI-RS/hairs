@@ -86,8 +86,7 @@ internal static partial class AssuranceCommand
             if (matches.Length != 0)
                 WriteLine(output, $"  Matches: {string.Join(", ", matches)}");
             string[] projected = [.. PropertiesOf(evidence).Where(property => Matches(property) &&
-                (property.Name.StartsWith("signature.", StringComparison.Ordinal) || property.Name.StartsWith("layout.", StringComparison.Ordinal)) &&
-                property.Expected != property.Actual)
+                DeterministicVerification.IsStorage(property) && property.Expected != property.Actual)
                 .Select(property => $"{property.Name} ({property.Actual} for {property.Expected})")];
             if (projected.Length != 0)
                 WriteLine(output, $"  Other type, same storage: {string.Join(", ", projected)}");
@@ -133,7 +132,7 @@ internal static partial class AssuranceCommand
     }
 
     private static IReadOnlyList<Win32PInvoke.Property> PropertiesOf(DeterministicVerification.Evidence evidence) =>
-        evidence.Win32?.Properties ?? evidence.Properties ?? [];
+        [.. (evidence.Win32?.Properties ?? evidence.Properties ?? []).Select(property => DeterministicVerification.Readable(evidence, property))];
 
     private static bool Matches(Win32PInvoke.Property property) => property.Result == "passed";
 

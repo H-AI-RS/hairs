@@ -227,8 +227,14 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 return "passed";
             if (IsCallback(expected) && IsCallback(actual))
                 return "failed";
-            return Pointee(expected) is { } wanted && Pointee(actual) is { } found
-                ? wanted == found ? "passed" : "failed" : "incomplete";
+            return (Pointee(expected), Pointee(actual)) switch
+            {
+                (null, _) or (_, null) => "incomplete",
+                var (wanted, found) when wanted == found => "passed",
+                // A pointer to bytes often stands for memory of any content.
+                ("u1", _) or (_, "u1") => "incomplete",
+                _ => "failed",
+            };
         }
 
         // A number of the size of a pointer works in this build, and in no other.
@@ -262,6 +268,25 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         _ when type.EndsWith('*') && !type.Contains('.') => Unsigned(type[..^1]),
         _ => null,
     };
+
+    /// <summary>A code for storage, or several in a layout, as C# writes it: <c>u4*</c> is <c>uint*</c>.</summary>
+    internal static string InCSharp(string storage) => StorageCode.Replace(storage, match => match.Value switch
+    {
+        "i1" => "sbyte",
+        "u1" => "byte",
+        "i2" => "short",
+        "u2" => "ushort",
+        "i4" => "int",
+        "u4" => "uint",
+        "i8" => "long",
+        "u8" => "ulong",
+        "r4" => "float",
+        "r8" => "double",
+        "intptr" => "nint",
+        _ => "nuint",
+    });
+
+    private static readonly Regex StorageCode = new(@"\b(?:[iu][1248]|r[48]|u?intptr)\b", RegexOptions.CultureInvariant);
 
     // Also inside the signature of a callback.
     private static string Unsigned(string type) => SignedInteger.Replace(type, match => match.Value == "intptr" ? "uintptr" : "u" + match.Value[1..]);

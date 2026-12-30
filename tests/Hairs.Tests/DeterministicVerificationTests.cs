@@ -215,6 +215,7 @@ public sealed class DeterministicVerificationTests
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(string[] fd);", "incomplete", "parameter[0]", "byte**", "string[]", "[DllImport(\"libc\")] static extern int close(byte** fd);")]
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(out int fd);", "failed", "parameter[0]", "byte**", "out int", "[DllImport(\"libc\")] static extern int close(byte** fd);")]
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(bool* fd);", "incomplete", "parameter[0]", "byte*", "bool*", "[DllImport(\"libc\")] static extern int close(byte* fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(int* fd);", "incomplete", "parameter[0]", "byte*", "int*", "[DllImport(\"libc\")] static extern int close(byte* fd);")]
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(int* fd);", "failed", "parameter[0]", "bool*", "int*", "[DllImport(\"libc\")] static extern int close(bool* fd);")]
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(long* fd);", "failed", "parameter[0]", "ref int", "long*", "[DllImport(\"libc\")] static extern int close(ref int fd);")]
     [InlineData("[DllImport(\"user32\")] internal static extern int close(nint fd);", "incomplete", "entryPoint", "\"closeW\"", "\"close\"", "[DllImport(\"user32\")] static extern int closeW(nint fd);")]
@@ -613,7 +614,7 @@ public sealed class DeterministicVerificationTests
         if (configuration == "Release")
         {
             Assert.Contains("  Matches: library, entryPoint, callingConvention, setLastError, signature, marshalling", review);
-            Assert.Contains("  Other type, same storage: signature.return (i4 for BOOL), signature.parameter[0] (intptr for HANDLE)", review);
+            Assert.Contains("  Other type, same storage: signature.return (int for BOOL), signature.parameter[0] (nint for HANDLE)", review);
             Assert.DoesNotContain("A release needs no signature here", review);
         }
 
@@ -733,6 +734,19 @@ public sealed class DeterministicVerificationTests
         var result = Wizard(project, "--finalize");
         Assert.Contains(": no violations (release).", result.Output);
         Assert.Equal(exit, result.Exit);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("int CloseHandle(uint handle)", "signature.parameter[0] is uint, and the reference says HANDLE.")]
+    [InlineData("long CloseHandle(nint handle)", "signature.return is long, and the reference says BOOL.")]
+    public void A_contradiction_names_types_as_in_CSharp(string declaration, string expected)
+    {
+        using var project = new TemporaryComponent();
+        project.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
+        project.Write("docs.md", "Test snapshot.");
+        string source = Constants("[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] internal static extern " + declaration + ";");
+        Verify(project, source, Win32Entry(project, "Probe.Constants.CloseHandle(" + declaration.Split('(')[1].Split(' ')[0] + ")"));
+        Assert.Contains(expected, project.Run("check", "--root", project.Root).Output);
     }
 
     private static object Win32Entry(TemporaryComponent project, string subject)

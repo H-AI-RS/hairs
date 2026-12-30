@@ -225,7 +225,7 @@ internal sealed class DeclarationFacts
         "void" or "float" or "double" => type,
         "nint" or "nuint" or "string" or "void*" => "*",
         // .NET converts a bool that it passes itself to four bytes, but not one behind a raw pointer.
-        "bool*" => "*1",
+        "bool*" => "*bool",
         "char*" => "*2",
         _ when type.StartsWith("delegate*", StringComparison.Ordinal) => "*",
         _ when type.EndsWith('*') => "*" + Storage(type[..^1]),
@@ -248,11 +248,12 @@ internal sealed class DeclarationFacts
         if (name != "return" && !name.StartsWith("parameter[", StringComparison.Ordinal))
             return false;
 
-        // Follow both pointers as long as there are two. An unknown target can be the same as any other.
+        // Follow both pointers as long as there are two. An unknown target can be the same as any other, and a
+        // pointer to bytes often stands for memory of any content.
         int stars = 0;
         while (stars < expected.Length && stars < actual.Length && expected[stars] == '*' && actual[stars] == '*')
             stars++;
-        return stars != 0 && (stars == expected.Length || stars == actual.Length);
+        return stars != 0 && (expected[stars..] is "" or "1" || actual[stars..] is "" or "1");
 
         static bool IsVariant(string name, string other) => other == name + "A" || other == name + "W";
     }
