@@ -157,8 +157,8 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             }
             else if (ownedReturn)
             {
-                Add("ownership.release", reference.Documentation!.ReleaseMethod,
-                    managedType is "intptr" or "uintptr" or "void*" ? "raw handle" : null);
+                properties.Add(new Property("ownership.release", "incomplete", reference.Documentation!.ReleaseMethod, "raw handle"));
+                layoutProblem ??= "A raw handle does not say who releases it.";
             }
 
             int? byteCountIndex = expected == "u1*" && managedType == "u1[]"
@@ -194,9 +194,17 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                     (_, "bool" or "string" or "u1[]") => null,
                     _ => "blittable",
                 };
-            Add($"marshalling.{name}", expectedMarshal, marshalling, expectedMarshal == marshalling ||
-                expectedMarshal == "blittable" && IsDefaultMarshalling(managedType, marshalling) ||
-                (expectedMarshal, marshalling) is ("LPWStr", "LPTStr"));
+            // .NET passes an array to the function unless told otherwise, and a signed byte is still a byte.
+            string? passed = byteCountIndex is null ? marshalling
+                : marshalling?.Replace("(implicit,", "(In,", StringComparison.Ordinal).Replace(" I1,", " U1,", StringComparison.Ordinal);
+            if (expectedMarshal is not null && passed != expectedMarshal &&
+                passed?.Replace("(In, Out,", "(In,", StringComparison.Ordinal) == expectedMarshal)
+                // Copying an input array back as well does no harm, but it may not be what was meant.
+                properties.Add(new Property($"marshalling.{name}", "incomplete", expectedMarshal, marshalling));
+            else
+                Add($"marshalling.{name}", expectedMarshal, marshalling, expectedMarshal == passed ||
+                    expectedMarshal == "blittable" && IsDefaultMarshalling(managedType, marshalling) ||
+                    (expectedMarshal, marshalling) is ("LPWStr", "LPTStr"));
             if (typedPointer)
             {
                 CaptureInputs();
@@ -240,10 +248,10 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             };
         }
 
-        // A number of the size of a pointer works in this build, and in no other.
+        // A long can hold a pointer wherever pointers have eight bytes, and an int only in a build for x86.
         string other = IsPointerSized(expected) ? actual : expected;
         return (IsPointerSized(expected) || IsPointerSized(actual)) &&
-            (Unsigned(other), pointerSize) is ("u4", 4) or ("u8", 8) ? "incomplete" : "failed";
+            (Unsigned(other), pointerSize) is ("u4", 4) or ("u8", not 4) ? "incomplete" : "failed";
     }
 
     private static int PointerSize(LayoutProject? project) => project?.References.Build.Platform?.ToUpperInvariant() switch
@@ -704,6 +712,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
 
     private static Slot ReadSlot(TypeSyntax? type, IEnumerable<AttributeListSyntax> lists)
     {
+        type = type is null ? null : DeclarationFacts.WithoutAnnotation(type);
         string? scalar = type switch
         {
             FunctionPointerTypeSyntax callback => ReadManagedCallback(callback),
@@ -724,7 +733,8 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
 
         string? marshalling = attributes switch
         {
-            [] when scalar is not null and not ("bool" or "string") => "blittable",
+            // What .NET does without an attribute. A CharSet would change it for text, and is not supported here.
+            [] when scalar is not null => scalar switch { "bool" => "Bool", "string" => "LPStr", _ => "blittable" },
             [var attribute] when AttributeName(attribute, "MarshalAs") &&
                 attribute.ArgumentList?.Arguments is [{ NameEquals: null, NameColon: null } argument] =>
                 EnumMember(argument.Expression, "UnmanagedType"),

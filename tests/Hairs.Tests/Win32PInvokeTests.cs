@@ -57,11 +57,15 @@ public sealed class Win32PInvokeTests
 
                     [DllImport("kernel32.dll", SetLastError = true)]
                     public static extern unsafe BOOL Slots(HWND window, LPARAM value, void* any, byte* bytes, uint* number, nuint size, nuint* written);
+
+                    [DllImport("kernel32.dll", SetLastError = true)]
+                    public static extern unsafe BOOL Save([In, Metadata.MemorySize(BytesParamIndex = 1)] byte* data, uint size);
                 }
             }
             namespace Windows.Win32.Foundation.Metadata
             {
                 public sealed class RAIIFreeAttribute : global::System.Attribute { public RAIIFreeAttribute(string release) { } }
+                public sealed class MemorySizeAttribute : global::System.Attribute { public short BytesParamIndex; }
             }
             namespace Windows.Win32.Security
             {
@@ -143,7 +147,8 @@ public sealed class Win32PInvokeTests
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "nint name")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "ushort* name")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "char* name")]
-    [InlineData("CreateFileW", "incomplete", "marshalling.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "string name")]
+    [InlineData("CreateFileW", "failed", "marshalling.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "string name")]
+    [InlineData("CreateFileW", "passed", "marshalling.parameter[0]", "string name", "string? name")]
     [InlineData("CreateFileW", "incomplete", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "byte* name")]
     [InlineData("CreateFileW", "failed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "uint* name")]
     [InlineData("CreateFileW", "passed", "library", "Kernel32.dll", "kernel32")]
@@ -164,7 +169,7 @@ public sealed class Win32PInvokeTests
     [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "nuint buffer")]
     [InlineData("ReadFile", "incomplete", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "failed", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x86", "net10.0")]
-    [InlineData("ReadFile", "failed", "signature.parameter[0]", "nint file", "long file")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[0]", "nint file", "long file")]
     [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(2)] public struct Pair { public uint First; }")]
     [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(3)] public struct Pair { public uint First; }")]
     [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public struct Offsets { public uint Low; public uint High; }", "public unsafe struct Offsets { public fixed uint Both[2]; }")]
@@ -1248,11 +1253,11 @@ public sealed class Win32PInvokeTests
     [InlineData("EnumWindows", "signature.parameter[0]", "passed", "delegate* unmanaged[Stdcall]<nint, nint, int> callback", "nint callback")]
     [InlineData("WriteFile", "marshalling.parameter[1]", "passed")]
     [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "SizeParamIndex = 2", "SizeParamIndex = 3")]
-    [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "UnmanagedType.U1", "UnmanagedType.I1")]
+    [InlineData("WriteFile", "marshalling.parameter[1]", "passed", "UnmanagedType.U1", "UnmanagedType.I1")]
     [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "InteropServices.In]", "InteropServices.Out]")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "passed")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "failed", "Native.FindCloseChangeNotification(handle)", "Native.CloseHandle(handle)")]
-    [InlineData("FindFirstChangeNotificationW", "ownership.release", "failed", "extern ChangeNotificationHandle", "extern nint")]
+    [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", "extern ChangeNotificationHandle", "extern nint")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", ": base(true)", ": base(false)")]
     [InlineData("FindFirstChangeNotificationW", "ownership.referenceAgreement", "incomplete", "release-pin")]
     [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "passed")]
@@ -1367,12 +1372,16 @@ public sealed class Win32PInvokeTests
     [InlineData(4, "byte*", "incomplete")]
     [InlineData(5, "nint", "passed")]
     [InlineData(5, "Size", "incomplete", "incomplete")]
+    [InlineData(5, "nuint?", "incomplete", "incomplete")]
+    [InlineData(3, "byte[]?", "passed", "incomplete")]
     [InlineData(5, "double", "failed")]
     [InlineData(6, "nint*", "passed")]
     [InlineData(6, "uint*", "failed")]
     [InlineData(6, "uint*", "incomplete", "passed", "x86")]
     [InlineData(6, "uint*", "failed", "passed", "x64")]
     [InlineData(6, "ulong*", "incomplete", "passed", "x64")]
+    [InlineData(6, "ulong*", "incomplete")]
+    [InlineData(6, "ulong*", "failed", "passed", "x86")]
     public void A_parameter_fails_only_if_its_storage_differs(int index, string type, string signature, string marshalling = "passed", string? platform = null)
     {
         string[] types = ["nint", "nint", "void*", "byte*", "uint*", "nuint", "nuint*"];
@@ -1393,12 +1402,47 @@ public sealed class Win32PInvokeTests
         string Result(string name) => Assert.Single(result.Properties, item => item.Name == $"{name}.parameter[{index}]").Result;
     }
 
+    // What counts is what the function gets, not how the attribute is written.
+    [Theory(Timeout = 600000)]
+    [InlineData("[I.In, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = I1, SizeParamIndex = 1)]", "passed")]
+    [InlineData("[I.In, I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "incomplete")]
+    [InlineData("", "incomplete")]
+    [InlineData("[I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "failed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 0)]", "failed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U2, SizeParamIndex = 1)]", "failed")]
+    public void An_input_array_is_compared_by_what_it_passes(string attributes, string expected)
+    {
+        using var component = new TemporaryComponent();
+        string list = attributes.Replace("LPArray", "I.UnmanagedType.LPArray").Replace(" = U", " = I.UnmanagedType.U").Replace(" = I1", " = I.UnmanagedType.I1")
+            .Replace("I.", "global::System.Runtime.InteropServices.");
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "Save",
+            Assert.IsType<MethodDeclarationSyntax>(SyntaxFactory.ParseMemberDeclaration(
+                "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] " +
+                $"static extern int Save({list} byte[] data, uint size);")));
+        Assert.Equal(expected, Assert.Single(result.Properties, item => item.Name == "marshalling.parameter[0]").Result);
+        Assert.Equal(expected, result.Result);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_raw_handle_does_not_say_who_releases_it()
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject("nint", "nint", "");
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, "CloseHandle");
+        Assert.Equal(new Win32PInvoke.Property("ownership.release", "incomplete", "CloseHandle", "raw handle"),
+            Assert.Single(result.Properties, item => item.Name == "ownership.release"));
+        Assert.Equal(("incomplete", "A raw handle does not say who releases it."), (result.Result, result.Problem));
+    }
+
     // .NET can make a bool of four bytes, of two or of one, so it has to say which.
     [Theory(Timeout = 600000)]
     [InlineData("int", "", "passed", "passed")]
     [InlineData("uint", "", "passed", "passed")]
     [InlineData("bool", "Bool", "passed", "passed")]
-    [InlineData("bool", "", "passed", "incomplete")]
+    [InlineData("bool", "", "passed", "passed")]
     [InlineData("bool", "U1", "failed", "failed")]
     [InlineData("bool", "VariantBool", "failed", "failed")]
     [InlineData("byte", "", "failed", "passed")]
