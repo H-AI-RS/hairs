@@ -29,9 +29,14 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         Documentation? Documentation);
     internal sealed record Property(string Name, string Result, string? Expected, string? Actual);
     internal sealed record Evidence(string Result, Reference Reference, IReadOnlyList<Property> Properties, string? Problem,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null)
+    {
+        /// <summary>Why a pinned file is no longer the one that a person approved, or null. Not part of the report.</summary>
+        internal string? ChangedSnapshot { get; init; }
+    }
 
-    internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project = null)
+    /// <param name="missing">Why there is no <paramref name="method"/>, if there is none.</param>
+    internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project = null, string? missing = null)
     {
         var properties = new List<Property>();
         LayoutInputs? layoutInputs = null;
@@ -67,10 +72,10 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 return Incomplete("The SDK import flag and reviewed documentation fact disagree on SetLastError.");
             }
 
-            ManagedImport? managed = ReadImport(method);
-            if (managed is null)
-                return Incomplete(project?.References.Problem ??
-                    "The C# declaration is unavailable or uses an unsupported DllImport form or attribute argument.");
+            if (method is null)
+                return Incomplete(project?.References.Problem ?? missing ?? "The declaration was not found.");
+            if (ReadImport(method, out string? unsupported) is not { } managed)
+                return Incomplete(unsupported!);
 
             string module = reader.GetString(reader.GetModuleReference(import.Module).Name);
             Add("library", module, managed.Library, string.Equals(module, managed.Library, StringComparison.OrdinalIgnoreCase));
@@ -115,12 +120,23 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 : properties.Any(property => property.Result == "incomplete") ? "incomplete" : "passed";
             return new Evidence(result, reference, properties, layoutProblem, layoutInputs);
         }
+        catch (ChangedSnapshotException exception)
+        {
+            return Incomplete(exception.Message) with { ChangedSnapshot = exception.Message };
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or BadImageFormatException)
         {
             return Incomplete(exception.Message);
         }
 
         Evidence Incomplete(string problem) => new("incomplete", reference, properties, problem, layoutInputs);
+
+        // What a compiled result depends on, whether it passes or not.
+        void CaptureInputs()
+        {
+            if (project is not null)
+                layoutInputs ??= CaptureLayoutInputs(project, ReferencesFor(project.References.Build.TargetFramework).Pack);
+        }
 
         void Add(string name, string? expected, string? actual, bool? equal = null) =>
             properties.Add(new Property(name, expected is null || actual is null ? "incomplete"
@@ -131,10 +147,12 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             string? managedType = slot.Type;
             bool ownedReturn = name == "return" && expected == "HANDLE" &&
                 reference.Documentation?.ReleaseMethod is not null;
-            if (ownedReturn && managedType is null && slot.Syntax is NameSyntax handleType &&
-                ReadSafeHandleRelease(project, handleType) is { } release)
+            if (ownedReturn && managedType is null && slot.Syntax is NameSyntax handleType)
             {
-                managedType = "SafeHandle";
+                CaptureInputs();
+                string? release = ReadSafeHandleRelease(project, handleType, out string? handleProblem);
+                managedType = release is null ? null : "SafeHandle";
+                layoutProblem ??= handleProblem;
                 Add("ownership.release", reference.Documentation!.ReleaseMethod, release);
             }
             else if (ownedReturn)
@@ -171,12 +189,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 ownedReturn && managedType == "SafeHandle" && !slot.HasAttributes ? "SafeHandle" : slot.Marshalling);
             if (typedPointer)
             {
-                if (project is not null)
-                {
-                    FrameworkReferences framework = ReferencesFor(project.References.Build.TargetFramework);
-                    layoutInputs = CaptureLayoutInputs(project, framework.Pack);
-                }
-
+                CaptureInputs();
                 var (nativeLayout, managedLayout) = CompareLayouts(image, expected![..^1], slot.Pointee!, project, out string? problem);
                 layoutProblem ??= problem;
                 Add($"layout.{name}", nativeLayout, managedLayout);
@@ -219,16 +232,31 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
 
         if (!snapshots.TryGetValue(path, out var snapshot))
         {
-            byte[] bytes = File.ReadAllBytes(DeterministicVerification.LocalSnapshot(root, path));
+            byte[] bytes;
+            try
+            {
+                bytes = File.ReadAllBytes(DeterministicVerification.LocalSnapshot(root, path));
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw new ChangedSnapshotException($"The pinned file '{path}' does not exist.");
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                throw new ChangedSnapshotException($"The pinned file '{path}' cannot be read. {exception.Message}");
+            }
+
             snapshot = (bytes, DeterministicVerification.Fingerprint(bytes));
             snapshots.Add(path, snapshot);
         }
 
         if (!string.Equals(expected, snapshot.Fingerprint, StringComparison.Ordinal))
-            throw new ArgumentException($"Snapshot '{path}' differs from its pin (observed {snapshot.Fingerprint}).");
+            throw new ChangedSnapshotException($"The pinned file '{path}' differs from its pin. Its fingerprint is {snapshot.Fingerprint}, and the pin is {expected}.");
 
         return snapshot.Bytes;
     }
+
+    private sealed class ChangedSnapshotException(string message) : IOException(message);
 
     public void Dispose()
     {
@@ -484,19 +512,24 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
     private sealed record ManagedImport(string Library, string EntryPoint, string Convention,
         bool SetLastError, Slot Return, Slot[] Parameters);
 
-    private static ManagedImport? ReadImport(MethodDeclarationSyntax? method)
+    private static ManagedImport? ReadImport(MethodDeclarationSyntax method, out string? problem)
     {
-        if (method is not { Body: null, ExpressionBody: null, TypeParameterList: null } ||
-            !method.Modifiers.Any(SyntaxKind.StaticKeyword) || !method.Modifiers.Any(SyntaxKind.ExternKeyword))
-            return null;
-
-        var imports = method.AttributeLists.Where(list => list.Target is null)
+        var attributes = method.AttributeLists.Where(list => list.Target is null)
             .SelectMany(list => list.Attributes).ToArray();
-        if (imports is not [var attribute] || !AttributeName(attribute, "DllImport") ||
-            attribute.ArgumentList?.Arguments is not { Count: > 0 } arguments ||
+        if (attributes.Any(candidate => DeclarationFacts.AttributeName(candidate) == "LibraryImport"))
+            return Unsupported("LibraryImport cannot be compared yet.", out problem);
+        if (method is not { Body: null, ExpressionBody: null, TypeParameterList: null } ||
+            !method.Modifiers.Any(SyntaxKind.StaticKeyword) || !method.Modifiers.Any(SyntaxKind.ExternKeyword) ||
+            attributes.FirstOrDefault(candidate => DeclarationFacts.AttributeName(candidate) == "DllImport") is not { } attribute)
+            return Unsupported("Only a static extern method with a DllImport attribute can be compared.", out problem);
+        if (!AttributeName(attribute, "DllImport"))
+            return Unsupported($"DllImport has to be written as {Interop}DllImport.", out problem);
+        if (attributes.FirstOrDefault(candidate => candidate != attribute) is { } other)
+            return Unsupported($"The attribute '{other.Name.WithoutTrivia()}' cannot be compared yet.", out problem);
+        if (attribute.ArgumentList?.Arguments is not { Count: > 0 } arguments ||
             arguments[0] is not { NameEquals: null, NameColon: null } ||
             arguments[0].Expression is not LiteralExpressionSyntax library || !library.IsKind(SyntaxKind.StringLiteralExpression))
-            return null;
+            return Unsupported("The library name has to be a string literal.", out problem);
 
         string entryPoint = method.Identifier.ValueText;
         string convention = "StdCall";
@@ -505,7 +538,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         foreach (AttributeArgumentSyntax argument in arguments.Skip(1))
         {
             if (argument.NameEquals?.Name.Identifier.ValueText is not { } name || !options.Add(name))
-                return null;
+                return Unsupported("The arguments of DllImport cannot be read.", out problem);
 
             switch (name, argument.Expression)
             {
@@ -525,20 +558,27 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 case ("PreserveSig", var value2) when value2.IsKind(SyntaxKind.TrueLiteralExpression):
                     break;
                 default:
-                    return null;
+                    return Unsupported($"The DllImport argument '{argument.WithoutTrivia()}' cannot be compared yet.", out problem);
             }
         }
 
         var returns = method.AttributeLists.Where(list => list.Target?.Identifier.ValueText == "return");
-        if (method.AttributeLists.Any(list => list.Target is not null && list.Target.Identifier.ValueText != "return"))
-            return null;
+        if (method.AttributeLists.FirstOrDefault(list => list.Target is not null && list.Target.Identifier.ValueText != "return") is { } target)
+            return Unsupported($"The attribute '{target.WithoutTrivia()}' cannot be compared yet.", out problem);
 
+        problem = null;
         return new ManagedImport(library.Token.ValueText, entryPoint, convention, lastError,
             ReadSlot(method.ReturnType, returns),
             method.ParameterList.Parameters.Select(parameter =>
                 parameter.Modifiers.Count == 0 && parameter.Default is null
                     ? ReadSlot(parameter.Type, parameter.AttributeLists)
                     : new Slot(null, null)).ToArray());
+
+        static ManagedImport? Unsupported(string reason, out string? problem)
+        {
+            problem = reason;
+            return null;
+        }
     }
 
     private static Slot ReadSlot(TypeSyntax? type, IEnumerable<AttributeListSyntax> lists)

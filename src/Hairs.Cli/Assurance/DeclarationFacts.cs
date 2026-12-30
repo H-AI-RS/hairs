@@ -31,6 +31,16 @@ internal sealed class DeclarationFacts
     /// <summary>Why the declaration cannot be compared, or null.</summary>
     internal string? Problem { get; }
 
+    /// <summary>Whether a declaration states a fact that usually has a source elsewhere: <c>import</c>, <c>constant</c> or null.</summary>
+    internal static string? KindOf(MemberDeclarationSyntax node) => node switch
+    {
+        FieldDeclarationSyntax field when field.Modifiers.Any(SyntaxKind.ConstKeyword) => "constant",
+        // An alias can hide the name DllImport, but not that the method has no body here.
+        MethodDeclarationSyntax method when method.Modifiers.Any(SyntaxKind.ExternKeyword) ||
+            method.AttributeLists.SelectMany(list => list.Attributes).Any(attribute => AttributeName(attribute) == "LibraryImport") => "import",
+        _ => null,
+    };
+
     /// <summary>Compares what both declarations state. An accessibility the reference leaves out is not compared.</summary>
     internal static IReadOnlyList<Win32PInvoke.Property> Compare(DeclarationFacts expected, DeclarationFacts actual) =>
         [.. expected.values.Keys.Union(actual.values.Keys, StringComparer.Ordinal)
@@ -173,7 +183,7 @@ internal sealed class DeclarationFacts
         return stated.Length == 0 ? $"[{AttributeName(attribute)}]" : $"[{AttributeName(attribute)}({string.Join(", ", stated)})]";
     }
 
-    private static string AttributeName(AttributeSyntax attribute)
+    internal static string AttributeName(AttributeSyntax attribute)
     {
         const string suffix = "Attribute";
         string name = Plain(attribute.Name);

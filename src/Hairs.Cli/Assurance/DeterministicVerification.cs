@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -55,8 +56,14 @@ internal sealed class DeterministicVerification
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Win32PInvoke.Property>? Properties = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Win32PInvoke.Evidence? Win32 = null);
 
+    /// <summary>An import or a constant that no catalog mentions.</summary>
+    internal sealed record Unreferenced(string File, string Assembly, string Subject, string Kind, int Line);
+
     /// <summary>The rule for code that contradicts its approved reference, and for a policy that cannot be applied.</summary>
     internal const string Rule = "J12";
+
+    /// <summary>The .NET version HAIRS runs on. The verifier fingerprint does not cover it.</summary>
+    internal static string Runtime => RuntimeInformation.FrameworkDescription;
 
     private readonly string policyPath;
 
@@ -67,10 +74,12 @@ internal sealed class DeterministicVerification
     internal string? VerifierFingerprint { get; private set; }
     internal string? Problem { get; private set; }
     internal List<Evidence> Results { get; } = [];
+    internal List<Unreferenced> WithoutReference { get; } = [];
     internal HashSet<AssuranceCorpusUnit> ReleaseCredits { get; } = [];
 
+    /// <param name="symbols">The preprocessor symbols of the component, or null for the default ones.</param>
     internal static DeterministicVerification Run(string root, string policyPath, AssurancePlan plan,
-        ComponentSourceSet sources, Win32PInvoke.BuildSelection build)
+        ComponentSourceSet sources, IReadOnlyList<string>? symbols, Win32PInvoke.BuildSelection build)
     {
         var report = new DeterministicVerification(policyPath);
         try
@@ -95,7 +104,10 @@ internal sealed class DeterministicVerification
             report.Problem = catalogs.Select(item => Unusable(item.File, item.Catalog)).FirstOrDefault(problem => problem is not null)
                 ?? report.Unapproved(policy, approvals);
             if (report.Problem is null)
+            {
                 report.Compare(root, plan, sources, catalogs, build);
+                report.ListWithoutReference(plan, symbols, catalogs.SelectMany(item => item.Catalog.Entries!));
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
@@ -115,6 +127,15 @@ internal sealed class DeterministicVerification
         {
             yield return new AssuranceViolation(Rule, policyPath, null,
                 $"{policyPath} cannot be applied, so nothing was compared with a reference. {problem}");
+        }
+
+        // One file can be the source of hundreds of entries.
+        foreach (var changed in Results.Where(evidence => evidence.Win32?.ChangedSnapshot is not null)
+            .GroupBy(evidence => (evidence.Catalog, Problem: evidence.Win32!.ChangedSnapshot!)))
+        {
+            yield return new AssuranceViolation(Rule, changed.Key.Catalog, null,
+                FormattableString.Invariant($"{changed.Key.Catalog} cannot be applied in full, so {changed.Count()} of its entries could not be compared. ") +
+                $"{changed.Key.Problem} Restore the file, or have a person approve the new one.");
         }
 
         foreach (Evidence evidence in Results.Where(evidence => evidence.Result == "failed"))
@@ -212,7 +233,7 @@ internal sealed class DeterministicVerification
             var declarations = tree?.GetRoot().DescendantNodes()
                 .OfType<MemberDeclarationSyntax>()
                 .ToLookup(node => tree.GetLineSpan(node.Span).StartLinePosition);
-            string? unusable = tree is null ? "The file is not covered or cannot be read."
+            string? unusable = tree is null ? Uncovered
                 : file!.Scan.Directives.Any(directive => !IsHarmless(directive.Text)) ? "The file uses conditional compilation."
                 : tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error) ? "The file does not parse."
                 : null;
@@ -233,24 +254,29 @@ internal sealed class DeterministicVerification
 
                 foreach (Entry entry in targets)
                 {
-                    bool ambiguous = targets.Count() > 1 || matches.Length > 1;
+                    string? severalEntries = targets.Count() > 1 ? $"{catalog} has several entries for this declaration." : null;
                     if (entry.Scope == Win32)
                     {
                         var methods = win32Methods?[targets.Key!].Take(2).ToArray() ?? [];
-                        bool win32Ambiguous = targets.Count() > 1 || methods.Length > 1;
-                        Win32PInvoke.Evidence? details = win32Ambiguous ? null
-                            : win32.Check(methods.SingleOrDefault()?.Declaration as MethodDeclarationSyntax, entry.Win32!, project);
+                        string? several = severalEntries ?? (methods.Length > 1 ? SeveralDeclarations : null);
+                        Win32PInvoke.Evidence? details = several is not null ? null
+                            : win32.Check(methods.SingleOrDefault()?.Declaration as MethodDeclarationSyntax, entry.Win32!, project,
+                                file is not { Indexable: true } || project is null ? Uncovered
+                                : win32Tree is null ? $"{project.Path} does not compile this file in the selected build."
+                                : win32Methods is null ? "The file does not parse."
+                                : "The file has no method with this name in the selected build.");
                         Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
-                            sourceFingerprint, details?.Result ?? "ambiguous", true, unit?.Line, Win32: details));
+                            sourceFingerprint, details?.Result ?? "ambiguous", true, unit?.Line, several, Win32: details));
                         continue;
                     }
 
                     var read = entry.Scope == Constant ? (Func<MemberDeclarationSyntax?, bool, DeclarationFacts>)DeclarationFacts.ReadConstant : DeclarationFacts.ReadImport;
                     DeclarationFacts expected = read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), true);
                     DeclarationFacts found = read(actual, false);
-                    string? problem = ambiguous ? null : unusable ?? found.Problem ??
+                    string? ambiguous = severalEntries ?? (matches.Length > 1 ? SeveralDeclarations : null);
+                    string? problem = ambiguous ?? unusable ?? (unit is null ? "The file has no declaration with this name." : found.Problem) ??
                         (expected.Problem is { } wrong ? "The declaration in the catalog cannot be used. " + wrong : null);
-                    var properties = ambiguous || problem is not null ? null : DeclarationFacts.Compare(expected, found);
+                    var properties = problem is not null ? null : DeclarationFacts.Compare(expected, found);
                     bool passed = properties?.All(property => property.Result == "passed") == true;
                     bool credit = passed && entry.Scope == Constant && unit is { State: AssuranceUnitState.HumanPending } &&
                         unit.Annotation?.Field("Security") is "None" or "Low" &&
@@ -259,7 +285,7 @@ internal sealed class DeterministicVerification
                     if (credit)
                         credits.Add((Results.Count, unit!));
 
-                    string result = ambiguous ? "ambiguous" : properties is null ? "incomplete" : passed ? "passed" : "failed";
+                    string result = ambiguous is not null ? "ambiguous" : properties is null ? "incomplete" : passed ? "passed" : "failed";
                     Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
                         sourceFingerprint, result, !credit, unit?.Line, problem, properties));
                 }
@@ -274,6 +300,26 @@ internal sealed class DeterministicVerification
                 ReleaseCredits.Add(unit);
             else
                 Results[index] = Results[index] with { HumanReviewRequired = true };
+        }
+    }
+
+    private const string Uncovered = "The file is not covered or cannot be read.";
+    private const string SeveralDeclarations = "Several declarations have this name.";
+
+    // A comparison says nothing about the declarations that nobody has listed.
+    private void ListWithoutReference(AssurancePlan plan, IReadOnlyList<string>? symbols, IEnumerable<Entry> entries)
+    {
+        var listed = entries.Select(entry => (entry.File, entry.Assembly, entry.Subject)).ToHashSet();
+        CSharpParseOptions options = CSharpAssuranceScanner.OptionsFor(symbols ?? CSharpAssuranceScanner.DefaultPreprocessorSymbols);
+        foreach (AssurancePlannedFile file in plan.Files.Where(file => file.Indexable))
+        {
+            SyntaxTree tree = CSharpSyntaxTree.ParseText(file.Source.Text, options);
+            foreach (var (declaration, unit, _) in CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Reviewed))
+            {
+                if (DeclarationFacts.KindOf(declaration) is { } kind &&
+                    !listed.Contains((file.Source.RelativePath, file.Source.Assembly, unit.Name)))
+                    WithoutReference.Add(new(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1));
+            }
         }
     }
 

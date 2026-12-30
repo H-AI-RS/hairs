@@ -148,7 +148,7 @@ internal static partial class AssuranceCommand
         bool release = options.Has("--release");
         bool sourcesOnly = options.Has("--sources-only");
         DeterministicVerification? verification = config.VerificationPolicy is { } policy
-            ? DeterministicVerification.Run(root, policy, plan, loaded.Set, new(configuration, platform, targetFramework))
+            ? DeterministicVerification.Run(root, policy, plan, loaded.Set, config.PreprocessorSymbols, new(configuration, platform, targetFramework))
             : null;
         var checkOptions = new AssuranceCheckOptions(
             release, sourcesOnly, ComponentCorpus.AdrRecords(root, config.AdrDirectory))
@@ -163,7 +163,7 @@ internal static partial class AssuranceCommand
         TextWriter annotations = jsonPath == "-" ? error : output;
         if (verification is not null)
         {
-            annotations.WriteLine($"Deterministic verification {DeterministicVerification.Ruleset} {DeterministicVerification.RulesetVersion}");
+            annotations.WriteLine($"Deterministic verification {DeterministicVerification.Ruleset} {DeterministicVerification.RulesetVersion} on {DeterministicVerification.Runtime}");
             annotations.WriteLine($"  Verifier fingerprint: {verification.VerifierFingerprint ?? "unavailable"}");
             foreach (DeterministicVerification.Source source in verification.References)
                 annotations.WriteLine(Invariant($"  Catalog {source.File}: {source.Fingerprint} ({source.Reference} {source.Version}, tier {source.Tier})"));
@@ -184,7 +184,17 @@ internal static partial class AssuranceCommand
                     foreach (Win32PInvoke.Property property in win32.Properties.Where(property => property.Result != "passed"))
                         annotations.WriteLine($"    {property.Name}: {property.Result} " +
                             $"(expected {property.Expected ?? "unsupported"}, found {property.Actual ?? "unsupported"})");
+                    if (win32.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
+                        annotations.WriteLine($"    This result depends on file times, which differ between machines: {string.Join(", ", files)}");
                 }
+            }
+
+            if (verification.Problem is null)
+            {
+                int imports = verification.WithoutReference.Count(declaration => declaration.Kind == "import");
+                annotations.WriteLine($"  Without a reference: {Plural(imports, "import")} and " +
+                    Plural(verification.WithoutReference.Count - imports, "constant") +
+                    (verification.WithoutReference.Count == 0 ? "" : " (listed in the JSON report)"));
             }
         }
         var shown = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -212,6 +222,9 @@ internal static partial class AssuranceCommand
 
         return violations.Count == 0 ? Done : Refused;
     }
+
+    private static IEnumerable<string> FileTimes(Win32PInvoke.LayoutInputs inputs) =>
+        (inputs.FileTimes ?? []).Select(time => time.File).Concat((inputs.ProjectReferences ?? []).SelectMany(FileTimes));
 
     private static int Status(Options options, TextWriter output, TextWriter error)
     {

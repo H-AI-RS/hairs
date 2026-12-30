@@ -136,12 +136,15 @@ internal sealed partial class Win32PInvoke
         result is null || parameters.Any(parameter => parameter is null)
             ? null : $"unmanaged[{convention}]({string.Join(", ", parameters)}) -> {result}";
 
-    private string? ReadSafeHandleRelease(LayoutProject? project, NameSyntax type)
+    private string? ReadSafeHandleRelease(LayoutProject? project, NameSyntax type, out string? problem)
     {
+        problem = project?.References.Problem;
         if (project is null || project.TreeFor(type.SyntaxTree.FilePath) != type.SyntaxTree ||
-            CompileLayout(project, new HashSet<string>(StringComparer.OrdinalIgnoreCase), out _) is not { } layout)
+            CompileLayout(project, new HashSet<string>(StringComparer.OrdinalIgnoreCase), out problem) is not { } layout)
             return null;
 
+        problem = $"The class {type.WithoutTrivia()} cannot be compared. It has to be sealed, derive from SafeHandleMinusOneIsInvalid, " +
+            "pass true to its base constructor, and release the handle with a single call to an import from kernel32.dll.";
         SemanticModel model = layout.Compilation.GetSemanticModel(type.SyntaxTree);
         if (model.GetTypeInfo(type).Type is not INamedTypeSymbol handle ||
             handle.BaseType?.ToDisplayString() != "Microsoft.Win32.SafeHandles.SafeHandleMinusOneIsInvalid" ||
@@ -168,10 +171,11 @@ internal sealed partial class Win32PInvoke
             field.ContainingType.ToDisplayString() != "System.Runtime.InteropServices.SafeHandle" ||
             releaseModel.GetSymbolInfo(invocation).Symbol is not IMethodSymbol target ||
             target.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is not MethodDeclarationSyntax declaration ||
-            ReadImport(declaration) is not { Convention: "StdCall", Return: { Type: "bool", Marshalling: "Bool" },
+            ReadImport(declaration, out _) is not { Convention: "StdCall", Return: { Type: "bool", Marshalling: "Bool" },
                 Parameters: [{ Type: "intptr", Marshalling: "blittable" }] } releaseImport ||
             !releaseImport.Library.Equals("kernel32.dll", StringComparison.OrdinalIgnoreCase))
             return null;
+        problem = null;
         return releaseImport.EntryPoint;
     }
 }

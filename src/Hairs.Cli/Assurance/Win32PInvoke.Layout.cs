@@ -32,6 +32,10 @@ internal sealed partial class Win32PInvoke
     }
 
     internal sealed record LayoutSource(string File, string Fingerprint);
+
+    /// <summary>A file time that a project condition has read. It differs between machines.</summary>
+    internal sealed record LayoutFileTime(string File, string Metadata, string Value);
+
     internal readonly record struct BuildSelection(string? Configuration, string? Platform, string? TargetFramework,
         string? GlobalProperties = null, string? RemovedProperties = null);
 
@@ -45,7 +49,8 @@ internal sealed partial class Win32PInvoke
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreprocessorSymbols = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<LayoutSource>? SymbolImports = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? GlobalPropertiesFingerprint = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RemovedGlobalProperties = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RemovedGlobalProperties = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<LayoutFileTime>? FileTimes = null);
 
     internal sealed record LayoutReferences(string? ProjectFingerprint, IReadOnlyList<LayoutProject> Projects, bool Supported,
         BuildSelection Build = default, IReadOnlyList<string>? Symbols = null, string? SymbolProblem = null,
@@ -53,6 +58,7 @@ internal sealed partial class Win32PInvoke
         string? CompileProblem = null, string? ReferenceProblem = null)
     {
         internal string Culture { get; init; } = "";
+        internal IReadOnlyList<LayoutFileTime>? FileTimes { get; init; }
         internal string? Problem => SymbolProblem ?? CompileProblem ?? ReferenceProblem;
     }
 
@@ -88,7 +94,8 @@ internal sealed partial class Win32PInvoke
             SymbolImports: References.SymbolImports,
             GlobalPropertiesFingerprint: References.Build.GlobalProperties is { } globals
                 ? DeterministicVerification.Fingerprint(Encoding.UTF8.GetBytes(globals)) : null,
-            RemovedGlobalProperties: References.Build.RemovedProperties?.Split(';'));
+            RemovedGlobalProperties: References.Build.RemovedProperties?.Split(';'),
+            FileTimes: References.FileTimes);
 
         internal SyntaxTree? TreeFor(string file)
         {
@@ -146,6 +153,7 @@ internal sealed partial class Win32PInvoke
         string? compileProblem = null;
         string? referenceProblem = null;
         BuildSelection effectiveBuild = build;
+        IReadOnlyList<LayoutFileTime>? fileTimes = null;
         var symbolImports = new List<LayoutSource>();
         try
         {
@@ -166,6 +174,7 @@ internal sealed partial class Win32PInvoke
             compileFiles = inputs.CompileFiles;
             compileProblem = inputs.CompileProblem;
             referenceProblem = inputs.ReferenceProblem;
+            fileTimes = inputs.FileTimes.Count == 0 ? null : inputs.FileTimes;
             if (inputs.ProjectReferences is null)
                 return Result(false);
             var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -194,7 +203,7 @@ internal sealed partial class Win32PInvoke
         }
 
         LayoutReferences Result(bool supported) => new(fingerprint, references, supported, effectiveBuild, symbols, symbolProblem,
-            symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem);
+            symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem) { FileTimes = fileTimes };
     }
 
     internal static bool IsBuildSelectionName(string value) =>
@@ -257,6 +266,9 @@ internal sealed partial class Win32PInvoke
                 actual = Layout(owner, definitionInOwner, pointerSize)?.Description;
         }
 
+        if (expected is null || actual is null)
+            problem ??= $"The layout of {(actual is null ? managedType.WithoutTrivia().ToString() : nativeType)} cannot be compared. " +
+                "HAIRS reads only structs whose fields are numbers, pointers or such structs.";
         return (expected, actual);
     }
 
@@ -328,12 +340,32 @@ internal sealed partial class Win32PInvoke
                 .. distinct.Select(dependency => dependency.Compilation.ToMetadataReference())],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
         using var buffer = new MemoryStream();
-        if (!compilation.Emit(buffer).Success)
+        var emitted = compilation.Emit(buffer);
+        if (!emitted.Success)
+        {
+            problem = DescribeErrors(project, emitted.Diagnostics);
             return null;
+        }
 
         var image = new MetadataImage(buffer.ToArray(), distinct.ToDictionary(dependency => dependency.Name,
             dependency => dependency.Image, StringComparer.Ordinal));
         return new ManagedLayout(project.Path, compilation, image, distinct);
+    }
+
+    // In source order and in English, so that every machine reports the same text.
+    private static string DescribeErrors(LayoutProject project, IEnumerable<Diagnostic> diagnostics)
+    {
+        string[] errors = [.. diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Select(diagnostic => (diagnostic, span: diagnostic.Location.GetLineSpan()))
+            .OrderBy(error => error.span.Path, StringComparer.Ordinal).ThenBy(error => error.span.StartLinePosition)
+            .ThenBy(error => error.diagnostic.Id, StringComparer.Ordinal)
+            .Select(error => (error.span.IsValid && error.span.Path.Length != 0
+                    ? FormattableString.Invariant($"{error.span.Path}({error.span.StartLinePosition.Line + 1},{error.span.StartLinePosition.Character + 1}): ") : "") +
+                $"{error.diagnostic.Id} {error.diagnostic.GetMessage(CultureInfo.InvariantCulture)}")];
+        const int shown = 3;
+        return $"HAIRS cannot compile {project.Path}. It uses only the source files of the project, without packages, source generators " +
+            FormattableString.Invariant($"and implicit usings. {errors.Length} error{(errors.Length == 1 ? "" : "s")}: ") +
+            string.Join("; ", errors.Take(shown)) + (errors.Length > shown ? "; …" : "");
     }
 
     private static string MetadataName(INamedTypeSymbol type) =>

@@ -417,6 +417,7 @@ internal static class AssuranceJson
                 }
 
                 writer.WriteString("verifierFingerprint", verification.VerifierFingerprint);
+                writer.WriteString("runtime", DeterministicVerification.Runtime);
                 if (verification.Problem is { } problem)
                     writer.WriteString("problem", problem);
                 var camelCase = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -424,6 +425,12 @@ internal static class AssuranceJson
                 JsonSerializer.Serialize(writer, verification.References, camelCase);
                 writer.WritePropertyName("results");
                 JsonSerializer.Serialize(writer, verification.Results, camelCase);
+                if (verification.Problem is null)
+                {
+                    writer.WritePropertyName("withoutReference");
+                    JsonSerializer.Serialize(writer, verification.WithoutReference, camelCase);
+                }
+
                 writer.WriteEndObject();
             }
 

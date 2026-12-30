@@ -51,6 +51,10 @@ public sealed class Win32PInvokeTests
                     public static extern BOOL CloseHandle(HANDLE handle);
                 }
             }
+            namespace Windows.Win32.Foundation.Metadata
+            {
+                public sealed class RAIIFreeAttribute : global::System.Attribute { public RAIIFreeAttribute(string release) { } }
+            }
             namespace Windows.Win32.Security
             {
                 public unsafe struct SECURITY_ATTRIBUTES
@@ -89,6 +93,7 @@ public sealed class Win32PInvokeTests
                 public static unsafe class Apis
                 {
                     [DllImport("kernel32.dll", SetLastError = true)]
+                    [return: Windows.Win32.Foundation.Metadata.RAIIFree("CloseHandle")]
                     public static extern HANDLE CreateFileW([In] PWSTR name, uint access, FileMode share,
                         SECURITY_ATTRIBUTES* security, FileMode disposition, FileMode flags, HANDLE template);
 
@@ -1274,6 +1279,136 @@ public sealed class Win32PInvokeTests
         }
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("[I.LibraryImport(\"kernel32.dll\")] static partial int CloseHandle(nint handle);", "LibraryImport cannot be compared yet.")]
+    [InlineData("[DllImport(\"kernel32.dll\")] static extern int CloseHandle(nint handle);", "DllImport has to be written as global::System.Runtime.InteropServices.DllImport.")]
+    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "The library name has to be a string literal.")]
+    [InlineData("[I.DllImport(\"kernel32.dll\", CharSet = I.CharSet.Unicode)] static extern int CloseHandle(nint handle);", "The DllImport argument 'CharSet = global::System.Runtime.InteropServices.CharSet.Unicode' cannot be compared yet.")]
+    [InlineData("[I.DllImport(\"kernel32.dll\", PreserveSig = false)] static extern int CloseHandle(nint handle);", "The DllImport argument 'PreserveSig = false' cannot be compared yet.")]
+    [InlineData("[I.DllImport(\"kernel32.dll\")] [System.Obsolete] static extern int CloseHandle(nint handle);", "The attribute 'System.Obsolete' cannot be compared yet.")]
+    [InlineData("[System.Obsolete] static extern int CloseHandle(nint handle);", "Only a static extern method with a DllImport attribute can be compared.")]
+    [InlineData("static int CloseHandle(nint handle) => 0;", "Only a static extern method with a DllImport attribute can be compared.")]
+    public void An_import_that_cannot_be_read_says_why(string declaration, string reason)
+    {
+        using var component = new TemporaryComponent();
+        string source = "static partial class Native { " + declaration.Replace("I.", "global::System.Runtime.InteropServices.") + " }";
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
+            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
+        Assert.Equal(("incomplete", reason), (result.Result, result.Problem));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("SecurityAttributes*", "nint", "layout.parameter[3]")]
+    [InlineData("nint", "FileHandle", "ownership.release")]
+    public void A_project_that_does_not_compile_names_the_first_errors(string security, string handle, string property)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject(security, handle, "public class Other { public List<int> Items; public Absent Field; }");
+        CultureInfo previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            // The report reads the same on every machine, whatever its language.
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("de-DE");
+            var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+                project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, handle == "FileHandle" ? "CloseHandle" : null);
+
+            Assert.Equal("incomplete", result.Result);
+            Assert.Equal("incomplete", Assert.Single(result.Properties, item => item.Name == property).Result);
+            Assert.NotNull(result.LayoutInputs);
+            Assert.StartsWith("HAIRS cannot compile Probe.csproj. It uses only the source files of the project, without packages, " +
+                "source generators and implicit usings. 2 errors: Other.cs(1,29): CS0246 The type or namespace name 'List<>'", result.Problem);
+            Assert.Contains("; Other.cs(1,53): CS0246 The type or namespace name 'Absent'", result.Problem);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("base(true)", "base(true)", "passed", null)]
+    [InlineData("base(true)", "base(false)", "incomplete", "The class FileHandle cannot be compared.")]
+    [InlineData("SafeHandleMinusOneIsInvalid", "SafeHandleZeroOrMinusOneIsInvalid", "incomplete", "The class FileHandle cannot be compared.")]
+    public void A_handle_class_that_cannot_be_read_says_what_is_supported(string from, string to, string outcome, string? reason)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject("nint", "FileHandle", "", from, to);
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, "CloseHandle");
+        Assert.Equal(outcome, result.Result);
+        Assert.NotNull(result.LayoutInputs);
+        if (reason is null)
+            Assert.Null(result.Problem);
+        else
+            Assert.StartsWith(reason, result.Problem);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void File_times_used_in_a_project_are_recorded()
+    {
+        using var component = new TemporaryComponent();
+        component.Write("Layouts.csproj", "<Project />");
+        component.Write("Probe.csproj", """
+            <Project><ItemGroup><ProjectReference Include="Layouts.csproj">
+              <ReferenceOutputAssembly Condition="'%(ModifiedTime)' == '2000-01-01 00:00:00.0000000'">false</ReferenceOutputAssembly>
+            </ProjectReference></ItemGroup></Project>
+            """);
+        File.SetLastWriteTime(component.PathOf("Layouts.csproj"), new DateTime(2020, 2, 3, 4, 5, 6));
+        var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject>
+        {
+            ["Probe.csproj"] = new("Probe.csproj", []),
+            ["Layouts.csproj"] = new("Layouts.csproj", []),
+        });
+        Win32PInvoke.LayoutProject project = graph.Resolve("Probe.csproj", default)!;
+
+        Assert.Equal("Layouts.csproj", Assert.Single(project.References.Projects).Path);
+        Assert.Equal(new Win32PInvoke.LayoutFileTime("Layouts.csproj", "ModifiedTime", "2020-02-03 04:05:06.0000000"),
+            Assert.Single(project.Inputs.FileTimes!));
+        Assert.Null(graph.Resolve("Layouts.csproj", default)!.Inputs.FileTimes);
+    }
+
+    /// <summary>A project whose import returns a handle and takes a structure.</summary>
+    private static Win32PInvoke.LayoutProject FileProject(string security, string handle, string other, string from = "", string to = "")
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        string native = $$"""
+            public static class Native
+            {
+                [{{interop}}DllImport("kernel32.dll", SetLastError = true)]
+                internal static extern unsafe {{handle}} CreateFileW(
+                    [{{interop}}MarshalAs({{interop}}UnmanagedType.LPWStr)] string name,
+                    uint access, uint share, {{security}} security, uint disposition, uint flags, nint template);
+
+                [{{interop}}DllImport("kernel32.dll", SetLastError = true)]
+                [return: {{interop}}MarshalAs({{interop}}UnmanagedType.Bool)]
+                internal static extern bool CloseHandle(nint handle);
+            }
+            """;
+        string types = """
+            public unsafe struct SecurityAttributes { public uint Size; public void* Descriptor; public int Inherit; }
+            public sealed class FileHandle : Microsoft.Win32.SafeHandles.SafeHandleMinusOneIsInvalid
+            {
+                public FileHandle() : base(true) { }
+                protected override bool ReleaseHandle() => Native.CloseHandle(handle);
+            }
+            """;
+        return new("Probe.csproj", [("Native.cs", native, true),
+            ("Types.cs", from.Length == 0 ? types : types.Replace(from, to), true), ("Other.cs", other, true)]);
+    }
+
+    private static Win32PInvoke.Evidence CheckTestMetadata(TemporaryComponent component, string type, string export,
+        MethodDeclarationSyntax method, Win32PInvoke.LayoutProject? project = null, string? release = null)
+    {
+        component.WriteBytes("Windows.Win32.winmd", Metadata.Value);
+        component.Write("docs.md", "Test snapshot: last error is available on failure.");
+        var reference = new Win32PInvoke.Reference(new("Windows.Win32.winmd", "test", Pin("Windows.Win32.winmd")), type, export,
+            new("docs.md", "test", Pin("docs.md"), "docs.md#-returns", true, release));
+        using var verifier = new Win32PInvoke(component.Root);
+        return verifier.Check(method, reference, project);
+
+        string Pin(string path) => DeterministicVerification.Fingerprint(component.ReadBytes(path));
+    }
+
     [Theory]
     [InlineData("en-US", "tr-TR")]
     [InlineData("tr-TR", "en-US")]
@@ -1420,6 +1555,14 @@ public sealed class Win32PInvokeTests
 
         JsonNode check = Check();
         Assert.Equal(2, check["rules"]!["J11"]!.GetValue<int>());
+        bool changed = property is "documentation pin" or "metadata pin";
+        Assert.Equal(outcome == "failed" || changed ? 1 : null, check["rules"]!["J12"]?.GetValue<int>());
+        if (changed)
+        {
+            JsonNode violation = Assert.Single(check["violations"]!.AsArray(), item => item!["rule"]!.GetValue<string>() == "J12")!;
+            Assert.Equal("reference.json", violation["file"]!.GetValue<string>());
+            Assert.Contains(property == "metadata pin" ? metadataFile : docsFile, violation["message"]!.GetValue<string>());
+        }
         JsonNode evidence = Assert.Single(check["deterministicVerification"]!["results"]!.AsArray())!;
         Assert.True(evidence["humanReviewRequired"]!.GetValue<bool>());
         Assert.Equal(outcome, evidence["result"]!.GetValue<string>());

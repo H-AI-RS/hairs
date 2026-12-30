@@ -338,6 +338,85 @@ public sealed class DeterministicVerificationTests
         Assert.Contains(reason, result.Output);
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("public const int Limit = Base + 1; private const int Base = 41;", "Probe.Constants.Limit", "The value 'Base + 1' refers to other code.")]
+    [InlineData("[System.Obsolete] public const int Limit = 42;", "Probe.Constants.Limit", "A constant with an attribute cannot be compared.")]
+    [InlineData("public const int Limit = 42;\n#if DEBUG\n#endif", "Probe.Constants.Limit", "The file uses conditional compilation.")]
+    [InlineData("public const int Limit = 42;", "Probe.Constants.Other", "The file has no declaration with this name.")]
+    [InlineData("public const int Limit = 42;", "Probe.Constants.Limit", "The file is not covered or cannot be read.", "Uncovered.cs")]
+    public void An_incomplete_check_says_why(string declaration, string subject, string reason, string file = "Constants.cs")
+    {
+        using var project = new TemporaryComponent();
+        string members = declaration.Replace("; private", $";\n    {Pending}\n    private");
+        JsonObject check = Verify(project, Constants(members), new
+        {
+            file, assembly = "Probe", subject, scope = "literal-constant-declaration", locator = "§1", declaration = "public const int Limit = 42;",
+        });
+
+        Assert.Equal("incomplete", Single(check)["result"]!.GetValue<string>());
+        Assert.Equal(reason, Single(check)["problem"]!.GetValue<string>());
+        Assert.Contains("    " + reason, project.Run("check", "--root", project.Root).Output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void An_ambiguous_check_says_why()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"));
+        JsonObject check = Approve(project, ("reference.json", "Specification", 1,
+            [Constant("public const int Limit = 42;"), Constant("public const int Limit = 42;")]));
+        Assert.All(check["deterministicVerification"]!["results"]!.AsArray(), result =>
+        {
+            Assert.Equal("ambiguous", result!["result"]!.GetValue<string>());
+            Assert.Equal("reference.json has several entries for this declaration.", result["problem"]!.GetValue<string>());
+        });
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("reviewed")]
+    [InlineData("watched")]
+    public void The_report_lists_imports_and_constants_without_a_reference(string namedValues)
+    {
+        using var project = new TemporaryComponent();
+        string[] members =
+        [
+            "public const int Limit = 42;",
+            "private const string Name = \"a\";",
+            "private static readonly int Field = 1;",
+            "[DllImport(\"libc\")] private static extern int close(int fd);",
+            "[System.Runtime.InteropServices.LibraryImportAttribute(\"libc\")] private static partial int open(int fd);",
+            "private static int Add(int value) => value;",
+        ];
+        string source = "using System.Runtime.InteropServices;\n" + Constants(string.Join("\n    ", members.Select((member, index) =>
+            index == 0 || namedValues == "watched" && member.Contains("const") ? member : $"{Pending}\n    {member}")))
+            .Replace("static class", "static partial class");
+        if (namedValues == "watched")
+            source = source.Replace($"{Pending}\n    public const", "public const");
+        JsonObject check = Verify(project, source, Constant("public const int Limit = 42;"), namedValues: namedValues);
+
+        string[] lines = project.Read("Constants.cs").Split('\n');
+        Assert.Equal(
+            [("Probe.Constants.Name", "constant"), ("Probe.Constants.close(int)", "import"), ("Probe.Constants.open(int)", "import")],
+            check["deterministicVerification"]!["withoutReference"]!.AsArray().Select(item =>
+            {
+                Assert.Equal("Constants.cs", item!["file"]!.GetValue<string>());
+                Assert.Equal("Probe", item["assembly"]!.GetValue<string>());
+                string subject = item["subject"]!.GetValue<string>();
+                Assert.Contains(subject.Split('.', '(')[2], lines[item["line"]!.GetValue<int>() - 1]);
+                return (subject, item["kind"]!.GetValue<string>());
+            }));
+        Assert.Contains("  Without a reference: 2 imports and 1 constant (listed in the JSON report)", project.Run("check", "--root", project.Root).Output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_report_names_the_runtime()
+    {
+        using var project = new TemporaryComponent();
+        JsonObject check = Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"));
+        Assert.Equal(System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
+            check["deterministicVerification"]!["runtime"]!.GetValue<string>());
+    }
+
     /// <summary>Writes several catalogs and a policy that approves them.</summary>
     private static JsonObject Approve(TemporaryComponent project, params (string File, string Reference, int Tier, object[] Entries)[] catalogs)
     {
