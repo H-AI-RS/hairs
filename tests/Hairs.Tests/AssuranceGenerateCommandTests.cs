@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Hairs.Assurance;
 using Hairs.Cli.Assurance;
 using Xunit;
@@ -104,6 +105,107 @@ public sealed class AssuranceGenerateCommandTests
         (int check, string checkOutput, _) = component.Run("check", "--root", component.Root);
         Assert.Equal(0, check);
         Assert.Equal("Probe: no violations.\n", checkOutput.Replace("\r\n", "\n", StringComparison.Ordinal));
+    }
+
+    private const string Excluding = """
+        {
+          "component": "Probe",
+          "projects": [ "src/Probe/Probe.csproj" ],
+          "exclude": [ { "glob": "src/Probe/Generated/**", "reason": "generated tables" } ],
+          "spdx": { "copyright": [ "2026 HAIRS contributors" ], "license": "Apache-2.0" }
+        }
+        """;
+
+    private const string Tables = "src/Probe/Generated/Tables.g.cs";
+
+    [Fact(Timeout = 600000)]
+    public void A_Change_To_An_Excluded_File_Is_Noticed()
+    {
+        using TemporaryComponent component = Component(Excluding);
+        component.Write("src/Probe/Counter.cs", Counter);
+        component.Write(Tables, "static class Tables { }\n");
+        component.WriteBytes("src/Probe/Generated/Latin1.cs", [0x2F, 0x2F, 0xE4, 0x0A]);
+        component.Write("src/Probe/obj/Build.cs", "static class Build { }\n");
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+
+        JsonObject manifest = JsonNode.Parse(component.Read("hairs.manifest.json"))!.AsObject();
+        Assert.Equal(["$comment", "files", "units", "excluded"], manifest.Select(property => property.Key));
+        Assert.Equal(
+            [("src/Probe/Generated/Latin1.cs", Hash("src/Probe/Generated/Latin1.cs")), (Tables, Hash(Tables))],
+            manifest["excluded"]!.AsArray().Select(entry => (entry!["file"]!.GetValue<string>(), entry["content"]!.GetValue<string>())));
+        Assert.Contains("`hairs.manifest.json` records the content of the files that the configuration excludes", component.Read("CODE-ASSURANCE.md"));
+        Assert.Equal((0, "Probe: no violations.\n"), Check(component));
+
+        // Another checkout of the same file.
+        component.Write(Tables, "static class Tables { }\r\n");
+        Assert.Equal(0, Check(component).Exit);
+
+        component.Write(Tables, "static class Tables { const int Changed = 1; }\n");
+        (int exit, string output) = Check(component);
+        Assert.Equal(1, exit);
+        Assert.Contains($"::error file={Tables}::J7 {Tables} is excluded from the review, and its content differs from what " +
+            "hairs.manifest.json records. Look at the change, because no other rule covers this file.%0A  Run: hairs assurance generate\n", output);
+        Assert.Equal(1, Check(component, "--sources-only").Exit);
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Assert.Equal(0, Check(component).Exit);
+
+        string Hash(string path) => ReviewContentHash.Compute(component.ReadBytes(path), path);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void An_Excluded_File_That_Comes_Or_Goes_Is_Noticed()
+    {
+        using TemporaryComponent component = Component(Excluding);
+        component.Write("src/Probe/Counter.cs", Counter);
+        component.Write(Tables, "static class Tables { }\n");
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+
+        component.Write("src/Probe/Generated/More.g.cs", "static class More { }\n");
+        Assert.Contains("J7 src/Probe/Generated/More.g.cs is excluded from the review, and hairs.manifest.json does not record its " +
+            "content, so nothing would notice a change to it.", Check(component).Output);
+        File.Delete(component.PathOf("src/Probe/Generated/More.g.cs"));
+        Assert.Equal(0, Check(component).Exit);
+
+        File.Delete(component.PathOf(Tables));
+        Assert.Contains($"J7 hairs.manifest.json records the content of {Tables}, which is not an excluded file.", Check(component).Output);
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Assert.DoesNotContain("\"excluded\"", component.Read("hairs.manifest.json"));
+        Assert.Equal(0, Check(component).Exit);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("\"excluded\": [", "\"other\": [", "carries the top-level properties $comment, files, units, other; the generator writes $comment, files, units, excluded")]
+    [InlineData("\"excluded\": [", "\"excluded\": [ 7,", "carries an 'excluded' entry that names no file")]
+    [InlineData("\"excluded\": [", "\"excluded\": [ { \"file\": \"src/Probe/Generated/Tables.g.cs\", \"content\": \"x\" },", "carries more than one 'excluded' entry for src/Probe/Generated/Tables.g.cs")]
+    public void A_Damaged_Record_Of_Excluded_Files_Is_Noticed(string from, string to, string expected)
+    {
+        using TemporaryComponent component = Component(Excluding);
+        component.Write("src/Probe/Counter.cs", Counter);
+        component.Write(Tables, "static class Tables { }\n");
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        component.Write("hairs.manifest.json", component.Read("hairs.manifest.json").Replace(from, to));
+        Assert.Contains("J7 hairs.manifest.json " + expected, Check(component).Output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Another_Tool_Does_Not_Have_To_Record_Excluded_Files()
+    {
+        using TemporaryComponent component = Component(Excluding);
+        component.Write("src/Probe/Counter.cs", Counter);
+        component.Write(Tables, "static class Tables { }\n");
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+
+        // The other tool writes the two arrays only.
+        string manifest = component.Read("hairs.manifest.json");
+        component.Write("hairs.manifest.json", manifest[..manifest.IndexOf(",\n  \"excluded\"", StringComparison.Ordinal)] + "\n}\n");
+        component.Write("hairs.config.json", Excluding.Replace("\"component\"", "\"mode\": \"external\", \"component\"", StringComparison.Ordinal));
+        Assert.Equal((0, "Probe: no violations (sources only).\n"), Check(component, "--sources-only"));
+    }
+
+    private static (int Exit, string Output) Check(TemporaryComponent component, params string[] flags)
+    {
+        (int exit, string output, _) = component.Run(["check", "--root", component.Root, .. flags]);
+        return (exit, output.Replace("\r\n", "\n", StringComparison.Ordinal));
     }
 
     [Fact(Timeout = 600000)]

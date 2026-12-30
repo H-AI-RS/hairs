@@ -188,7 +188,8 @@ public static class AssuranceChecks
             plan.Files.Select(static file => new AssuranceManifestFile(file.Source.RelativePath, file.FileFingerprint)),
             plan.UnitsAfter,
             manifest.Current,
-            generate));
+            generate,
+            AssuranceManifestExclusions.Of(plan.Context.Excluded)));
 
         violations.AddRange(ReviewClaims(plan, options.SourcesOnly));
 

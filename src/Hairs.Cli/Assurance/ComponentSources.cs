@@ -38,7 +38,10 @@ internal sealed record ComponentSourceFile(string RelativePath, string FullPath,
 /// A file under a covered project, or compiled into one, that is not covered,
 /// and why. A path ending in <c>/</c> is a directory the tool does not enter.
 /// </summary>
-internal sealed record ComponentExcludedFile(string RelativePath, string Reason);
+/// <param name="RelativePath">The file or directory, relative to the component root, forward slashes.</param>
+/// <param name="Reason">Why it is not covered.</param>
+/// <param name="FullPath">Where the file is, if the configuration excludes it. Null for what the tool cannot cover.</param>
+internal sealed record ComponentExcludedFile(string RelativePath, string Reason, string? FullPath = null);
 
 /// <summary>A path a <c>--files</c> list or an insert names that is not a covered file, and why.</summary>
 internal sealed record ComponentUnknownPath(string Path, string Reason);
@@ -130,7 +133,8 @@ internal static class ComponentSources
         var excluded = new Dictionary<string, ComponentExcludedFile>(StringComparer.Ordinal);
         bool anyDepth = config?.ExcludeBuildOutputAtAnyDepth ?? true;
 
-        void Exclude(string relative, string reason) => excluded.TryAdd(relative, new ComponentExcludedFile(relative, reason));
+        void Exclude(string relative, string reason, string? fullPath = null) =>
+            excluded.TryAdd(relative, new ComponentExcludedFile(relative, reason, fullPath));
 
         foreach ((ComponentProject project, _) in projects)
         {
@@ -148,7 +152,7 @@ internal static class ComponentSources
 
                 if (config?.ExclusionFor(entry.RelativePath) is { } exclusion)
                 {
-                    Exclude(entry.RelativePath, exclusion.Reason);
+                    Exclude(entry.RelativePath, exclusion.Reason, entry.FullPath);
                     continue;
                 }
 
@@ -194,7 +198,7 @@ internal static class ComponentSources
 
                 if (config?.ExclusionFor(relative) is { } exclusion)
                 {
-                    Exclude(relative, exclusion.Reason);
+                    Exclude(relative, exclusion.Reason, item.FullPath);
                     continue;
                 }
 

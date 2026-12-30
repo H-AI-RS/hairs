@@ -183,11 +183,13 @@ public static class AssuranceGenerator
         artefacts.Add(Artefact(corpus, config.Artefacts.Report, AssuranceArtefactKind.Report,
             AssuranceComponentReport.Render(context, after)));
 
+        IReadOnlyList<AssuranceManifestExclusion> excluded = AssuranceManifestExclusions.Of(corpus.Excluded);
         artefacts.Add(Artefact(corpus, config.Artefacts.Manifest, AssuranceArtefactKind.Manifest,
             AssuranceManifest.Render(
-                config.ManifestComment ?? AssuranceManifest.Comment(generate, check, corpus.Assemblies.Count),
+                config.ManifestComment ?? AssuranceManifest.Comment(generate, check, corpus.Assemblies.Count, excluded.Count > 0),
                 files.Select(static file => new AssuranceManifestFile(file.Source.RelativePath, file.FileFingerprint)),
-                after)));
+                after,
+                excluded)));
 
         artefacts.Add(Artefact(corpus, config.Artefacts.HumanReview, AssuranceArtefactKind.HumanReview,
             AssuranceHumanReviewRecord.Render(context, after)));

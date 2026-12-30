@@ -30,9 +30,16 @@ namespace Hairs.Assurance;
 public sealed record AssuranceSource(string RelativePath, string Assembly, string Text);
 
 /// <summary>A file under a covered project that the configuration leaves out, and why.</summary>
-// Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=E52E05
+// Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=CCEABA
 // Hairs-Human:        PENDING
-public sealed record AssuranceExcludedSource(string RelativePath, string Reason);
+public sealed record AssuranceExcludedSource(string RelativePath, string Reason)
+{
+    /// <summary>
+    /// A hash of the content (<see cref="ReviewContentHash"/>) if the configuration excludes the file, so that the
+    /// manifest can record it. Null for what the tool cannot cover, such as build output.
+    /// </summary>
+    public string? Content { get; init; }
+}
 
 /// <summary>
 /// Everything the generator reads: the covered files, the files left out, and
@@ -117,7 +124,7 @@ public sealed record AssuranceCorpusUnit(string File, string Assembly, Assurance
 /// One thing the check found wrong, or one reason the generator refused.
 /// </summary>
 /// <param name="Rule">
-/// The rule it breaks: <c>J1</c> to <c>J11</c>, or <c>IO</c> for a file the tool cannot read or cannot index by line.
+/// The rule it breaks: <c>J1</c> to <c>J12</c>, or <c>IO</c> for a file the tool cannot read or cannot index by line.
 /// </param>
 /// <param name="File">The root-relative file it is about, or null for the component.</param>
 /// <param name="Line">The 1-based line, when there is one.</param>
