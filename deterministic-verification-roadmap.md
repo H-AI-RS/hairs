@@ -2,7 +2,7 @@
 
 Some facts about code need no judgement. Whether a constant equals the value in a specification has one answer, and a machine finds the same answer every time. A person approves the rule and its source once, and HAIRS then applies it to every declaration. The [concepts](concepts.md#deterministic-evidence) explain how this fits next to human and AI review, and the [workflow](workflow.md#deterministic-verification) explains how to use it.
 
-Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of its own](pinvoke-verifier-roadmap.md). This document covers the rest. The items and their order are a proposal from December 2026, based on the source, test runs and the measurements below. A maintainer has not confirmed them yet. The overall plan is in the [roadmap](roadmap.md).
+Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of its own](pinvoke-verifier-roadmap.md). This document covers the rest. The items and their order are based on the source, test runs and the measurements below, all from December 2026. The overall plan is in the [roadmap](roadmap.md).
 
 ## Where It Stands
 
