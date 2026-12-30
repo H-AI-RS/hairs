@@ -13,6 +13,9 @@ The items under "Next" were inferred in December 2026 from those limits and from
 - **Representative Win32 APIs added.** `EnumWindows` covers callbacks, `WriteFile` covers byte buffers and count-linked marshalling, and the change-notification APIs cover ownership and release. Pinned tests exercise declaration mismatches and missing documentation.
 - **Installed SDK comparison added.** Controlled fixtures compare Compile items, output-bearing project references, effective build properties, compiler defines, and nearest compatible framework selection. HAIRS selects and propagates the nearest supported plain .NET framework, legacy .NET Core target, or .NET Standard fallback and surfaces unsupported selections or conflicting reference builds as incomplete.
 
+- **Equal declarations no longer fail.** The checks compare what is stored where: an integer may have the other sign, `nint` can stand for a pointer, `kernel32` for `kernel32.dll`, and a struct may leave out an alternative of a union, as `NativeOverlapped` does. In a test, 9 of 12 correct ways to write the same import used to fail. That matters more now, because a contradiction stops the check ([step 1](deterministic-verification-roadmap.md#1-make-every-result-count)).
+- **Every incomplete result has a reason.** The report names the attribute, option or spelling that HAIRS cannot read, and shows the first compiler errors if a project does not compile for a layout check.
+
 ## Next
 
 ### 1. Make the verifier fingerprint reproducible
@@ -25,7 +28,7 @@ A policy pins the fingerprint of the verifier, but that value depends on where t
 
 ### 2. Run the pinned validation automatically
 
-The 15 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
+The 16 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
 
 - [ ] Download the snapshots in CI, check their hashes, and run the skipped cases.
 - [ ] Run `validate-pinned-winmd.ps1` for all three platforms. The script also works on Linux with PowerShell 7.6.
@@ -41,14 +44,14 @@ Declarations in the right column come back as incomplete today and fall back to 
 | Other attributes on the method | None | Any, such as `DefaultDllImportSearchPaths` or `SupportedOSPlatform` |
 | Import options | `EntryPoint`, `CallingConvention`, `SetLastError`, `ExactSpelling`, `PreserveSig = true` | Any other, such as `CharSet` |
 | Parameters | By value | `ref`, `in`, `out` |
-| Strings | `char*`, and input strings as `LPWStr` | ANSI strings, output buffers other than `char*` |
+| Strings | `char*`, `ushort*`, and input strings as `LPWStr` | ANSI strings, other output buffers |
 | Arrays | Input `byte[]` with `SizeParamIndex` | Output arrays, other element types |
 | Callbacks | Function pointer for `WNDENUMPROC` | Other callback types, delegates |
 | Owned handles | `SafeHandleMinusOneIsInvalid`, released through `kernel32.dll` | Other `SafeHandle` base classes and libraries |
 | Windows types | `BOOL`, `HANDLE`, `HWND`, `LPARAM`, `PWSTR` | `WPARAM`, `LRESULT`, `HRESULT`, `HMODULE`, `PSTR` |
 | Structs behind pointers | `SECURITY_ATTRIBUTES`, `OVERLAPPED` | Other structs |
 
-**Measured need.** Broiler.Native (commit `837aec7`) has 191 Windows imports, and the pinned metadata knows 190 of them. All 190 come back as incomplete, because 188 use `LibraryImport` and two use short attribute names. To see what is needed after that, the imports were rewritten in a copy to the form that HAIRS reads. 35 of them then passed. The others need one or more of these:
+**Measured need.** Broiler.Native (commit `837aec7`) has 191 Windows imports, and the pinned metadata knows 190 of them. All 190 come back as incomplete, because 188 use `LibraryImport` and two use short attribute names. To see what is needed after that, the imports were rewritten in a copy to the form that HAIRS reads. 37 of them then passed. The others need one or more of these:
 
 | Needed | Imports |
 |---|---:|
@@ -60,9 +63,9 @@ Declarations in the right column come back as incomplete today and fall back to 
 | A decision on `SetLastError` where the code differs from the metadata | 41 |
 | COM interface pointers | 19 |
 | Pointers to pointers | 18 |
-| `nint` accepted where the metadata has a pointer. This is reported as failed today. | 17 |
 | Enums as parameters | 14 |
-| `int` accepted for `uint`. This is reported as failed today. | 9 |
+
+A different `SetLastError` counts as a contradiction, so these 41 imports would stop the check. 26 of them ask for an error code that the metadata does not mention, and 15 do not ask for one that it does. The second kind is harmless as long as the code never reads the error. Decide whether it should stop a release.
 
 - [x] Count the imports in Broiler.Native that come back as incomplete, and find the most frequent reason.
 - [ ] Read `LibraryImport` and short attribute names. A `LibraryImport` method has no body until a source generator adds one, so the layout check also has to compile without it. Today one such method makes all layout checks of its project incomplete.

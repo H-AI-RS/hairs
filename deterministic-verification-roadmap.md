@@ -6,12 +6,14 @@ Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of it
 
 ## Where It Stands
 
-| Checked today | Compared with | Counts for a release |
+| Checked today | Compared with | A match counts for a release |
 |---|---|---|
-| Literal constants | A C# declaration that a person approved | Yes, if rated `None` or `Low` for security and IP |
+| Constants | A C# declaration that a person approved | Yes, if rated `None` or `Low` for security and IP |
 | `DllImport` methods as a whole | A C# declaration that a person approved | No |
 | `DllImport` methods, property by property | Pinned Windows metadata and documentation | No |
 | The structs `SECURITY_ATTRIBUTES` and `OVERLAPPED` behind an import | Pinned Windows metadata | No |
+
+A contradiction stops the check in every case, even if a person has signed the declaration or if it is exempt.
 
 ### What a Real Component Needs
 
@@ -21,30 +23,31 @@ Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of it
 - **Most of its reviews are comparisons.** 723 of its 768 falsification criteria name a platform header that the declaration has to match, for example "is not slot 3 of IStream". 350 of them are about COM interfaces. About 110 add a condition on buffers or lifetimes that still needs a person.
 - **Three of its Windows constants and GUIDs are wrong.** For example, `UiaItemStatusPropertyId` is 30028, but the Windows SDK says 30026. All three are exempt, so nobody is asked to review them. One of the GUIDs is also on a COM interface, and the AI assessment there repeats the wrong value in its criterion.
 
+## Done
+
+### 1. Make every result count
+
+More checks only help if a bad result stops something. Before this step, it could go unnoticed. [How it works now](workflow.md#scopes-and-results)
+
+- [x] **A contradiction stops the check** with the new rule `J12`, whoever has signed the declaration.
+- [x] **So does a policy that cannot be applied**, for example after a HAIRS update, and a pinned file that is missing or has changed.
+- [x] **Values are compared, not spelling.** `0x2A` equals `42`, and `nint` can stand for a pointer. A difference that HAIRS cannot judge is incomplete, not failed. In a test, 9 of 12 correct ways to write the same Windows import used to fail.
+- [x] **Reviewers see the results.** The review wizard shows them next to each declaration, and `assurance status` counts them. The generated reports only name the policy, because a result can depend on the machine.
+- [x] **Declarations without a reference are listed**, both imports and constants.
+- [x] **The inputs are watched.** `hairs supply-chain` lists the policy, the catalogs and the pinned files. The manifest records the content of files that are left out with `exclude`.
+- [x] **A policy can use several catalogs**, for example Windows metadata and an RFC.
+- [x] **Incomplete results say why**, for example with the first compiler errors. The report also records the .NET version, which the verifier fingerprint does not cover, and file times used in project conditions, which differ between machines.
+
 ## Next
 
 | Step | Why it is here |
 |---|---|
-| [1. Make every result count](#1-make-every-result-count) | A wrong value passes the release gate today |
 | [2. Read more from the Windows metadata](#2-read-more-from-the-windows-metadata) | Covers the most units, and HAIRS already reads the source |
 | [3. Secure the signature](#3-secure-the-signature) | The release gate relies on it |
 | [4. Catch what a review cannot show](#4-catch-what-a-review-cannot-show) | Mostly small checks that no reviewer can replace |
 | [5. Add other sources](#5-add-other-sources) | Needed for Linux, Android, tables and generated files |
 | [6. Take over rules that components enforce themselves](#6-take-over-rules-that-components-enforce-themselves) | Useful for all components, but already checked in some |
 | [7. Use test results](#7-use-test-results) | Needs a decision first |
-
-### 1. Make every result count
-
-More checks only help if a bad result stops something. Today it can go unnoticed.
-
-- [ ] **Compare values, not spelling.** `0x2A` fails against `42`, and `-1`, `1 << 3` and casts cannot be compared at all. In imports, `nint` fails where the metadata says `void*`. This comes first, because the next item would turn such false alarms into errors.
-- [ ] **Stop when code contradicts its reference.** A failed comparison is only printed. If a person has signed the declaration, or if it is exempt, `assurance check --release` still reports no violations.
-- [ ] **Stop when the policy cannot be applied.** A HAIRS update changes the verifier fingerprint. Until a person approves the new one, every check is skipped, and a signed component still passes.
-- [ ] **Show the results to the reviewer.** The review wizard, `assurance status` and the generated reports do not mention them. The wizard also checks without a build configuration, platform or target framework, which some layout checks need.
-- [ ] **List what has no reference.** An import or constant without a catalog entry is not mentioned anywhere.
-- [ ] **Watch the inputs.** `hairs supply-chain` does not list the policy, the catalog or the pinned files, so it does not notice when they change. Files left out with `exclude` have a similar gap: the report names them, but nothing records their content.
-- [ ] **Allow several catalogs per policy.** A catalog has one source, version and tier for all its entries, and a policy names one catalog. Windows metadata and an RFC do not fit into the same one.
-- [ ] **Explain incomplete results.** If a project does not compile for a layout check, the report gives no reason. Also record the .NET version, which the verifier fingerprint does not cover, and file times used in project conditions, which differ between machines.
 
 ### 2. Read more from the Windows metadata
 
@@ -74,7 +77,7 @@ The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD`. 
 
 ### 5. Add other sources
 
-- [ ] **Generated files.** `exclude` takes a file out of the review without any proof that it is generated. Broiler.Unicode excludes a table file of 29,000 lines, because a test of its own generates it again and compares every byte. Make this a HAIRS check: pin the inputs, the generator and the result.
+- [ ] **Generated files.** `exclude` takes a file out of the review without any proof that it is generated. HAIRS only notices when its content changes. Broiler.Unicode excludes a table file of 29,000 lines, because a test of its own generates it again and compares every byte. Make this a HAIRS check: pin the inputs, the generator and the result.
 - [ ] **Tables from standards.** Broiler.Media asks reviewers to confirm the JPEG and MP3 tables, one of them with more than 2,000 numbers. Compare them with a file that was checked once.
 - [ ] **OpenGL, EGL and Vulkan.** Khronos publishes these interfaces as XML files. They cover 63 of the pilot's 138 imports for Linux and Android.
 - [ ] **C libraries.** The other 75 imports come from X11, SANE, CUPS, libc and Android. HAIRS cannot read C headers, so pin a description that a known tool has made from them.
@@ -106,7 +109,7 @@ The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD`. 
 
 1. It gives the same answer on every machine. It does not depend on the clock, the network, language settings or the order of files.
 2. If it compares with a source, it names the version, the place and the hash. The source is official or derived from an official one (tier 1 or 2).
-3. It reports `incomplete` when it cannot decide, never `passed`.
+3. It reports `incomplete` when it cannot decide, never `passed`. It reports `failed` only for a contradiction, because that stops the release.
 4. It comes with an example that it has to reject, because a check that never fails proves nothing.
 5. It says what it does not cover, so that nobody takes a match for a review.
 

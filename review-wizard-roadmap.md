@@ -41,7 +41,6 @@ Use a disposable Broiler.Native checkout. Prepare a review, approve a declaratio
 - Let the reviewer state their own assessment. The human line supports `IP=`, `Security=`, `Resources=`, `CS=` and `CL=`, but finalization writes only the alias and the fingerprint.
 - Accept arguments for the editor. `--editor` takes only a program, so an editor that needs an option to wait, such as `code --wait`, cannot be used directly.
 - Start without a mode. The original plan was one interactive entry point, but `hairs review wizard` without a mode is a usage error.
-- Show what the deterministic checks found next to the declaration, so that the reviewer can concentrate on the rest. The [deterministic verification roadmap](deterministic-verification-roadmap.md#1-make-every-result-count) tracks this.
 
 ## Implementation checklist
 
@@ -92,5 +91,7 @@ Use a disposable Broiler.Native checkout. Prepare a review, approve a declaratio
 The CLI supports preview, preparation, interactive review and finalization. A disposable Broiler.Native checkout covered 52 files and queued 846 declarations. The pilot saved and resumed an approval and question, refused the approval after a source edit, signed fingerprint 4159F5 after re-review, and retained the question while pending work blocked release. A second finalization recognized the existing signature and wrote zero files.
 
 The baseline covered the core, Windows, Linux, Android and All projects. It had 846 pending units, zero stale units and 723 watched manifest entries. The regular gate passed, and the release gate reported 846 pending reviews. After signing, the regular gate still passed, the release gate reported 845 pending reviews, and all 723 watched entries matched the baseline. The tracked diff covered one source file and its three generated artifacts.
+
+The review also shows what the [deterministic checks](workflow.md#deterministic-verification) found, next to each declaration.
 
 All 16 declaration wizard tasks are complete. Regression tests cover unified preparation and retry after source writes, scripted resume, queue rebuild after configuration changes, approval invalidation after returning from an editor, preservation of unrelated unstamped approvals, and finalization retry. Whole-file and supply-chain queues are milestone 5.

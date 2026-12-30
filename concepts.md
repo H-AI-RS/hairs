@@ -39,12 +39,15 @@ Some facts need no judgement. Whether a file has changed, or whether a constant 
 | A declaration has not changed | The fingerprint in its signature | The signature becomes stale |
 | A file has not changed | The hash in its review record | The review becomes stale |
 | Generated headers, reports and the manifest are current | What `generate` would write | `assurance check` fails |
-| A literal constant is correct | A C# declaration that a person approved | Can satisfy the release gate |
-| A `DllImport` declaration is correct, and so are two of the structs behind it | Pinned Windows metadata and documentation, or a C# declaration that a person approved | Reported only |
+| An excluded file has not changed | Its hash in the manifest | `assurance check` fails until `generate` runs |
+| A constant is correct | A C# declaration that a person approved | A contradiction fails `assurance check`. A match can satisfy the release gate. |
+| A `DllImport` declaration is correct, and so are two of the structs behind it | Pinned Windows metadata and documentation, or a C# declaration that a person approved | A contradiction fails `assurance check`. A match does not replace a signature. |
 
-The first three are always on. The others need a [verification policy](workflow.md#deterministic-verification), in which a person approves the rules, the reference and the verifier once. Even then, a match counts for a release only for a literal constant assessed `None` or `Low` for both security and IP.
+The first four are always on. The others need a [verification policy](workflow.md#deterministic-verification), in which a person approves the rules, the references and the verifier once. Even then, a match counts for a release only for a constant assessed `None` or `Low` for both security and IP.
 
-> **Known limits:** A failed comparison with a reference is reported, but it does not stop a release if a person has signed the declaration or if the declaration is exempt. If the policy cannot be applied, all comparisons are skipped, and that does not stop a release either. [What is planned](deterministic-verification-roadmap.md)
+A contradiction stops the check whoever has signed the declaration, because a signature cannot make a wrong value right. If HAIRS cannot judge a difference, it says so and leaves the decision to a person. If the policy cannot be applied, the check fails as well, because otherwise nobody would notice that nothing is compared.
+
+> **Known limits:** HAIRS compares only declarations that a catalog mentions. It counts the imports and constants without an entry, but does not require one. [What is planned](deterministic-verification-roadmap.md)
 
 ---
 
@@ -58,10 +61,10 @@ HAIRS categorizes and audits four distinct supply chain asset classes:
 |---|---|---|
 | **`BuildPipeline`** | `*.yml` and `*.yaml` under `.github/`; `*.ps1`, `*.sh`, `*.cmd`, `*.bat` outside `tests/`; `Dockerfile*`, `Containerfile*` | Malicious workflow actions, build-script injections (*SolarWinds, xz Utils*) |
 | **`PackageManifest`** | `Directory.Packages.props`, `Directory.Build.props`, `Directory.Build.targets`, `*.csproj`, `*.fsproj`, `*.sln`, `*.slnx`, `packages.lock.json`, `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` | Dependency confusion, malicious version bumps, compromised maintainership (*event-stream*) |
-| **`Configuration`** | `hairs.config.json`, `assurance.config.json`, `.gitattributes`, `.gitignore`, `nuget.config`, `global.json` | Silently disabling review gates, weakening verification rules |
+| **`Configuration`** | `hairs.config.json`, `assurance.config.json`, `.gitattributes`, `.gitignore`, `nuget.config`, `global.json`; the verification policy, reference catalogs and pinned files that a configuration leads to | Silently disabling review gates, weakening verification rules |
 | **`ThirdPartyCode`** | Everything in `vendor/` and `third_party/` at the repository root | Backdoored external modules, unvetted imported libraries |
 
-Assets are recognized by path and file name only. A source file whose declarations say `Origin=ThirdParty` is not picked up unless it also sits in one of those two directories.
+Assets are recognized by path and file name, except for the inputs of a [verification policy](workflow.md#deterministic-verification), which have no telling names. The audit follows each configuration to them. A source file whose declarations say `Origin=ThirdParty` is not picked up unless it also sits in one of those two directories.
 
 ### Content-Addressed Supply Chain Tracking
 

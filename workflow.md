@@ -193,7 +193,7 @@ This updates:
 1. File headers (with summary counts and SPDX banner).
 2. `CODE-ASSURANCE.md` (detailed markdown assurance report).
 3. `HUMAN_REVIEW.md` (human review status record).
-4. `hairs.manifest.json` (machine-readable unit inventory with fingerprints).
+4. `hairs.manifest.json` (machine-readable inventory of units, files and excluded files with their fingerprints).
 
 `--dry-run` lists the files that would change. `generate` does not replace a report or record that it did not write, unless you pass `--adopt`.
 
@@ -238,13 +238,15 @@ hairs review wizard --review
 hairs review wizard --finalize
 ```
 
-Pass exactly one mode per run. Pass `--root <dir>` to work from another directory.
+Pass exactly one mode per run. Pass `--root <dir>` to work from another directory. `--review` and `--finalize` also accept `--configuration`, `--platform` and `--target-framework`, because some [reference checks](#deterministic-verification) depend on the build.
 
 **Preview and prepare.** Both accept `--assessments <file.json>` in the same format as `assurance insert`, and every entry needs a fingerprint. Preparation generates the configured artifacts and saves the review queue in `.hairs-wizard/session.json`. If preparation stops before the session is saved, rerun `--prepare` with the same assessment file. The wizard recognizes matching annotations already written and completes the remaining artifacts and session. Once a session exists, `--prepare` leaves it alone; add assessments with `assurance insert` and resume the review.
 
 **Review.** For each declaration, approve it, record a finding or a question, defer it, or open the file in an editor. Approval needs an assessment, and findings and questions need notes. Each answer is saved at once, so you can stop at any point and run `--review` again to resume. Use `--revisit` for findings, questions and deferred items. `--editor <program>` names the editor. The wizard waits for that program to exit before it rescans, so choose one that keeps running while the file is open.
 
-**Finalize.** Finalization checks each approval against the current declaration, signs matching approvals, regenerates the artifacts, and reports the regular assurance check and the release check separately. It exits with code 0 only when the release check passes too, so expect code 1 while other units are still pending. Both checks run without `--configuration`, `--platform` and `--target-framework`. If your [layout checks](#deterministic-verification) depend on them, run `assurance check --release` yourself. If a declaration needs another review, resume the session and then rerun finalization. If a write fails, address the reported file error and rerun finalization. The wizard recognizes matching signatures already on disk.
+With a [verification policy](#deterministic-verification), the review starts with everything that stops the check, including contradictions in declarations that are already signed or exempt. Below each declaration, the wizard shows what matches its reference, what does not and why, and whether a release still needs a signature there. It also says if no catalog has an entry for an import or a constant.
+
+**Finalize.** Finalization checks each approval against the current declaration, signs matching approvals, regenerates the artifacts, and reports the regular assurance check and the release check separately. It exits with code 0 only when the release check passes too, so expect code 1 while other units are still pending. If a declaration needs another review, resume the session and then rerun finalization. If a write fails, address the reported file error and rerun finalization. The wizard recognizes matching signatures already on disk.
 
 The session file is local working state, and the only place where findings, questions and notes are kept. Keep it while the review is active, and leave `.hairs-wizard/` out of version control. When the component configuration changes, resume the review to rebuild the queue and review the affected scope again before finalizing.
 
@@ -270,7 +272,7 @@ This changes `// Broiler-AI:`, `// Broiler-Human:` and `// Broiler-Falsified-If:
 | `schema` | | Format version. Must be `1`. |
 | `component` | Directory name | Name used in reports. |
 | `projects` | Required | The `.csproj` files whose sources are covered. |
-| `exclude` | None | Globs to leave out, each a string or `{ "glob", "reason" }`. A glob without `/` matches file names in any directory. |
+| `exclude` | None | Globs to leave out, each a string or `{ "glob", "reason" }`. A glob without `/` matches file names in any directory. The manifest records the content of each excluded file, so that a change to it is noticed. |
 | `excludeBuildOutputAtAnyDepth` | `true` | Also leave out `bin` and `obj` directories below the top level of a project. |
 | `mode` | `"owned"` | `"external"` if another tool writes the annotations. HAIRS then only reads them. |
 | `exemptionPredicate` | `"strict"` | `"owning-component"` exempts more code. See [exemptions](concepts.md#exemptions). |
@@ -358,7 +360,7 @@ lineage when multiple references appear to agree.
    ```
 
 3. Use `hairs assurance list --root . --all-units` to confirm the subject
-   name. Create the policy below in `verification.json`. Both paths are
+   name. Create the policy below in `verification.json`. All paths are
    relative to the component root and use `/`. Links and paths that leave the
    root are refused.
 
@@ -367,18 +369,25 @@ lineage when multiple references appear to agree.
      "schema": 1,
      "reviewer": "Reviewer Name",
      "rulesetVersion": "1.2.0",
-     "referenceFile": "references.json",
-     "referenceFingerprint": "",
-     "verifierFingerprint": ""
+     "verifierFingerprint": "",
+     "references": [
+       { "file": "references.json", "fingerprint": "" }
+     ]
    }
    ```
 
-4. Run `hairs assurance check --root . --release --json -` to obtain the
-   observed fingerprints. The designated reviewer must fully review the
+   A catalog has one source, version and tier for all its entries, so use a
+   catalog of its own for each source. A policy with a single catalog can also
+   name it with `referenceFile` and `referenceFingerprint`.
+
+4. Run `hairs assurance check --root .` to obtain the observed fingerprints.
+   Until they are pinned, the check fails with `J12` and names them. The
+   designated reviewer must fully review the
    verifier, rules, allowed scope, source selection and catalog mapping
-   before pinning the two fingerprints. The verifier fingerprint covers the
-   HAIRS CLI, HAIRS library and Roslyn assemblies. Changes to the catalog,
-   ruleset version or verifier require renewed approval.
+   before pinning the fingerprints. The verifier fingerprint covers the
+   HAIRS CLI, HAIRS library and Roslyn assemblies. Changes to a catalog,
+   ruleset version or verifier require renewed approval, and the check fails
+   until it is given.
 
    The verifier fingerprint belongs to one set of binaries. Building the same
    commit in another directory gives another fingerprint, because each assembly
@@ -389,65 +398,76 @@ lineage when multiple references appear to agree.
 5. Protect policy and reference changes through human-reviewed repository
    controls and run a trusted HAIRS build in CI. The reviewer field records
    who approved the policy. Repository review authenticates that approval.
-   `hairs supply-chain` does not list the policy, the catalog or pinned files.
+   `hairs supply-chain` lists the policy, its catalogs and the files they pin,
+   so each of them needs a current review.
    Archive the JSON check report alongside the release evidence.
 
 #### Scopes and Results
 
 Each catalog entry names one of three scopes:
 
-| `scope` | What is compared | Release gate |
+| `scope` | What is compared | A match can satisfy `J11` |
 |---|---|---|
-| `literal-constant-declaration` | A constant, with the C# declaration in the entry | Can satisfy `J11` |
-| `native-api-declaration-syntax` | A `DllImport` method, with the C# declaration in the entry | Reported only |
-| `win32-pinvoke` | The properties of a `DllImport` method, with [Windows metadata and documentation](#pin-windows-sdk-metadata-and-documentation) | Reported only |
+| `literal-constant-declaration` | A constant, with the C# declaration in the entry | Yes |
+| `native-api-declaration-syntax` | A `DllImport` method, with the C# declaration in the entry | No |
+| `win32-pinvoke` | The properties of a `DllImport` method, with [Windows metadata and documentation](#pin-windows-sdk-metadata-and-documentation) | No |
 
-The ruleset `HAIRS.CSharp.Declaration` compares C# declaration syntax,
-ignoring trivia. An exact match can satisfy J11 for a pending single-field
-constant with a predefined type, literal initializer, and Low or None assessments for both
-security and IP. The credit covers that declaration. Its uses, containing
-types, and surrounding logic follow their own review paths.
+The ruleset `HAIRS.CSharp.Declaration` compares what a declaration means, not
+how it is written:
 
-The `native-api-declaration-syntax` scope compares an extern P/Invoke
-declaration against its approved C# reference. It recognizes the attribute as
-`DllImport`, `DllImportAttribute` or
-`global::System.Runtime.InteropServices.DllImportAttribute`. Use the
-`win32-pinvoke` scope instead to check individual properties against Windows
-references.
+- **Constants** are compared by type, name and value, so `0x2A` equals `42`. A
+  value can consist of literals, operators, casts and built-in types, for
+  example `-1`, `1 << 3` or `int.MaxValue`. A value that uses other code, a
+  constant with an attribute, and a file with `#if` or `#define` are incomplete.
+- **`DllImport` methods** are compared by library, entry point, options, return
+  value and parameters. Qualified names, the order of attributes, stated
+  defaults and parameter names make no difference. `LibraryImport` methods are
+  incomplete. For Windows, use the `win32-pinvoke` scope, which does not rely on
+  a hand-written reference.
 
-Every entry gets one of four results. A `win32-pinvoke` entry also has a
-result for each property.
+A match can satisfy J11 for a pending constant whose security and IP risks are
+both assessed `None` or `Low`. It covers only that declaration. Its uses,
+containing types and surrounding logic follow their own review paths. A constant
+of type `nint` or `nuint` always needs a person, because other code can give
+these names another meaning. If several catalogs have an entry for a constant,
+all of them have to match.
 
-| `result` | Meaning |
-|---|---|
-| `passed` | Everything that was compared matches |
-| `failed` | At least one compared property differs |
-| `incomplete` | HAIRS could not compare everything, because the declaration or the reference is missing, changed or not supported |
-| `ambiguous` | Several declarations or catalog entries match |
+Every entry gets one of four results. Each compared property has a result of its
+own.
 
-Missing, ambiguous, failed or unsupported checks fall back to human review.
-The JSON report records the scope, reference locator, outcome and SHA-256 of
-the scanned source text where available. Source annotations and generated
+| `result` | Meaning | What happens |
+|---|---|---|
+| `passed` | Everything that was compared matches | A constant can count for a release, see above |
+| `failed` | The code contradicts the reference | The check fails with `J12`, even if the declaration is signed or exempt |
+| `incomplete` | HAIRS could not compare or judge everything. The output says why | A person decides |
+| `ambiguous` | Several declarations or catalog entries match | A person decides |
+
+A property fails only if both sides state something that cannot be true at the
+same time, such as two values, or two parameters of different size. What only one
+side states, and what depends on other code, such as an alias or a constant as
+the library name, is incomplete. So are another accessibility and another type
+for the same number. A different `SetLastError` is a contradiction, even if the
+code never reads the error.
+
+`J12` also reports the following, because the comparison would otherwise stop
+without anyone noticing:
+
+- **A policy that cannot be applied**, for example after a HAIRS update, until a
+  person approves the new verifier. Nothing is compared then. The message names
+  each fingerprint that is out of date and its current value.
+- **A pinned file that is missing or has changed.** The checks that need it are
+  incomplete.
+
+`assurance check` ends its list with the number of imports and constants that no
+catalog mentions. The JSON report names them in `withoutReference`. It also
+records the scope, catalog, locator, result, compared properties and SHA-256 of
+the scanned source text, and in `runtime` the .NET version, which the verifier
+fingerprint does not cover.
+
+`assurance status` counts the results, and the [review wizard](#review-wizard)
+shows them for each declaration. The generated reports only name the policy,
+because a result can depend on the machine. Source annotations and generated
 human-review counts continue to record human decisions only.
-
-Keep these limits in mind. [Changes are planned](deterministic-verification-roadmap.md#1-make-every-result-count).
-
-- **A failed result does not stop a release by itself.** It is printed and
-  recorded in the JSON report. A declaration that a person has signed, or that
-  is exempt, still passes the release gate.
-- **A policy that cannot be applied switches every check off.** This happens
-  after each HAIRS update, until the new verifier fingerprint is approved. The
-  output then gives the reason after `Human review fallback`, and the JSON
-  report gives it as `problem`. The gate can still pass.
-- **Only listed declarations are checked.** The output does not mention
-  imports or constants without an entry.
-- **Constants are compared as text.** `0x2A` does not match `42`, and
-  different modifiers are a difference too. Negative numbers, expressions such
-  as `1 << 3`, and constants with an attribute are incomplete. So is every
-  constant in a file with a preprocessor directive, including `#nullable`,
-  `#pragma` and `#region`.
-- **Only `assurance check` shows the results.** The generated reports,
-  `assurance status` and the questions of the review wizard do not.
 
 #### Pin Windows SDK metadata and documentation
 
@@ -498,7 +518,9 @@ parameter count, return and parameter types, marshalling, and
 `SetLastError` separately in the JSON check report. It compares calling
 conventions using Windows x86 conventions, where `Winapi` resolves to
 `StdCall`. The library and entry-point checks cover the declared import
-values. Runtime symbol resolution and platform availability require
+values. A library name without an extension stands for a `.dll`. Without
+`ExactSpelling = true`, an entry point may leave out a final `A`, which .NET
+adds. Runtime symbol resolution and platform availability require
 separate review. [Windows calling conventions](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/calling-conventions)
 
 Supported declarations use `static extern`, literal `DllImport` arguments,
@@ -512,8 +534,12 @@ options can be `EntryPoint`, `CallingConvention`, `SetLastError`,
 makes the result incomplete. The verifier supports
 numeric primitives, native-size integers, pointers to supported scalars,
 Win32 enum storage widths, and `HANDLE` and `BOOL` typedefs. `HWND` and
-`LPARAM` are compared as native-size integers. An input
-`PWSTR` can use a raw `char*` or an explicit `LPWStr` string projection.
+`LPARAM` are compared as native-size integers. What counts is the storage: an
+integer may have the other sign, and `nint` or `void*` may stand for any pointer.
+A `HANDLE` has to be `nint` or `void*`. An input
+`PWSTR` can use a raw `char*` or `ushort*`, or an explicit `LPWStr` string
+projection. The review wizard lists every type that differs from the reference
+but has the same storage.
 `SECURITY_ATTRIBUTES*` and `OVERLAPPED*` can be passed as opaque
 `void*` or `nint` values, or as typed pointers to verify their layouts.
 For typed pointers, the managed structs may be in any covered source file
@@ -543,18 +569,20 @@ property that was not selected, the layout check is incomplete. [MSBuild conditi
 
 HAIRS follows active references transitively, compiles the captured
 sources to metadata in memory, and compares
-its field storage, sequential order, explicit offsets, packing, and
-declared sizes against the pinned WinMD, including nested structs and
-OVERLAPPED's union. With `--platform x86`, `x64`, or `ARM64`, it computes
+the size, the alignment and the bytes that each field covers with
+the pinned WinMD. A struct may nest its fields in another way or leave out an
+alternative of a union, as .NET's own `NativeOverlapped` does for
+`OVERLAPPED`. If it covers the same bytes with fields of another size or kind,
+the result is incomplete. With `--platform x86`, `x64`, or `ARM64`, it computes
 byte sizes, alignment, and sequential offsets using the importing project's
 selected Windows ABI for both layouts. The calculation uses four-byte
-pointers for x86 and eight-byte pointers for x64 and ARM64. Other build
-platform names retain the pointer-width-independent structural comparison.
+pointers for x86 and eight-byte pointers for x64 and ARM64. Without one of
+these platforms, the layouts have to agree for both pointer sizes.
 The verifier inspects metadata without executing target-architecture code. The covered project
 sources must compile with the core library and the covered project
 references. HAIRS runs no source generators and adds no implicit usings, so
 one `LibraryImport` method, or one file that relies on implicit usings, leaves
-every layout check of its project incomplete. The report does not show the
+every layout check of its project incomplete. The report shows the first
 compiler errors. References are evaluated in import order and can use known
 properties in their paths and conditions. Conditional `ProjectReference Remove`
 items remove earlier references, including literal references to files
@@ -592,7 +620,8 @@ its trailing separator when nonempty.
 filesystem timestamps of the referenced file once per evaluation. They use
 MSBuild's local-time format, `yyyy-MM-dd HH:mm:ss.fffffff`, and expand to
 empty for a missing file. Timestamp-based conditions can vary across
-machines and runs.
+machines and runs, so the report lists each timestamp that was read in
+`fileTimes`.
 
 `ProjectReference Include` supports local item lists such as `@(LayoutCandidate)`
 and quoted metadata transforms such as
@@ -849,9 +878,10 @@ qualified names. The marshalling check assumes normal .NET runtime
 marshalling. Other string forms, array, custom, and by-reference marshalling and
 `LibraryImport` require separate review. [Microsoft .NET interop and Boolean marshalling guidance](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices)
 
-A missing or changed snapshot, unsupported signature, or disagreement
-between metadata and documentation leaves the evidence incomplete. The
-Win32 results remain advisory for J11. Review project-level interop
+An unsupported signature or a disagreement
+between metadata and documentation leaves the evidence incomplete. So does a
+missing or changed snapshot, which also fails the check (`J12`). A match never
+satisfies J11 here. Review project-level interop
 settings, handle ownership, and lifetime in the usual human review.
 
 For legacy .NET Core layouts, HAIRS reads a local
@@ -959,10 +989,11 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32PInvokeTests
 | **J4** | Human Decision | A reviewer named in a generated file but on no human line in the source, or a human line the generator refuses to rewrite. |
 | **J5** | Headers & Banners | Generated headers, reports, records or manifests that differ from what `generate` would write, and comments that imitate a generated header. |
 | **J6** | Directives | Preprocessor directives in covered files, if `forbidDirectives` is on. |
-| **J7** | Manifest | Discrepancies between `hairs.manifest.json` and actual disk files. |
+| **J7** | Manifest | Discrepancies between `hairs.manifest.json` and actual disk files, including the content of [excluded files](#configuration-reference). |
 | **J9** | Claims | Generated text that claims a review the annotations do not hold. |
 | **J10** | Criteria | Missing `// Hairs-Falsified-If:` on High/Critical security units, or one below High if `criteriaBelowHigh` is `"refused"`. |
 | **J11** | Release | Units lacking applicable release evidence under `--release`. |
+| **J12** | References | Declarations that contradict their approved reference, a [verification policy](#scopes-and-results) that cannot be applied, and pinned files that are missing or have changed. |
 | **IO** | Files | Covered files or artifacts that are not readable UTF-8, or that use unusual line breaks (U+0085, U+2028, U+2029). |
 
 There is no J8.
@@ -1001,12 +1032,12 @@ Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-valida
 | `hairs check` | `--root`, `--extensions`, `--changed`, `--fail-on-stale` |
 | `hairs list` | `--root`, `--extensions`, `--status` |
 | `hairs supply-chain` | `--root`, `--markdown`, `--json`, `--minimum`, `--fail-on-stale` |
-| `hairs review wizard` | One of `--preview`, `--prepare`, `--review`, `--finalize`; `--root`; `--assessments` with preview or prepare; `--editor`, `--revisit` with review |
+| `hairs review wizard` | One of `--preview`, `--prepare`, `--review`, `--finalize`; `--root`; `--assessments` with preview or prepare; `--editor`, `--revisit` with review; `--configuration`, `--platform`, `--target-framework` with review or finalize |
 | `hairs assurance list` | `--root`, `--files`, `--strict`, `--all-units`, `--json` |
 | `hairs assurance insert` | `--root`, `--assessments`, `--dry-run`, `--json` |
 | `hairs assurance generate` | `--root`, `--dry-run`, `--adopt` |
 | `hairs assurance check` | `--root`, `--config`, `--release`, `--sources-only`, `--configuration`, `--platform`, `--target-framework`, `--annotation-prefix`, `--annotation-limit`, `--json` |
-| `hairs assurance status` | `--root`, `--config` |
+| `hairs assurance status` | `--root`, `--config`, `--configuration`, `--platform`, `--target-framework` |
 | `hairs assurance prune` | `--root`, `--dry-run`, `--json` |
 | `hairs assurance migrate` | `--root`, `--dry-run` |
 
