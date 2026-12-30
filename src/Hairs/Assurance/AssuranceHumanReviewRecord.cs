@@ -94,7 +94,7 @@ public static class AssuranceHumanReviewRecord
     }
 
     /// <summary>The record for the post-generation units of every covered file.</summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=3E3905
+    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=B418AA
     // Hairs-Falsified-If: the first count on the status line differs from the number of relevant units whose human line names the fingerprint the unit computes now
     // Hairs-Human:        PENDING
     public static string Render(AssuranceReportContext context, IReadOnlyList<AssuranceCorpusUnit> units)
@@ -115,7 +115,10 @@ public static class AssuranceHumanReviewRecord
         record.Append(
             $"> **Status: {Status(units)}.** Human-reviewed: {AssuranceFormat.Count(summary.Verified)} of " +
             $"{AssuranceFormat.Count(summary.Relevant)} relevant units. `{context.CheckCommand} --release`\n");
-        record.Append("> fails while any relevant unit is without a decision bound to its current fingerprint.\n\n");
+        record.Append("> fails while any relevant unit is without a decision bound to its current fingerprint.");
+        record.Append(context.VerificationPolicy is { } policy
+            ? $"\n> A low-risk constant that matches its reference in `{policy}` needs none.\n\n"
+            : "\n\n");
 
         record.Append(HowToUseThisFile());
         record.Append(HowAReviewIsRecorded());

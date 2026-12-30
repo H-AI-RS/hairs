@@ -14,6 +14,7 @@ internal static partial class AssuranceCommand
     private static int FinalizeWizard(Options options, TextWriter output, TextWriter error)
     {
         string root = RootOf(options);
+        BuildSelectionOf(options);
         AssuranceComponentConfig config = OwnedConfig(root, "review wizard");
         RequireSpdx(config);
         string path = Path.Combine(root, WizardSessionPath);
@@ -111,10 +112,12 @@ internal static partial class AssuranceCommand
 
         int generation = Generate(Parse(["generate", "--root", root], GenerateOptions, GenerateFlags),
             output, error, bindPendingApprovals: false);
+        string[] checkArguments = ["check", "--root", root,
+            .. BuildOptions.Where(option => options.Value(option) is not null).SelectMany(option => new[] { option, options.Value(option)! })];
         output.WriteLine("Assurance check");
-        int check = Check(Parse(["check", "--root", root], CheckOptions, CheckFlags), output, error);
+        int check = Check(Parse(checkArguments, CheckOptions, CheckFlags), output, error);
         output.WriteLine("Release check");
-        int release = Check(Parse(["check", "--root", root, "--release"], CheckOptions, CheckFlags), output, error);
+        int release = Check(Parse([.. checkArguments, "--release"], CheckOptions, CheckFlags), output, error);
         output.WriteLine($"{signed} newly signed, {alreadySigned} already signed, {invalid} to review again, {failed} files failed.");
         WizardReviewSummary([.. session.Queue], output);
         return invalid == 0 && failed == 0 && generation == Done && check == Done && release == Done ? Done : Refused;

@@ -117,15 +117,7 @@ internal static partial class AssuranceCommand
     {
         string root = RootOf(options);
         string? jsonPath = options.Value("--json");
-        string? configuration = options.Value("--configuration");
-        if (configuration is not null && !Win32PInvoke.IsBuildSelectionName(configuration))
-            throw new UsageException("--configuration needs a build configuration name such as Debug or Release");
-        string? platform = options.Value("--platform");
-        if (platform is not null && !Win32PInvoke.IsBuildSelectionName(platform))
-            throw new UsageException("--platform needs a build platform name such as x64 or AnyCPU");
-        string? targetFramework = options.Value("--target-framework");
-        if (targetFramework is not null && !Win32PInvoke.IsBuildSelectionName(targetFramework))
-            throw new UsageException("--target-framework needs a target framework moniker such as net10.0");
+        Win32PInvoke.BuildSelection build = BuildSelectionOf(options);
 
         PrepareOut(jsonPath);
 
@@ -147,9 +139,7 @@ internal static partial class AssuranceCommand
 
         bool release = options.Has("--release");
         bool sourcesOnly = options.Has("--sources-only");
-        DeterministicVerification? verification = config.VerificationPolicy is { } policy
-            ? DeterministicVerification.Run(root, policy, plan, loaded.Set, config.PreprocessorSymbols, new(configuration, platform, targetFramework))
-            : null;
+        DeterministicVerification? verification = VerificationOf(root, config, plan, loaded, build);
         var checkOptions = new AssuranceCheckOptions(
             release, sourcesOnly, ComponentCorpus.AdrRecords(root, config.AdrDirectory))
         {
@@ -162,41 +152,8 @@ internal static partial class AssuranceCommand
 
         TextWriter annotations = jsonPath == "-" ? error : output;
         if (verification is not null)
-        {
-            annotations.WriteLine($"Deterministic verification {DeterministicVerification.Ruleset} {DeterministicVerification.RulesetVersion} on {DeterministicVerification.Runtime}");
-            annotations.WriteLine($"  Verifier fingerprint: {verification.VerifierFingerprint ?? "unavailable"}");
-            foreach (DeterministicVerification.Source source in verification.References)
-                annotations.WriteLine(Invariant($"  Catalog {source.File}: {source.Fingerprint} ({source.Reference} {source.Version}, tier {source.Tier})"));
-            if (verification.Problem is { } problem)
-                annotations.WriteLine($"  Not applied: {problem}");
+            WriteVerification(verification, annotations);
 
-            foreach (DeterministicVerification.Evidence evidence in verification.Results)
-            {
-                annotations.WriteLine($"  {evidence.File}: {evidence.Subject} [{evidence.Scope}] {evidence.Result}" +
-                    (!evidence.HumanReviewRequired ? " (deterministic release evidence)"
-                        : evidence.Result == "failed" ? " (contradicts its reference)" : " (human review path)"));
-                if (evidence.Problem is { } reason)
-                    annotations.WriteLine($"    {reason}");
-                if (evidence.Win32?.Problem is { } problemDetail)
-                    annotations.WriteLine($"    {problemDetail}");
-                if (evidence.Win32 is { } win32)
-                {
-                    foreach (Win32PInvoke.Property property in win32.Properties.Where(property => property.Result != "passed"))
-                        annotations.WriteLine($"    {property.Name}: {property.Result} " +
-                            $"(expected {property.Expected ?? "unsupported"}, found {property.Actual ?? "unsupported"})");
-                    if (win32.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
-                        annotations.WriteLine($"    This result depends on file times, which differ between machines: {string.Join(", ", files)}");
-                }
-            }
-
-            if (verification.Problem is null)
-            {
-                int imports = verification.WithoutReference.Count(declaration => declaration.Kind == "import");
-                annotations.WriteLine($"  Without a reference: {Plural(imports, "import")} and " +
-                    Plural(verification.WithoutReference.Count - imports, "constant") +
-                    (verification.WithoutReference.Count == 0 ? "" : " (listed in the JSON report)"));
-            }
-        }
         var shown = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (AssuranceViolation violation in violations)
         {
@@ -223,12 +180,10 @@ internal static partial class AssuranceCommand
         return violations.Count == 0 ? Done : Refused;
     }
 
-    private static IEnumerable<string> FileTimes(Win32PInvoke.LayoutInputs inputs) =>
-        (inputs.FileTimes ?? []).Select(time => time.File).Concat((inputs.ProjectReferences ?? []).SelectMany(FileTimes));
-
     private static int Status(Options options, TextWriter output, TextWriter error)
     {
         string root = RootOf(options);
+        Win32PInvoke.BuildSelection build = BuildSelectionOf(options);
         AssuranceComponentConfig config = ReadableConfig(root, options, "status");
         RequireSpdx(config);
 
@@ -255,6 +210,15 @@ internal static partial class AssuranceCommand
         output.WriteLine("  Security:        " + string.Join(", ", AssuranceVocabulary.SecurityRiskValues.Select(value =>
             Invariant($"{value} {assessed.Count(annotation => annotation.Field("Security") == value)}"))) +
             Invariant($", not assessed {summary.Relevant - summary.Annotated}"));
+
+        if (VerificationOf(root, config, plan, loaded, build) is { } verification)
+        {
+            output.WriteLine("  References:      " + (verification.Problem is null
+                ? ResultCounts(verification)
+                : $"not compared, because {config.VerificationPolicy} cannot be applied ('check' says why)"));
+            if (verification.Problem is null)
+                output.WriteLine($"  No reference:    {MissingReferences(verification)}");
+        }
 
         int changes = plan.Changes.Count();
         int refusals = loaded.Problems.Count + plan.Problems.Count;

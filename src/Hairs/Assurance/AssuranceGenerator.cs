@@ -163,6 +163,7 @@ public static class AssuranceGenerator
             SeparateRecords = corpus.SeparateRecords,
             NamedValuesWatched = config.NamedValues == AssuranceNamedValues.Watched,
             CriteriaBelowHighRefused = config.CriteriaBelowHigh == AssuranceCriteriaBelowHigh.Refused,
+            VerificationPolicy = config.VerificationPolicy,
         };
 
         var problems = new List<AssuranceViolation>();

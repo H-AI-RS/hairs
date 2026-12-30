@@ -36,7 +36,7 @@ public sealed class Win32PInvokeTests
 
     // Emit ECMA-335 metadata with the same import and typedef shapes as the
     // catalog expects. The resulting image is read as data and never loaded.
-    private static readonly Lazy<byte[]> Metadata = new(() =>
+    internal static readonly Lazy<byte[]> Metadata = new(() =>
     {
         const string sdk = """
             using System.Runtime.InteropServices;

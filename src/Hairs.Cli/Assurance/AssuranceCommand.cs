@@ -40,10 +40,11 @@ internal static partial class AssuranceCommand
     private static readonly string[] InsertFlags = ["--dry-run"];
     private static readonly string[] GenerateOptions = ["--root"];
     private static readonly string[] GenerateFlags = ["--dry-run", "--adopt"];
+    private static readonly string[] BuildOptions = ["--configuration", "--platform", "--target-framework"];
     private static readonly string[] CheckOptions =
-        ["--root", "--config", "--configuration", "--platform", "--target-framework", "--json", "--annotation-prefix", "--annotation-limit"];
+        ["--root", "--config", .. BuildOptions, "--json", "--annotation-prefix", "--annotation-limit"];
     private static readonly string[] CheckFlags = ["--release", "--sources-only"];
-    private static readonly string[] StatusOptions = ["--root", "--config"];
+    private static readonly string[] StatusOptions = ["--root", "--config", .. BuildOptions];
     private static readonly string[] PruneOptions = ["--root", "--json"];
     private static readonly string[] PruneFlags = ["--dry-run"];
 
@@ -451,6 +452,7 @@ internal static partial class AssuranceCommand
                                  [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
                                  [--annotation-prefix <path>] [--annotation-limit <n>]
           hairs assurance status --root <dir> [--config <file>]
+                                 [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
           hairs assurance prune  --root <dir> [--dry-run] [--json <out>|-]
           hairs assurance migrate --root <dir> [--dry-run]
 

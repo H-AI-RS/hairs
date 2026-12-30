@@ -417,6 +417,181 @@ public sealed class DeterministicVerificationTests
             check["deterministicVerification"]!["runtime"]!.GetValue<string>());
     }
 
+    [Fact(Timeout = 600000)]
+    public void The_review_wizard_shows_the_result_for_each_declaration()
+    {
+        using var project = new TemporaryComponent();
+        PrepareFiveResults(project);
+        Assert.Equal(0, Wizard(project, "--prepare").Exit);
+
+        string output = Wizard(project, "--review", "d\nPilotReviewer\n\n" + string.Concat(Enumerable.Repeat("d\n\n", 5))).Output;
+        string[] shown = [.. System.Text.RegularExpressions.Regex.Split(output, @"^\[(?=\d+/6\] )", System.Text.RegularExpressions.RegexOptions.Multiline).Skip(1)];
+        Assert.Equal(6, shown.Length);
+        Assert.DoesNotContain("Reference check", shown[0]);
+        Assert.Contains("Reference check: passed (Test specification 1, §1). A release needs no signature here.", shown[1]);
+        Assert.Contains("  Matches: accessibility, type, name, value", shown[1]);
+        Assert.Contains("Reference check: failed (Test specification 1, §2)", shown[2]);
+        Assert.Contains("  Matches: accessibility, type, name", shown[2]);
+        Assert.Contains("  value: failed (expected 42, found 43)", shown[2]);
+        Assert.Contains("Reference check: incomplete (Test specification 1, §3)", shown[3]);
+        Assert.Contains("  The value 'Right + 1' refers to other code.", shown[3]);
+        Assert.Contains("Reference check: none, because no catalog has an entry for this constant.", shown[4]);
+        Assert.Contains("Reference check: none, because no catalog has an entry for this import.", shown[5]);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_review_wizard_starts_with_everything_that_stops_the_check(bool unusable)
+    {
+        using var project = new TemporaryComponent();
+        PrepareFiveResults(project, signed: true);
+        if (unusable)
+            project.Write("verification.json", project.Read("verification.json").Replace("1.2.0", "1.1.0"));
+        Assert.Equal(0, Wizard(project, "--prepare").Exit);
+
+        // Everything is signed, so no question would mention these.
+        string output = Wizard(project, "--review", "x\n").Output;
+        Assert.Contains("0 awaiting a decision", output);
+        if (unusable)
+        {
+            Assert.Contains("J12 verification.json cannot be applied", output);
+            Assert.DoesNotContain("Reference checks:", output);
+        }
+        else
+        {
+            Assert.Contains("Reference checks: 1 passed, 1 failed, 1 incomplete, 0 ambiguous. Without a reference: 1 import and 1 constant.", output);
+            Assert.Contains("Constants.cs(", output);
+            Assert.Contains("J12 Probe.Constants.Wrong contradicts its approved reference", output);
+        }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("Release", "Reference check: passed")]
+    [InlineData("Debug", "The file has no method with this name in the selected build.")]
+    [InlineData(null, "The file has no method with this name in the selected build.")]
+    public void The_review_wizard_and_status_check_the_selected_build(string? configuration, string expected)
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        using var project = new TemporaryComponent();
+        project.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
+        project.Write("docs.md", "Test snapshot: last error is available on failure.");
+        string source = Constants($$"""
+            [{{interop}}DllImport("kernel32.dll", SetLastError = true)] internal static extern int CloseHandle(nint handle);
+            """).Replace($"    {Pending}\n    [", $"#if RELEASE\n    {Pending}\n    [").Replace(";\n}", ";\n#endif\n}");
+        Verify(project, source, new
+        {
+            file = "Constants.cs", assembly = "Probe", subject = "Probe.Constants.CloseHandle(nint)", scope = "win32-pinvoke", locator = "CloseHandle",
+            win32 = new
+            {
+                metadata = new { file = "Windows.Win32.winmd", version = "test", fingerprint = Pin("Windows.Win32.winmd") },
+                metadataType = "Windows.Win32.Foundation.Apis",
+                entryPoint = "CloseHandle",
+                documentation = new { file = "docs.md", version = "test", fingerprint = Pin("docs.md"), locator = "docs.md#-returns", setLastError = true },
+            },
+        });
+        string[] build = configuration is null ? [] : ["--configuration", configuration];
+        Assert.Equal(0, Wizard(project, "--prepare").Exit);
+
+        string review = Wizard(project, "--review", "d\nPilotReviewer\n\nd\n\n", build).Output;
+        Assert.Contains(expected, review);
+        if (configuration == "Release")
+        {
+            Assert.Contains("  Matches: library, entryPoint, callingConvention, setLastError, signature, marshalling", review);
+            Assert.DoesNotContain("A release needs no signature here", review);
+        }
+
+        string counts = configuration == "Release" ? "1 passed, 0 failed, 0 incomplete, 0 ambiguous" : "0 passed, 0 failed, 1 incomplete, 0 ambiguous";
+        Assert.Contains("Reference checks: " + counts, review);
+        Assert.Contains("  References:      " + counts, project.Run(["status", "--root", project.Root, .. build]).Output);
+        string finalized = Wizard(project, "--finalize", args: build).Output;
+        Assert.Equal(2, finalized.Split("  Results: " + counts).Length - 1);
+
+        string Pin(string path) => DeterministicVerification.Fingerprint(project.ReadBytes(path));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("--prepare", "--configuration", "Release", "require --review or --finalize")]
+    [InlineData("--preview", "--platform", "x64", "require --review or --finalize")]
+    [InlineData("--review", "--target-framework", "net10.0;", "--target-framework needs a target framework moniker")]
+    public void The_review_wizard_refuses_a_build_it_cannot_use(string mode, string option, string value, string reason)
+    {
+        using var project = new TemporaryComponent();
+        PrepareFiveResults(project);
+        var result = Wizard(project, mode, args: [option, value]);
+        Assert.Equal(2, result.Exit);
+        Assert.Contains(reason, result.Error);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Status_counts_the_results(bool unusable)
+    {
+        using var project = new TemporaryComponent();
+        PrepareFiveResults(project);
+        if (unusable)
+            project.Write("verification.json", "{}");
+        var status = project.Run("status", "--root", project.Root);
+        Assert.Equal(0, status.Exit);
+        if (unusable)
+        {
+            Assert.Contains("  References:      not compared, because verification.json cannot be applied ('check' says why)", status.Output);
+            Assert.DoesNotContain("No reference:", status.Output);
+        }
+        else
+        {
+            Assert.Contains("  References:      1 passed, 1 failed, 1 incomplete, 0 ambiguous", status.Output);
+            Assert.Contains("  No reference:    1 import and 1 constant", status.Output);
+        }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_generated_reports_name_the_policy(bool policy)
+    {
+        using var project = new TemporaryComponent();
+        PrepareFiveResults(project);
+        if (!policy)
+        {
+            project.Write("hairs.config.json", project.Read("hairs.config.json").Replace("\"verificationPolicy\": \"verification.json\",", ""));
+            Assert.Equal(0, project.Run("generate", "--root", project.Root).Exit);
+        }
+
+        string report = project.Read("CODE-ASSURANCE.md"), record = project.Read("HUMAN_REVIEW.md");
+        Assert.Equal(policy, report.Contains("compares declarations with the references pinned in `verification.json`"));
+        Assert.Equal(policy, report.Contains("A constant that matches its reference needs no decision for\na release"));
+        Assert.Equal(policy, record.Contains("A low-risk constant that matches its reference in `verification.json` needs none."));
+        Assert.DoesNotContain("sha256:", report + record);
+    }
+
+    /// <summary>Constants that pass, fail, cannot be compared and have no reference, and an import without one.</summary>
+    private static void PrepareFiveResults(TemporaryComponent project, bool signed = false)
+    {
+        string source = Constants(string.Join($"\n    {Pending}\n    ", "public const int Right = 42;", "public const int Wrong = 43;",
+            "public const int Computed = Right + 1;", "public const int Unknown = 7;",
+            "[System.Runtime.InteropServices.DllImport(\"libc\")] private static extern int close(int fd);"));
+        Verify(project, source, Constant("public const int Right = 42;", "Right"), signed: signed);
+        Approve(project, ("reference.json", "Test specification", 1,
+            [Named("Right", "§1"), Named("Wrong", "§2"), Named("Computed", "§3")]));
+
+        static object Named(string name, string locator) => new
+        {
+            file = "Constants.cs", assembly = "Probe", subject = "Probe.Constants." + name, scope = "literal-constant-declaration",
+            locator, declaration = $"public const int {name} = 42;",
+        };
+    }
+
+    private static (int Exit, string Output, string Error) Wizard(TemporaryComponent project, string mode, string input = "", string[]? args = null)
+    {
+        using var reader = new StringReader(input);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exit = AssuranceCommand.RunWizard([mode, "--root", project.Root, .. args ?? []], reader, output, error);
+        return (exit, output.ToString(), error.ToString());
+    }
+
     /// <summary>Writes several catalogs and a policy that approves them.</summary>
     private static JsonObject Approve(TemporaryComponent project, params (string File, string Reference, int Tier, object[] Entries)[] catalogs)
     {
@@ -441,8 +616,8 @@ public sealed class DeterministicVerificationTests
     private static string Constants(string members, string block = Pending) =>
         $"namespace Probe;\n\n    {block}\npublic static class Constants\n{{\n    {block}\n    {members}\n}}\n";
 
-    private static object Constant(string declaration) =>
-        Entry("Probe.Constants.Limit", "literal-constant-declaration", declaration);
+    private static object Constant(string declaration, string name = "Limit") =>
+        Entry("Probe.Constants." + name, "literal-constant-declaration", declaration);
 
     private static object Entry(string subject, string scope, string declaration) => new
     {
