@@ -934,7 +934,7 @@ The workflow is triggered manually on demand:
 
 The workflow [`.github/workflows/hairs-tests.yml`](.github/workflows/hairs-tests.yml) builds HAIRS and runs its tests on Linux and Windows, for every pull request and every push to `main`. It publishes nothing.
 
-A failing run does not block a merge by itself. To make it do so, add a branch rule for `main` that requires the checks **Tests on Linux** and **Tests on Windows**.
+The rule **Require tests on main** in the repository settings allows a merge only after the checks **Tests on Linux** and **Tests on Windows** have passed. Repository admins can bypass it, for example to push to `main` directly. It finds the checks by name, so if you rename them in the workflow, change the rule as well. Otherwise pull requests wait for checks that never run.
 
 Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-validation) are skipped in both workflows, because neither downloads it.
 
