@@ -96,7 +96,7 @@ public sealed class DeterministicVerificationTests
 
         JsonObject check = Check();
         Assert.Equal(credit ? 1 : 2, check["rules"]!["J11"]!.GetValue<int>());
-        Assert.Single(check["rules"]!.AsObject());
+        Assert.Equal(expectedResult is "failed" or null ? ["J11", "J12"] : ["J11"], check["rules"]!.AsObject().Select(rule => rule.Key));
         JsonNode verification = check["deterministicVerification"]!;
         if (expectedResult is null)
         {
@@ -200,6 +200,79 @@ public sealed class DeterministicVerificationTests
         }
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData(true, "reviewed", true)]
+    [InlineData(true, "reviewed", false)]
+    [InlineData(false, "watched", true)]
+    [InlineData(false, "watched", false)]
+    public void A_contradiction_fails_the_check_even_if_signed_or_exempt(bool signed, string namedValues, bool release)
+    {
+        using var project = new TemporaryComponent();
+        string source = namedValues == "watched"
+            ? Constants("public const int Limit = 43;").Replace($"    {Pending}\n    public", "    public")
+            : Constants("public const int Limit = 43;");
+        Verify(project, source, Constant("public const int Limit = 42;"), signed: signed || namedValues == "watched", namedValues: namedValues);
+        var result = project.Run(release ? ["check", "--root", project.Root, "--release"] : ["check", "--root", project.Root]);
+
+        Assert.Equal(1, result.Exit);
+        string violation = Assert.Single(result.Output.Split('\n'), line => line.StartsWith("::error", StringComparison.Ordinal));
+        int line = project.Read("Constants.cs").Split('\n').TakeWhile(text => !text.Contains("Limit = 43")).Count() + 1;
+        Assert.StartsWith($"::error file=Constants.cs,line={line}::J12 Probe.Constants.Limit", violation);
+        Assert.Contains("value is 43, and the reference says 42", violation);
+        Assert.Contains("Test specification 1, test specification, §1", violation);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("verifierFingerprint", "sha256:0", "verifier")]
+    [InlineData("rulesetVersion", "1.1.0", "ruleset 1.1.0")]
+    [InlineData("referenceFingerprint", "sha256:0", "reference.json")]
+    [InlineData("reviewer", "", "reviewer")]
+    [InlineData("referenceFile", "missing.json", "missing.json")]
+    [InlineData("unknown", "x", "unknown")]
+    public void A_policy_that_cannot_be_applied_fails_the_check(string property, string value, string reason)
+    {
+        using var project = new TemporaryComponent();
+        Assert.Equal(0, Exit(Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"), signed: true)));
+        JsonObject policy = JsonNode.Parse(project.Read("verification.json"))!.AsObject();
+        policy[property] = value;
+        project.Write("verification.json", policy.ToJsonString());
+
+        foreach (string[] args in new string[][] { ["--release"], [] })
+        {
+            var result = project.Run(["check", "--root", project.Root, .. args]);
+            Assert.Equal(1, result.Exit);
+            string violation = Assert.Single(result.Output.Split('\n'), line => line.StartsWith("::error", StringComparison.Ordinal));
+            Assert.StartsWith("::error file=verification.json::J12 verification.json cannot be applied", violation);
+            Assert.Contains(reason, violation);
+        }
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_missing_policy_file_fails_the_check()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"), signed: true);
+        File.Delete(project.PathOf("verification.json"));
+        var result = project.Run("check", "--root", project.Root);
+        Assert.Equal(1, result.Exit);
+        Assert.Contains("J12 verification.json cannot be applied", result.Output);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("public const int Limit = Base + 1; private const int Base = 41;")]
+    [InlineData("public const int Other = 42;")]
+    public void A_check_that_cannot_decide_leaves_a_signed_declaration_alone(string declaration)
+    {
+        using var project = new TemporaryComponent();
+        string members = declaration.Replace("; private", $";\n    {Pending}\n    private");
+        JsonObject check = Verify(project, Constants(members), Constant("public const int Limit = 42;"), signed: true);
+        Assert.Equal("incomplete", Single(check)["result"]!.GetValue<string>());
+        Assert.NotNull(Single(check)["problem"]);
+        Assert.Equal(0, Exit(check));
+    }
+
+    private static int Exit(JsonObject check) => check["violationCount"]!.GetValue<int>() == 0 ? 0 : 1;
+
     private const string Pending = "// Hairs-AI: Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=TBF\n    // Hairs-Human: PENDING";
 
     private static string Constants(string members, string block = Pending) =>
@@ -217,19 +290,26 @@ public sealed class DeterministicVerificationTests
         Assert.Single(check["deterministicVerification"]!["results"]!.AsArray())!;
 
     /// <summary>Checks one source file under a policy that approves the catalog and this verifier.</summary>
-    private static JsonObject Verify(TemporaryComponent project, string source, object entry, int tier = 1)
+    private static JsonObject Verify(TemporaryComponent project, string source, object entry, int tier = 1,
+        bool signed = false, string namedValues = "reviewed")
     {
         project.Project("Probe.csproj");
         project.Write("hairs.config.json", """
             {
               "schema": 1,
               "projects": ["Probe.csproj"],
+              "namedValues": "reviewed",
               "verificationPolicy": "verification.json",
               "spdx": {"copyright": ["2026 HAIRS contributors"], "license": "Apache-2.0"}
             }
-            """);
+            """.Replace("reviewed", namedValues));
         project.Write("Constants.cs", source);
         Assert.Equal(0, project.Run("generate", "--root", project.Root).Exit);
+        if (signed)
+        {
+            project.Write("Constants.cs", project.Read("Constants.cs").Replace("PENDING", "EB"));
+            Assert.Equal(0, project.Run("generate", "--root", project.Root).Exit);
+        }
         project.Write("reference.json", JsonSerializer.Serialize(new
         {
             schema = 1, reference = "Test specification", version = "1", tier, entries = new[] { entry },

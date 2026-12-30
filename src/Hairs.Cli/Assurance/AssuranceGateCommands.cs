@@ -156,7 +156,8 @@ internal static partial class AssuranceCommand
             DeterministicallyVerified = verification?.ReleaseCredits,
         };
 
-        List<AssuranceViolation> violations = [.. loaded.Problems, .. AssuranceChecks.Run(plan, config, checkOptions)];
+        List<AssuranceViolation> violations =
+            [.. loaded.Problems, .. AssuranceChecks.Run(plan, config, checkOptions), .. verification?.Violations() ?? []];
         string component = ComponentName(root, config);
 
         TextWriter annotations = jsonPath == "-" ? error : output;
@@ -166,12 +167,15 @@ internal static partial class AssuranceCommand
             annotations.WriteLine($"  Verifier fingerprint: {verification.VerifierFingerprint ?? "unavailable"}");
             annotations.WriteLine($"  Reference fingerprint: {verification.ReferenceFingerprint ?? "unavailable"}");
             if (verification.Problem is { } problem)
-                annotations.WriteLine($"  Human review fallback: {problem}");
+                annotations.WriteLine($"  Not applied: {problem}");
 
             foreach (DeterministicVerification.Evidence evidence in verification.Results)
             {
                 annotations.WriteLine($"  {evidence.File}: {evidence.Subject} [{evidence.Scope}] {evidence.Result}" +
-                    (evidence.HumanReviewRequired ? " (human review path)" : " (deterministic release evidence)"));
+                    (!evidence.HumanReviewRequired ? " (deterministic release evidence)"
+                        : evidence.Result == "failed" ? " (contradicts its reference)" : " (human review path)"));
+                if (evidence.Problem is { } reason)
+                    annotations.WriteLine($"    {reason}");
                 if (evidence.Win32?.Problem is { } problemDetail)
                     annotations.WriteLine($"    {problemDetail}");
                 if (evidence.Win32 is { } win32)

@@ -475,7 +475,9 @@ internal static partial class AssuranceCommand
                 unless --adopt is given.
         check   Computes what generate would write and reports every difference, and every
                 annotation rule the tree breaks, as ::error lines (J1-J7, J9, J10; J11 with
-                --release). --sources-only compares only the covered files and the manifest's
+                --release). With a verification policy it also compares declarations with their
+                approved references, and reports a contradiction and a policy that cannot be
+                applied (J12). --sources-only compares only the covered files and the manifest's
                 arrays, for a component whose own tooling owns the prose. --config reads the
                 configuration from elsewhere, for a component that has none.
                 --configuration, --platform and --target-framework select the build

@@ -43,9 +43,17 @@ internal sealed class DeterministicVerification
 
     internal sealed record Evidence(string File, string Assembly, string Subject, string Scope,
         string Locator, string? SourceFingerprint, string Result, bool HumanReviewRequired,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Line = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Problem = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Win32PInvoke.Property>? Properties = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Win32PInvoke.Evidence? Win32 = null);
+
+    /// <summary>The rule for code that contradicts its approved reference, and for a policy that cannot be applied.</summary>
+    internal const string Rule = "J12";
+
+    private readonly string policyPath;
+
+    private DeterministicVerification(string policyPath) => this.policyPath = policyPath;
 
     internal string? Reviewer { get; private set; }
     internal string? Reference { get; private set; }
@@ -60,50 +68,92 @@ internal sealed class DeterministicVerification
     internal static DeterministicVerification Run(string root, string policyPath, AssurancePlan plan,
         ComponentSourceSet sources, Win32PInvoke.BuildSelection build)
     {
-        var report = new DeterministicVerification();
+        var report = new DeterministicVerification(policyPath);
         try
         {
             report.VerifierFingerprint = FingerprintVerifier();
-            Policy policy = Read<Policy>(File.ReadAllBytes(LocalSnapshot(root, policyPath)));
+            Policy policy = Read<Policy>(policyPath, ReadInput(root, policyPath));
             report.Reviewer = policy.Reviewer;
-            byte[] reference = File.ReadAllBytes(LocalSnapshot(root, policy.ReferenceFile));
+            byte[] reference = ReadInput(root, policy.ReferenceFile);
             report.ReferenceFingerprint = Fingerprint(reference);
-            Catalog catalog = Read<Catalog>(reference);
+            Catalog catalog = Read<Catalog>(policy.ReferenceFile!, reference);
             report.Reference = catalog.Reference;
             report.ReferenceVersion = catalog.Version;
             report.ReferenceTier = catalog.Tier;
 
-            if (policy.Schema != 1 || catalog.Schema != 1 || string.IsNullOrWhiteSpace(policy.Reviewer) ||
-                string.IsNullOrWhiteSpace(catalog.Reference) || string.IsNullOrWhiteSpace(catalog.Version) ||
-                catalog.Tier is < 1 or > 4 || catalog.Entries is not { Length: > 0 } entries ||
-                entries.Any(static entry => !Valid(entry)))
-            {
-                report.Problem = "The policy or reference catalog is incomplete or invalid.";
-                return report;
-            }
-
-            if (policy.RulesetVersion != RulesetVersion ||
-                policy.ReferenceFingerprint != report.ReferenceFingerprint ||
-                policy.VerifierFingerprint != report.VerifierFingerprint)
-            {
-                report.Problem = "Human approval must bind the current ruleset, reference and verifier fingerprints.";
-                return report;
-            }
-
-            if (catalog.Tier > 2)
-            {
-                report.Problem = "This ruleset requires a primary or official derived reference.";
-                return report;
-            }
-
-            report.Compare(root, plan, sources, entries, build);
+            report.Problem = Unusable(policy) ?? Unusable(policy.ReferenceFile!, catalog) ?? report.Unapproved(policy);
+            if (report.Problem is null)
+                report.Compare(root, plan, sources, catalog.Entries!, build);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            report.Problem = $"Verification inputs are unavailable or invalid: {exception.Message}";
+            report.Problem = exception.Message;
         }
 
         return report;
+    }
+
+    /// <summary>
+    /// What nobody may overlook, whoever signed the declaration: a contradiction with an approved
+    /// reference, and a policy that compares nothing because it cannot be applied.
+    /// </summary>
+    internal IEnumerable<AssuranceViolation> Violations()
+    {
+        if (Problem is { } problem)
+        {
+            yield return new AssuranceViolation(Rule, policyPath, null,
+                $"{policyPath} cannot be applied, so nothing was compared with a reference. {problem}");
+        }
+
+        foreach (Evidence evidence in Results.Where(evidence => evidence.Result == "failed"))
+        {
+            IEnumerable<string> differences = (evidence.Win32?.Properties ?? evidence.Properties ?? [])
+                .Where(property => property.Result == "failed").Select(Difference);
+            yield return new AssuranceViolation(Rule, evidence.File, evidence.Line,
+                $"{evidence.Subject} contradicts its approved reference ({Reference} {ReferenceVersion}, {evidence.Locator}): " +
+                $"{string.Join("; ", differences)}. Correct the declaration, or have a person approve a corrected reference.");
+        }
+    }
+
+    private static string Difference(Win32PInvoke.Property property) => (property.Expected, property.Actual) switch
+    {
+        (null, { } actual) => $"{property.Name} is {Short(actual)}, and the reference has none",
+        ({ } expected, null) => $"{property.Name} is missing, and the reference says {Short(expected)}",
+        var (expected, actual) => $"{property.Name} is {Short(actual!)}, and the reference says {Short(expected!)}",
+    };
+
+    private static string Short(string value) => value.Length <= 200 ? value : value[..200] + "…";
+
+    private static string? Unusable(Policy policy) =>
+        policy.Schema != 1 ? "Its schema must be 1."
+        : string.IsNullOrWhiteSpace(policy.Reviewer) ? "It names no reviewer."
+        : null;
+
+    private static string? Unusable(string path, Catalog catalog)
+    {
+        if (catalog.Schema != 1)
+            return $"The schema of {path} must be 1.";
+        if (string.IsNullOrWhiteSpace(catalog.Reference) || string.IsNullOrWhiteSpace(catalog.Version))
+            return $"{path} does not name its reference and version.";
+        if (catalog.Tier is < 1 or > 2)
+            return $"{path} has tier {catalog.Tier}. Only a primary source (tier 1) or an official one derived from it (tier 2) can be used.";
+        if (catalog.Entries is not { Length: > 0 } entries)
+            return $"{path} has no entries.";
+        int invalid = Array.FindIndex(entries, static entry => !Valid(entry));
+        return invalid < 0 ? null : FormattableString.Invariant($"Entry {invalid + 1} of {path} is incomplete or has an unknown scope.");
+    }
+
+    // Name each approval that is out of date, with the value a person has to check.
+    private string? Unapproved(Policy policy)
+    {
+        var changed = new List<string>();
+        if (policy.RulesetVersion != RulesetVersion)
+            changed.Add($"It approves ruleset {policy.RulesetVersion}, and this is ruleset {RulesetVersion}.");
+        if (policy.VerifierFingerprint != VerifierFingerprint)
+            changed.Add($"It does not approve this build of HAIRS, whose verifier fingerprint is {VerifierFingerprint}.");
+        if (policy.ReferenceFingerprint != ReferenceFingerprint)
+            changed.Add($"It does not approve the current content of {policy.ReferenceFile}, whose fingerprint is {ReferenceFingerprint}.");
+        return changed.Count == 0 ? null : string.Join(' ', changed) + " A person has to review the change and approve it there.";
     }
 
     private void Compare(string root, AssurancePlan plan, ComponentSourceSet sources, Entry[] entries,
@@ -169,7 +219,7 @@ internal sealed class DeterministicVerification
                         Win32PInvoke.Evidence? details = win32Ambiguous ? null
                             : win32.Check(methods.SingleOrDefault()?.Declaration as MethodDeclarationSyntax, entry.Win32!, project);
                         Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!,
-                            sourceFingerprint, details?.Result ?? "ambiguous", true, Win32: details));
+                            sourceFingerprint, details?.Result ?? "ambiguous", true, unit?.Line, Win32: details));
                         continue;
                     }
 
@@ -189,7 +239,7 @@ internal sealed class DeterministicVerification
 
                     string result = ambiguous ? "ambiguous" : properties is null ? "incomplete" : passed ? "passed" : "failed";
                     Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!,
-                        sourceFingerprint, result, !credit, problem, properties));
+                        sourceFingerprint, result, !credit, unit?.Line, problem, properties));
                 }
             }
         }
@@ -210,9 +260,34 @@ internal sealed class DeterministicVerification
             _ => false,
         });
 
-    private static T Read<T>(byte[] bytes) where T : class =>
-        JsonSerializer.Deserialize<T>(bytes.AsSpan().StartsWith("\uFEFF"u8) ? bytes.AsSpan(3) : bytes, Json)
-        ?? throw new JsonException("Expected a JSON object.");
+    private static T Read<T>(string path, byte[] bytes) where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(bytes.AsSpan().StartsWith("\uFEFF"u8) ? bytes.AsSpan(3) : bytes, Json)
+                ?? throw new JsonException("Expected a JSON object.");
+        }
+        catch (JsonException exception)
+        {
+            throw new JsonException($"{path} is not valid: {exception.Message}");
+        }
+    }
+
+    private static byte[] ReadInput(string root, string? path)
+    {
+        try
+        {
+            return File.ReadAllBytes(LocalSnapshot(root, path));
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new IOException($"'{path}' does not exist.");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new IOException($"'{path}' cannot be read. {exception.Message}");
+        }
+    }
 
     internal static string LocalSnapshot(string root, string? path)
     {
