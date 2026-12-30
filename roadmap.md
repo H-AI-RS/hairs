@@ -16,7 +16,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 | Review wizard | Complete for declarations and piloted on Broiler.Native. |
 | Deterministic verification | A declaration that contradicts its approved reference fails the check, and so does a policy that cannot be applied. Constants that match can satisfy the release gate. P/Invoke declarations that match still need a signature. |
 | Packages | A manually started workflow publishes `Hairs` and `Hairs.Cli` as `0.1.0` previews. |
-| HAIRS checked by HAIRS | The gate fails. 285 of 1,160 relevant units are assessed, and none is human-reviewed. |
+| HAIRS checked by HAIRS | The gate fails. 285 of 1,168 relevant units are assessed, and none is human-reviewed. |
 
 ---
 
@@ -44,7 +44,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 
 ### 2. Get HAIRS through its own gate
 
-`hairs assurance check --root .` reports 1,507 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 878: 875 units without an assessment (501 in the CLI, 374 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
+`hairs assurance check --root .` reports 1,528 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 886: 883 units without an assessment (506 in the CLI, 377 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
 
 - [ ] Reassess the seven units in `AssuranceChecks`, `AssuranceGenerator` and `AssuranceInsertion` whose code changed after their assessment. Do this first, because `generate` stamps the new fingerprint on the old assessment.
 - [ ] Run `generate`, refresh `unannotated.json`, which lists 468 units, and commit the result.
