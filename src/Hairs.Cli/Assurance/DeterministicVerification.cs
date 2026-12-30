@@ -20,7 +20,7 @@ namespace Hairs.Cli.Assurance;
 internal sealed class DeterministicVerification
 {
     internal const string Ruleset = "HAIRS.CSharp.Declaration";
-    internal const string RulesetVersion = "1.1.0";
+    internal const string RulesetVersion = "1.2.0";
     private const string Constant = "literal-constant-declaration";
     private const string Native = "native-api-declaration-syntax";
     private const string Win32 = "win32-pinvoke";
@@ -43,6 +43,8 @@ internal sealed class DeterministicVerification
 
     internal sealed record Evidence(string File, string Assembly, string Subject, string Scope,
         string Locator, string? SourceFingerprint, string Result, bool HumanReviewRequired,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Problem = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Win32PInvoke.Property>? Properties = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Win32PInvoke.Evidence? Win32 = null);
 
     internal string? Reviewer { get; private set; }
@@ -138,8 +140,10 @@ internal sealed class DeterministicVerification
             var declarations = tree?.GetRoot().DescendantNodes()
                 .OfType<MemberDeclarationSyntax>()
                 .ToLookup(node => tree.GetLineSpan(node.Span).StartLinePosition);
-            bool usable = tree is not null && file!.Scan.Directives.Count == 0 &&
-                !tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+            string? unusable = tree is null ? "The file is not covered or cannot be read."
+                : file!.Scan.Directives.Any(directive => !IsHarmless(directive.Text)) ? "The file uses conditional compilation."
+                : tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error) ? "The file does not parse."
+                : null;
             string? sourceFingerprint = file is null ? null : Fingerprint(Encoding.UTF8.GetBytes(file.Source.Text));
 
             foreach (var targets in group.GroupBy(entry => entry.Subject, StringComparer.Ordinal))
@@ -147,7 +151,7 @@ internal sealed class DeterministicVerification
                 AssuranceCorpusUnit[] matches = units?[targets.Key!].ToArray() ?? [];
                 AssuranceCorpusUnit? unit = matches.Length == 1 ? matches[0] : null;
                 MemberDeclarationSyntax? actual = null;
-                if (usable && unit is not null)
+                if (unusable is null && unit is not null)
                 {
                     var position = new Microsoft.CodeAnalysis.Text.LinePosition(
                         unit.Line - 1, unit.Candidate.Unit.DeclarationColumn);
@@ -165,13 +169,17 @@ internal sealed class DeterministicVerification
                         Win32PInvoke.Evidence? details = win32Ambiguous ? null
                             : win32.Check(methods.SingleOrDefault()?.Declaration as MethodDeclarationSyntax, entry.Win32!, project);
                         Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!,
-                            sourceFingerprint, details?.Result ?? "ambiguous", true, details));
+                            sourceFingerprint, details?.Result ?? "ambiguous", true, Win32: details));
                         continue;
                     }
 
-                    MemberDeclarationSyntax? expected = SyntaxFactory.ParseMemberDeclaration(entry.Declaration!);
-                    bool supported = Supported(actual, entry.Scope!) && Supported(expected, entry.Scope!);
-                    bool passed = !ambiguous && supported && SyntaxFactory.AreEquivalent(actual, expected);
+                    var read = entry.Scope == Constant ? (Func<MemberDeclarationSyntax?, bool, DeclarationFacts>)DeclarationFacts.ReadConstant : DeclarationFacts.ReadImport;
+                    DeclarationFacts expected = read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), true);
+                    DeclarationFacts found = read(actual, false);
+                    string? problem = ambiguous ? null : unusable ?? found.Problem ??
+                        (expected.Problem is { } wrong ? "The declaration in the catalog cannot be used. " + wrong : null);
+                    var properties = ambiguous || problem is not null ? null : DeclarationFacts.Compare(expected, found);
+                    bool passed = properties?.All(property => property.Result == "passed") == true;
                     bool credit = passed && entry.Scope == Constant && unit is { State: AssuranceUnitState.HumanPending } &&
                         unit.Annotation?.Field("Security") is "None" or "Low" &&
                         unit.Annotation?.Field("IP") is "None" or "Low";
@@ -179,34 +187,17 @@ internal sealed class DeterministicVerification
                     if (credit)
                         ReleaseCredits.Add(unit!);
 
-                    string result = ambiguous ? "ambiguous" : !supported ? "incomplete" : passed ? "passed" : "failed";
+                    string result = ambiguous ? "ambiguous" : properties is null ? "incomplete" : passed ? "passed" : "failed";
                     Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!,
-                        sourceFingerprint, result, !credit));
+                        sourceFingerprint, result, !credit, problem, properties));
                 }
             }
         }
     }
 
-    private static bool Supported(MemberDeclarationSyntax? node, string scope)
-    {
-        if (node is null || node.ContainsDiagnostics || node.ContainsDirectives)
-            return false;
-
-        return scope switch
-        {
-            Constant => node is FieldDeclarationSyntax { AttributeLists.Count: 0 } field &&
-                field.Modifiers.Any(SyntaxKind.ConstKeyword) &&
-                field.Declaration.Type is PredefinedTypeSyntax &&
-                field.Declaration.Variables.Count == 1 &&
-                field.Declaration.Variables[0].Initializer?.Value is LiteralExpressionSyntax,
-            Native => node is MethodDeclarationSyntax { Body: null, ExpressionBody: null } method &&
-                method.Modifiers.Any(SyntaxKind.ExternKeyword) &&
-                method.AttributeLists.SelectMany(list => list.Attributes).Any(attribute =>
-                    attribute.Name.ToString() is "DllImport" or "DllImportAttribute" or
-                        "global::System.Runtime.InteropServices.DllImportAttribute"),
-            _ => false,
-        };
-    }
+    // These directives neither select code nor change what a declaration means.
+    private static bool IsHarmless(string directive) =>
+        directive.TrimStart('#', ' ', '\t').Split(' ', '\t')[0] is "nullable" or "pragma" or "region" or "endregion" or "line";
 
     private static bool Valid(Entry? entry) =>
         entry is not null &&

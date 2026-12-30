@@ -147,14 +147,12 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 ? ReadByteCountIndex(image.Reader, metadataParameters) : null;
             bool structPointer = expected is SecurityAttributesPointer or OverlappedPointer;
             bool typedPointer = structPointer && slot.Pointee is not null;
-            bool compatible = expected == managedType || byteCountIndex is not null || (ownedReturn && managedType == "SafeHandle") ||
-                (expected, managedType) is ("BOOL", "i4" or "bool") or ("HANDLE", "intptr" or "void*")
-                    or ("PWSTR", "string" or "char*") ||
-                structPointer && (typedPointer || managedType is "void*" or "intptr");
+            bool compatible = SameStorage(expected, managedType) || byteCountIndex is not null || typedPointer ||
+                (ownedReturn && managedType == "SafeHandle") || (expected, managedType) is ("BOOL", "bool") or ("PWSTR", "string" or "char*");
             Add($"signature.{name}", expected, managedType, compatible);
             bool output = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.Out));
             bool documentedInput = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.In));
-            bool rawPointer = managedType?.EndsWith('*') == true || structPointer && managedType == "intptr";
+            bool rawPointer = managedType?.EndsWith('*') == true || IsPointer(expected) && managedType == "intptr";
             string? expectedMarshal = metadataParameters.Any(parameter => !parameter.GetMarshallingDescriptor().IsNil)
                 || (output && !rawPointer) ? null : expected switch
             {
@@ -185,6 +183,34 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             }
         }
     }
+
+    // The same bits in the same place. An integer with the other sign and an untyped pointer are
+    // other ways to write them, and the evidence keeps both sides for the reviewer.
+    private static bool SameStorage(string? expected, string? actual)
+    {
+        if (expected is null || actual is null)
+            return false;
+        if (Unsigned(expected) == Unsigned(actual) || (expected, actual) is ("BOOL", "i4" or "u4"))
+            return true;
+        if (!IsPointer(expected) && expected != "HANDLE")
+            return false;
+
+        return actual is "intptr" or "void*" || actual.EndsWith('*') &&
+            (expected == "void*" || expected.EndsWith('*') && Unsigned(expected[..^1]) == Unsigned(actual[..^1]));
+    }
+
+    private static bool IsPointer(string? native) =>
+        native is "PWSTR" || native?.EndsWith('*') == true || native?.StartsWith("unmanaged[", StringComparison.Ordinal) == true;
+
+    private static string Unsigned(string scalar) => scalar switch
+    {
+        "i1" => "u1",
+        "i2" => "u2",
+        "i4" => "u4",
+        "i8" => "u8",
+        "intptr" => "uintptr",
+        _ => scalar,
+    };
 
     private byte[] ReadSnapshot(string? path, string? version, string? expected)
     {

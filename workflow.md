@@ -366,7 +366,7 @@ lineage when multiple references appear to agree.
    {
      "schema": 1,
      "reviewer": "Reviewer Name",
-     "rulesetVersion": "1.1.0",
+     "rulesetVersion": "1.2.0",
      "referenceFile": "references.json",
      "referenceFingerprint": "",
      "verifierFingerprint": ""

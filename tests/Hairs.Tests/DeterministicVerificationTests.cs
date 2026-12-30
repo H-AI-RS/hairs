@@ -115,4 +115,139 @@ public sealed class DeterministicVerificationTests
         });
         Assert.Contains("PENDING", project.Read("Constants.cs"));
     }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("public const int Limit = 0x2A;", "public const int Limit = 42;", "passed")]
+    [InlineData("public const int Limit = 4_2;", "public const int Limit = 42;", "passed")]
+    [InlineData("public const int Limit = -1;", "public const int Limit = -1;", "passed")]
+    [InlineData("public const int Limit = 1 << 3;", "public const int Limit = 8;", "passed")]
+    [InlineData("public const int Limit = unchecked((int)0x80070490);", "public const int Limit = -2147023728;", "passed")]
+    [InlineData("public const long Limit = 42L;", "public const long Limit = 42;", "passed")]
+    [InlineData("public const nuint Limit = 0x400445a0;", "public const nuint Limit = 1074021792;", "passed")]
+    [InlineData("public const string Limit = @\"a\\b\";", "public const string Limit = \"a\\\\b\";", "passed")]
+    [InlineData("public const uint Limit = uint.MaxValue;", "public const uint Limit = 0xFFFFFFFF;", "passed")]
+    [InlineData("public const string Limit = @\"a\r\nb\";", "public const string Limit = \"a\\nb\";", "passed")]
+    [InlineData("public const string Limit = \"a\\r\\nb\";", "public const string Limit = \"a\\nb\";", "failed", "value", "\"a\\nb\"", "\"a\\r\\nb\"")]
+    [InlineData("const int Limit = 42;", "private const int Limit = 42;", "passed")]
+    [InlineData("internal protected const int Limit = 42;", "protected internal const int Limit = 42;", "passed")]
+    [InlineData("public const int Limit = 42;", "const int Limit = 42;", "passed")]
+    [InlineData("public const int Limit = 43;", "public const int Limit = 42;", "failed", "value", "42", "43")]
+    [InlineData("public const long Limit = 42;", "public const int Limit = 42;", "failed", "type", "int", "long")]
+    [InlineData("internal const int Limit = 42;", "public const int Limit = 42;", "failed", "accessibility", "public", "internal")]
+    [InlineData("public const int Limit = 42;", "public const int Other = 42;", "failed", "name", "Other", "Limit")]
+    [InlineData("public const double Limit = 0.0;", "public const double Limit = -0.0;", "failed", "value", "-0", "0")]
+    [InlineData("public const int Limit = Base + 1; private const int Base = 41;", "public const int Limit = 42;", "incomplete")]
+    [InlineData("[System.Obsolete] public const int Limit = 42;", "public const int Limit = 42;", "incomplete")]
+    public void Constants_are_compared_by_value_and_not_by_spelling(string declaration, string reference, string result,
+        string? property = null, string? expected = null, string? actual = null)
+    {
+        using var project = new TemporaryComponent();
+        JsonNode evidence = Single(Verify(project, Constants(declaration), Constant(reference)));
+
+        Assert.Equal(result, evidence["result"]!.GetValue<string>());
+        Assert.Equal(result != "passed", evidence["humanReviewRequired"]!.GetValue<bool>());
+        if (property is not null)
+        {
+            JsonNode difference = Assert.Single(evidence["properties"]!.AsArray(), item => item!["result"]!.GetValue<string>() == "failed")!;
+            Assert.Equal((property, expected, actual), (difference["name"]!.GetValue<string>(),
+                difference["expected"]!.GetValue<string>(), difference["actual"]!.GetValue<string>()));
+        }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("#nullable enable", "passed")]
+    [InlineData("#pragma warning disable CS1591", "passed")]
+    [InlineData("#region Limits\n#endregion", "passed")]
+    [InlineData("#if DEBUG\n#endif", "incomplete")]
+    [InlineData("#define DECLARATIONS", "incomplete")]
+    public void Only_conditional_directives_keep_a_constant_from_being_compared(string directive, string result)
+    {
+        using var project = new TemporaryComponent();
+        JsonNode evidence = Single(Verify(project, directive + "\n" + Constants("public const int Limit = 42;"),
+            Constant("public const int Limit = 42;")));
+        Assert.Equal(result, evidence["result"]!.GetValue<string>());
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(int fd);", "passed")]
+    [InlineData("[System.Runtime.InteropServices.DllImportAttribute(\"libc\", SetLastError = true)] internal static extern int close(int fd);", "passed")]
+    [InlineData("[global::System.Runtime.InteropServices.DllImport(@\"libc\", ExactSpelling = false, EntryPoint = \"close\", SetLastError = true)] static internal extern int close(int descriptor);", "passed")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true, CallingConvention = System.Runtime.InteropServices.CallingConvention.Winapi)] internal static extern unsafe int close(int fd);", "passed")]
+    [InlineData("[DllImport(\"libc\")] internal static extern int close(int fd);", "failed", "setLastError", "true", "false")]
+    [InlineData("[DllImport(\"libm\", SetLastError = true)] internal static extern int close(int fd);", "failed", "library", "\"libc\"", "\"libm\"")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(long fd);", "failed", "parameter[0]", "int", "long")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(ref int fd);", "failed", "parameter[0]", "int", "ref int")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(int fd, int flags);", "failed", "parameter[1]", null, "int")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern int close(int fd);", "failed", "return", "int", "[MarshalAs(UnmanagedType.Bool)] int")]
+    [InlineData("[LibraryImport(\"libc\", SetLastError = true)] internal static partial int close(int fd);", "incomplete")]
+    public void Native_declarations_are_compared_by_meaning(string declaration, string result,
+        string? property = null, string? expected = null, string? actual = null)
+    {
+        const string reference = "[DllImport(\"libc\", SetLastError = true)] internal static extern int close(int fd);";
+        using var project = new TemporaryComponent();
+        string source = "using System.Runtime.InteropServices;\n" + Constants(declaration).Replace("static class", "static partial class");
+        string name = AssurancePlanning.Scanner.ScanFile(source, "Constants.cs").Units
+            .Single(unit => unit.Unit.Name.StartsWith("Probe.Constants.close(", StringComparison.Ordinal)).Unit.Name;
+        JsonNode evidence = Single(Verify(project, source, Entry(name, "native-api-declaration-syntax", reference), tier: 2));
+
+        Assert.Equal(result, evidence["result"]!.GetValue<string>());
+        Assert.True(evidence["humanReviewRequired"]!.GetValue<bool>());
+        if (property is not null)
+        {
+            JsonNode difference = Assert.Single(evidence["properties"]!.AsArray(), item => item!["result"]!.GetValue<string>() == "failed")!;
+            Assert.Equal((property, expected, actual), (difference["name"]!.GetValue<string>(),
+                difference["expected"]?.GetValue<string>(), difference["actual"]?.GetValue<string>()));
+        }
+    }
+
+    private const string Pending = "// Hairs-AI: Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=TBF\n    // Hairs-Human: PENDING";
+
+    private static string Constants(string members, string block = Pending) =>
+        $"namespace Probe;\n\n    {block}\npublic static class Constants\n{{\n    {block}\n    {members}\n}}\n";
+
+    private static object Constant(string declaration) =>
+        Entry("Probe.Constants.Limit", "literal-constant-declaration", declaration);
+
+    private static object Entry(string subject, string scope, string declaration) => new
+    {
+        file = "Constants.cs", assembly = "Probe", subject, scope, locator = "test specification, §1", declaration,
+    };
+
+    private static JsonNode Single(JsonObject check) =>
+        Assert.Single(check["deterministicVerification"]!["results"]!.AsArray())!;
+
+    /// <summary>Checks one source file under a policy that approves the catalog and this verifier.</summary>
+    private static JsonObject Verify(TemporaryComponent project, string source, object entry, int tier = 1)
+    {
+        project.Project("Probe.csproj");
+        project.Write("hairs.config.json", """
+            {
+              "schema": 1,
+              "projects": ["Probe.csproj"],
+              "verificationPolicy": "verification.json",
+              "spdx": {"copyright": ["2026 HAIRS contributors"], "license": "Apache-2.0"}
+            }
+            """);
+        project.Write("Constants.cs", source);
+        Assert.Equal(0, project.Run("generate", "--root", project.Root).Exit);
+        project.Write("reference.json", JsonSerializer.Serialize(new
+        {
+            schema = 1, reference = "Test specification", version = "1", tier, entries = new[] { entry },
+        }));
+
+        var policy = new JsonObject
+        {
+            ["schema"] = 1,
+            ["reviewer"] = "Test Reviewer",
+            ["rulesetVersion"] = DeterministicVerification.RulesetVersion,
+            ["referenceFile"] = "reference.json",
+            ["referenceFingerprint"] = DeterministicVerification.Fingerprint(project.ReadBytes("reference.json")),
+        };
+        project.Write("verification.json", policy.ToJsonString());
+        policy["verifierFingerprint"] = Check()["deterministicVerification"]!["verifierFingerprint"]!.GetValue<string>();
+        project.Write("verification.json", policy.ToJsonString());
+        return Check();
+
+        JsonObject Check() => JsonNode.Parse(project.Run("check", "--root", project.Root, "--release", "--json", "-").Output)!.AsObject();
+    }
 }
