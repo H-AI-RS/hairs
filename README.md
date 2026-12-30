@@ -253,4 +253,4 @@ public void Execute(Request request)
 - [Workflow and CI](workflow.md): Step-by-step assessment, human signing, and CI release gates.
 - [Implementation Map](implementation.md): Complete mapping of types, modules, and architecture in `Hairs`.
 - [Findings & Architectural Decisions](findings.md): Resolved differences, clean boundaries, and safety guarantees.
-- [Roadmap](roadmap.md): Current state and planned work, with details for the [review wizard](review-wizard-roadmap.md) and the [P/Invoke verifier](pinvoke-verifier-roadmap.md).
+- [Roadmap](roadmap.md): Current state and planned work, with details for the [review wizard](review-wizard-roadmap.md), [deterministic verification](deterministic-verification-roadmap.md) and the [P/Invoke verifier](pinvoke-verifier-roadmap.md).

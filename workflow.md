@@ -244,7 +244,7 @@ Pass exactly one mode per run. Pass `--root <dir>` to work from another director
 
 **Review.** For each declaration, approve it, record a finding or a question, defer it, or open the file in an editor. Approval needs an assessment, and findings and questions need notes. Each answer is saved at once, so you can stop at any point and run `--review` again to resume. Use `--revisit` for findings, questions and deferred items. `--editor <program>` names the editor. The wizard waits for that program to exit before it rescans, so choose one that keeps running while the file is open.
 
-**Finalize.** Finalization checks each approval against the current declaration, signs matching approvals, regenerates the artifacts, and reports the regular assurance check and the release check separately. It exits with code 0 only when the release check passes too, so expect code 1 while other units are still pending. If a declaration needs another review, resume the session and then rerun finalization. If a write fails, address the reported file error and rerun finalization. The wizard recognizes matching signatures already on disk.
+**Finalize.** Finalization checks each approval against the current declaration, signs matching approvals, regenerates the artifacts, and reports the regular assurance check and the release check separately. It exits with code 0 only when the release check passes too, so expect code 1 while other units are still pending. Both checks run without `--configuration`, `--platform` and `--target-framework`. If your [layout checks](#deterministic-verification) depend on them, run `assurance check --release` yourself. If a declaration needs another review, resume the session and then rerun finalization. If a write fails, address the reported file error and rerun finalization. The wizard recognizes matching signatures already on disk.
 
 The session file is local working state, and the only place where findings, questions and notes are kept. Keep it while the review is active, and leave `.hairs-wizard/` out of version control. When the component configuration changes, resume the review to rebuild the queue and review the affected scope again before finalizing.
 
@@ -359,7 +359,8 @@ lineage when multiple references appear to agree.
 
 3. Use `hairs assurance list --root . --all-units` to confirm the subject
    name. Create the policy below in `verification.json`. Both paths are
-   relative to the component root.
+   relative to the component root and use `/`. Links and paths that leave the
+   root are refused.
 
    ```json
    {
@@ -388,22 +389,65 @@ lineage when multiple references appear to agree.
 5. Protect policy and reference changes through human-reviewed repository
    controls and run a trusted HAIRS build in CI. The reviewer field records
    who approved the policy. Repository review authenticates that approval.
+   `hairs supply-chain` does not list the policy, the catalog or pinned files.
    Archive the JSON check report alongside the release evidence.
 
-`HAIRS.CSharp.Declaration` compares C# declaration syntax, ignoring trivia.
-An exact match can satisfy J11 for a pending single-field constant with a
-predefined type, literal initializer, and Low or None assessments for both
+#### Scopes and Results
+
+Each catalog entry names one of three scopes:
+
+| `scope` | What is compared | Release gate |
+|---|---|---|
+| `literal-constant-declaration` | A constant, with the C# declaration in the entry | Can satisfy `J11` |
+| `native-api-declaration-syntax` | A `DllImport` method, with the C# declaration in the entry | Reported only |
+| `win32-pinvoke` | The properties of a `DllImport` method, with [Windows metadata and documentation](#pin-windows-sdk-metadata-and-documentation) | Reported only |
+
+The ruleset `HAIRS.CSharp.Declaration` compares C# declaration syntax,
+ignoring trivia. An exact match can satisfy J11 for a pending single-field
+constant with a predefined type, literal initializer, and Low or None assessments for both
 security and IP. The credit covers that declaration. Its uses, containing
 types, and surrounding logic follow their own review paths.
 
 The `native-api-declaration-syntax` scope compares an extern P/Invoke
-declaration against its approved C# reference. Use the `win32-pinvoke`
-scope instead to check individual properties against Windows references.
+declaration against its approved C# reference. It recognizes the attribute as
+`DllImport`, `DllImportAttribute` or
+`global::System.Runtime.InteropServices.DllImportAttribute`. Use the
+`win32-pinvoke` scope instead to check individual properties against Windows
+references.
+
+Every entry gets one of four results. A `win32-pinvoke` entry also has a
+result for each property.
+
+| `result` | Meaning |
+|---|---|
+| `passed` | Everything that was compared matches |
+| `failed` | At least one compared property differs |
+| `incomplete` | HAIRS could not compare everything, because the declaration or the reference is missing, changed or not supported |
+| `ambiguous` | Several declarations or catalog entries match |
 
 Missing, ambiguous, failed or unsupported checks fall back to human review.
 The JSON report records the scope, reference locator, outcome and SHA-256 of
 the scanned source text where available. Source annotations and generated
 human-review counts continue to record human decisions only.
+
+Keep these limits in mind. [Changes are planned](deterministic-verification-roadmap.md#1-make-every-result-count).
+
+- **A failed result does not stop a release by itself.** It is printed and
+  recorded in the JSON report. A declaration that a person has signed, or that
+  is exempt, still passes the release gate.
+- **A policy that cannot be applied switches every check off.** This happens
+  after each HAIRS update, until the new verifier fingerprint is approved. The
+  output then gives the reason after `Human review fallback`, and the JSON
+  report gives it as `problem`. The gate can still pass.
+- **Only listed declarations are checked.** The output does not mention
+  imports or constants without an entry.
+- **Constants are compared as text.** `0x2A` does not match `42`, and
+  different modifiers are a difference too. Negative numbers, expressions such
+  as `1 << 3`, and constants with an attribute are incomplete. So is every
+  constant in a file with a preprocessor directive, including `#nullable`,
+  `#pragma` and `#region`.
+- **Only `assurance check` shows the results.** The generated reports,
+  `assurance status` and the questions of the review wizard do not.
 
 #### Pin Windows SDK metadata and documentation
 
@@ -459,7 +503,13 @@ separate review. [Windows calling conventions](https://learn.microsoft.com/en-us
 
 Supported declarations use `static extern`, literal `DllImport` arguments,
 and fully qualified interop attributes and enum values such as
-`global::System.Runtime.InteropServices.DllImport`. The verifier supports
+`global::System.Runtime.InteropServices.DllImport`. `LibraryImport` and short
+attribute names are not supported yet. `DllImport` has to be the only attribute
+on the method itself, so an import that also carries
+`DefaultDllImportSearchPaths` or `SupportedOSPlatform` is incomplete. Its
+options can be `EntryPoint`, `CallingConvention`, `SetLastError`,
+`ExactSpelling` and `PreserveSig = true`. Any other option, such as `CharSet`,
+makes the result incomplete. The verifier supports
 numeric primitives, native-size integers, pointers to supported scalars,
 Win32 enum storage widths, and `HANDLE` and `BOOL` typedefs. `HWND` and
 `LPARAM` are compared as native-size integers. An input
@@ -502,7 +552,10 @@ pointers for x86 and eight-byte pointers for x64 and ARM64. Other build
 platform names retain the pointer-width-independent structural comparison.
 The verifier inspects metadata without executing target-architecture code. The covered project
 sources must compile with the core library and the covered project
-references. References are evaluated in import order and can use known
+references. HAIRS runs no source generators and adds no implicit usings, so
+one `LibraryImport` method, or one file that relies on implicit usings, leaves
+every layout check of its project incomplete. The report does not show the
+compiler errors. References are evaluated in import order and can use known
 properties in their paths and conditions. Conditional `ProjectReference Remove`
 items remove earlier references, including literal references to files
 that are absent. `Include`, `Exclude`, `Remove`, and `Update` support
