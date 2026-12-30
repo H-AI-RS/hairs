@@ -267,7 +267,8 @@ internal class Program
       hairs list         [options]   Print every file and its review state.
       hairs review wizard --help     Prepare a component's declaration review queue.
       hairs supply-chain [options]   Audit review integrity of supply chain assets (workflows,
-                                     package manifests, build scripts, configs).
+                                     package manifests, build scripts, configs, and what a
+                                     verification policy relies on).
       hairs assurance    <command>   Per-declaration assurance annotations of one component
                                      (list, insert, generate, check, status, prune, migrate).
                                      "hairs assurance --help" for more.
