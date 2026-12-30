@@ -110,7 +110,9 @@ internal static partial class AssuranceCommand
         if (evidence.Win32?.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
             output.WriteLine($"{indent}This result depends on file times, which differ between machines: {string.Join(", ", files)}");
 
-        static string Shown(string? value) => value is null ? "unsupported" : DeterministicVerification.Visible(value);
+        // A declaration leaves something out. In metadata and next to it, a type can also be unknown to HAIRS.
+        string Shown(string? value) => value is not null ? DeterministicVerification.Visible(value)
+            : evidence.Win32 is null ? "nothing" : "unsupported";
     }
 
     private static string ResultCounts(DeterministicVerification verification) =>

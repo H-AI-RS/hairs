@@ -173,7 +173,7 @@ internal sealed partial class Win32PInvoke
             target.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is not MethodDeclarationSyntax declaration ||
             ReadImport(declaration, out _) is not { Convention: "StdCall", Return: { Type: "bool", Marshalling: "Bool" },
                 Parameters: [{ Type: "intptr", Marshalling: "blittable" }] } releaseImport ||
-            !releaseImport.Library.Equals("kernel32.dll", StringComparison.OrdinalIgnoreCase))
+            !IsLibrary("kernel32.dll", releaseImport.Library))
             return null;
         problem = null;
         return releaseImport.EntryPoint;

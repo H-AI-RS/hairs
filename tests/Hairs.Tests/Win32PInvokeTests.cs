@@ -49,6 +49,9 @@ public sealed class Win32PInvokeTests
                 {
                     [DllImport("kernel32.dll", SetLastError = true)]
                     public static extern BOOL CloseHandle(HANDLE handle);
+
+                    [DllImport("kernel32.dll", SetLastError = true)]
+                    public static extern BOOL ProbeA(HANDLE handle);
                 }
             }
             namespace Windows.Win32.Foundation.Metadata
@@ -133,6 +136,23 @@ public sealed class Win32PInvokeTests
     [InlineData("ReadFile", "passed", "signature.parameter[3]", "uint* read", "int* read")]
     [InlineData("ReadFile", "passed", "signature.parameter[2]", "uint count", "int count")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "nint name")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "ushort* name")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "byte* name")]
+    [InlineData("CreateFileW", "passed", "library", "Kernel32.dll", "kernel32")]
+    [InlineData("CreateFileW", "failed", "library", "Kernel32.dll", "kernel32.drv")]
+    [InlineData("CreateFileW", "passed", "marshalling.parameter[0]", "LPWStr", "LPTStr")]
+    [InlineData("CreateFileW", "passed", "marshalling.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U4)] uint access")]
+    [InlineData("CreateFileW", "failed", "marshalling.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U2)] uint access")]
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
+    [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
+    [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public ulong Offset;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public float Offset; public uint OffsetHigh;")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "nuint buffer")]
     [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "uint buffer")]
     [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "ushort* buffer")]
@@ -1176,7 +1196,8 @@ public sealed class Win32PInvokeTests
             Assert.Contains(offsets, layout.Expected);
             if (!create)
                 Assert.EndsWith(x86 ? "16:pointer-sized]" : "24:pointer-sized]", layout.Expected);
-            Assert.Equal(layout.Expected, layout.Actual);
+            if (from is null)
+                Assert.Equal(layout.Expected, layout.Actual);
         }
         if (property is not null)
             Assert.Contains(result.Properties, item => item.Name == property && item.Result == outcome);
@@ -1295,6 +1316,24 @@ public sealed class Win32PInvokeTests
         var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
             CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
         Assert.Equal(("incomplete", reason), (result.Result, result.Problem));
+    }
+
+    // Without exact spelling, .NET finds the function with an A as well.
+    [Theory(Timeout = 600000)]
+    [InlineData("ProbeA", "", "passed", "passed")]
+    [InlineData("Probe", "", "passed", "passed")]
+    [InlineData("Probe", ", ExactSpelling = true", "failed", "failed")]
+    [InlineData("ProbeW", "", "failed", "failed")]
+    [InlineData("Renamed", ", EntryPoint = \"Probe\"", "passed", "passed")]
+    [InlineData("ProbeA", ", EntryPoint = \"#12\"", "incomplete", "incomplete")]
+    public void An_entry_point_may_leave_out_the_letter_that_the_runtime_adds(string method, string options, string outcome, string entryPoint)
+    {
+        using var component = new TemporaryComponent();
+        string source = "static class Native { [global::System.Runtime.InteropServices.DllImport(\"kernel32\", SetLastError = true" + options +
+            ")] static extern int " + method + "(nint handle); }";
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "ProbeA",
+            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
+        Assert.Equal((outcome, entryPoint), (result.Result, Assert.Single(result.Properties, item => item.Name == "entryPoint").Result));
     }
 
     [Theory(Timeout = 600000)]

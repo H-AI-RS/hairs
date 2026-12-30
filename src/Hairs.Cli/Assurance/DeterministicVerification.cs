@@ -274,22 +274,22 @@ internal sealed class DeterministicVerification
                         continue;
                     }
 
-                    var read = entry.Scope == Constant ? (Func<MemberDeclarationSyntax?, bool, DeclarationFacts>)DeclarationFacts.ReadConstant : DeclarationFacts.ReadImport;
-                    DeclarationFacts expected = read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), true);
-                    DeclarationFacts found = read(actual, false);
+                    DeclarationFacts expected = DeclarationFacts.Read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), entry.Scope == Native, statedOnly: true);
+                    DeclarationFacts found = DeclarationFacts.Read(actual, entry.Scope == Native, statedOnly: false);
                     string? ambiguous = severalEntries ?? (matches.Length > 1 ? SeveralDeclarations : null);
                     string? problem = ambiguous ?? unusable ?? (unit is null ? "The file has no declaration with this name." : found.Problem) ??
                         (expected.Problem is { } wrong ? "The declaration in the catalog cannot be used. " + wrong : null);
                     var properties = problem is not null ? null : DeclarationFacts.Compare(expected, found);
-                    bool passed = properties?.All(property => property.Result == "passed") == true;
-                    bool credit = passed && entry.Scope == Constant && found.IsUnmistakable && unit is { State: AssuranceUnitState.HumanPending } &&
+                    string result = ambiguous is not null ? "ambiguous" : properties is null ? "incomplete" : Win32PInvoke.Overall(properties);
+                    if (properties is not null && result == "incomplete")
+                        problem = "HAIRS cannot judge every difference.";
+                    bool credit = result == "passed" && entry.Scope == Constant && found.IsUnmistakable && unit is { State: AssuranceUnitState.HumanPending } &&
                         unit.Annotation?.Field("Security") is "None" or "Low" &&
                         unit.Annotation?.Field("IP") is "None" or "Low";
 
                     if (credit)
                         credits.Add((Results.Count, unit!));
 
-                    string result = ambiguous is not null ? "ambiguous" : properties is null ? "incomplete" : passed ? "passed" : "failed";
                     Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
                         sourceFingerprint, result, !credit, unit?.Line, problem, properties));
                 }

@@ -237,10 +237,11 @@ internal sealed partial class Win32PInvoke
         }
     }
 
-    private (string? Expected, string? Actual) CompareLayouts(MetadataImage native, string nativeType,
-        TypeSyntax managedType, LayoutProject? project, out string? problem)
+    // Returns why the layouts could not be compared, or null.
+    private string? CompareLayouts(MetadataImage native, string nativeType, TypeSyntax managedType,
+        LayoutProject? project, string name, out Property property)
     {
-        problem = project?.References.Problem;
+        string? problem = project?.References.Problem;
         // The importing project's platform determines the process ABI for
         // both sides, even when a reference uses a different build platform.
         int pointerSize = project?.References.Build.Platform?.ToUpperInvariant() switch
@@ -249,27 +250,48 @@ internal sealed partial class Win32PInvoke
             "X64" or "ARM64" => 8,
             _ => 0
         };
-        string? expected = native.FindType(nativeType) is { } definition
-            ? Layout(native, definition, pointerSize)?.Description : null;
+        Func<int, LayoutStorage?> expected = native.FindType(nativeType) is { } definition
+            ? size => Layout(native, definition, size) : static _ => null;
+        Func<int, LayoutStorage?> actual = static _ => null;
         SyntaxTree tree = managedType.SyntaxTree;
-        if (project is null || project.TreeFor(tree.FilePath) != tree)
-            return (expected, null);
-
-        ManagedLayout? managed = CompileLayout(project,
-            new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal), out problem);
-        string? actual = null;
-        if (managed?.Compilation.GetSemanticModel(tree).GetTypeInfo(managedType).Type is INamedTypeSymbol symbol)
+        if (project is not null && project.TreeFor(tree.FilePath) == tree)
         {
-            MetadataImage? owner = symbol.ContainingAssembly?.Name == managed.Name ? managed.Image
-                : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
-            if (owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
-                actual = Layout(owner, definitionInOwner, pointerSize)?.Description;
+            ManagedLayout? managed = CompileLayout(project,
+                new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal), out problem);
+            if (managed?.Compilation.GetSemanticModel(tree).GetTypeInfo(managedType).Type is INamedTypeSymbol symbol)
+            {
+                MetadataImage? owner = symbol.ContainingAssembly?.Name == managed.Name ? managed.Image
+                    : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
+                if (owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
+                    actual = size => Layout(owner, definitionInOwner, size);
+            }
+
+            if (expected(pointerSize) is null || actual(pointerSize) is null)
+                problem ??= $"The layout of {(actual(pointerSize) is null ? managedType.WithoutTrivia().ToString() : nativeType)} cannot be compared. " +
+                    "HAIRS reads only structs whose fields are numbers, pointers or such structs.";
         }
 
+        // Without a platform, the layouts have to agree for both pointer sizes.
+        string[] results = [.. (pointerSize == 0 ? new[] { 4, 8 } : [pointerSize]).Select(size => CompareStorage(expected(size), actual(size)))];
+        string result = results.Contains("failed") ? "failed" : results.Contains("incomplete") ? "incomplete" : "passed";
+        if (result == "incomplete")
+            problem ??= $"{managedType.WithoutTrivia()} covers the same bytes as {nativeType}, but with other fields.";
+        property = new Property(name, result, expected(pointerSize)?.Description, actual(pointerSize)?.Description);
+        return problem;
+    }
+
+    // Only the bytes count. A structure may write a number with the other sign, nest its fields in another
+    // way, or leave out an alternative of a union, as .NET's own NativeOverlapped does.
+    private static string CompareStorage(LayoutStorage? expected, LayoutStorage? actual)
+    {
         if (expected is null || actual is null)
-            problem ??= $"The layout of {(actual is null ? managedType.WithoutTrivia().ToString() : nativeType)} cannot be compared. " +
-                "HAIRS reads only structs whose fields are numbers, pointers or such structs.";
-        return (expected, actual);
+            return "incomplete";
+        if (expected.Size != actual.Size || expected.Alignment != actual.Alignment || !Bytes(expected).SetEquals(Bytes(actual)))
+            return "failed";
+        return actual.Fields.All(expected.Fields.Contains) ? "passed" : "incomplete";
+
+        static HashSet<long> Bytes(LayoutStorage storage) =>
+            [.. storage.Fields.SelectMany(field => Enumerable.Range(0, field.Size).Select(index => field.Offset + index))];
     }
 
     // Emit only captured sources from this project. Do not load the assembly, execute
@@ -373,9 +395,13 @@ internal sealed partial class Win32PInvoke
         : type.ContainingNamespace.IsGlobalNamespace ? type.MetadataName
         : type.ContainingNamespace.ToDisplayString() + "." + type.MetadataName;
 
-    // Comparing a recursive storage description checks the same ordering,
-    // packing, explicit offsets and declared sizes for both pointer widths.
-    private sealed record LayoutStorage(string Description, long Size, int Alignment);
+    // The description shows the ordering, packing, explicit offsets and declared sizes. The fields
+    // are the numbers and pointers in it, wherever they are nested, and are known for one pointer size.
+    private sealed record LayoutStorage(string Description, long Size, int Alignment, IReadOnlyList<LayoutField> Fields);
+
+    private enum LayoutKind { Integer, Pointer, Float }
+
+    private readonly record struct LayoutField(long Offset, int Size, LayoutKind Kind);
 
     private static LayoutStorage? Layout(MetadataImage image, TypeDefinition type, int pointerSize, int depth = 0)
     {
@@ -388,6 +414,7 @@ internal sealed partial class Win32PInvoke
         TypeLayout layout = type.GetLayout();
         int packing = layout.PackingSize == 0 ? 8 : layout.PackingSize;
         var fields = new List<string>();
+        var storages = new List<LayoutField>();
         long extent = 0;
         int alignment = 1;
         foreach (FieldDefinitionHandle handle in type.GetFields())
@@ -415,6 +442,7 @@ internal sealed partial class Win32PInvoke
 
             alignment = Math.Max(alignment, fieldAlignment);
             extent = Math.Max(extent, offset + storage.Size);
+            storages.AddRange(storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset }));
             fields.Add(explicitLayout || pointerSize != 0
                 ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);
         }
@@ -429,7 +457,7 @@ internal sealed partial class Win32PInvoke
             fields.Count == 1)
         {
             if (name == "Windows.Win32.Foundation.BOOL" && fields[0] == (pointerSize == 0 ? "i4" : "0:i4"))
-                return new("i4", 4, 4);
+                return new("i4", 4, 4, [new(0, 4, LayoutKind.Integer)]);
             if (name == "Windows.Win32.Foundation.HANDLE" &&
                 fields[0] == (pointerSize == 0 ? "pointer-sized" : "0:pointer-sized"))
                 return PointerStorage(pointerSize);
@@ -443,12 +471,13 @@ internal sealed partial class Win32PInvoke
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={packing}, size={layout.Size}{dimensions})[{string.Join(", ", fields)}]");
-        return new LayoutStorage(description, size, alignment);
+        return new LayoutStorage(description, size, alignment, storages);
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;
 
-    private static LayoutStorage PointerStorage(int pointerSize) => new("pointer-sized", pointerSize, Math.Max(1, pointerSize));
+    private static LayoutStorage PointerStorage(int pointerSize) =>
+        new("pointer-sized", pointerSize, Math.Max(1, pointerSize), [new(0, pointerSize, LayoutKind.Pointer)]);
 
     private static LayoutStorage? FieldStorage(MetadataImage image, ref BlobReader signature, int pointerSize, int depth)
     {
@@ -476,6 +505,7 @@ internal sealed partial class Win32PInvoke
             SignatureTypeCode.Int64 or SignatureTypeCode.UInt64 or SignatureTypeCode.Double => 8,
             _ => 0
         };
-        return size == 0 ? null : new LayoutStorage(Scalar(code)!, size, size);
+        return size == 0 ? null : new LayoutStorage(Scalar(code)!, size, size, [new(0, size,
+            code is SignatureTypeCode.Single or SignatureTypeCode.Double ? LayoutKind.Float : LayoutKind.Integer)]);
     }
 }

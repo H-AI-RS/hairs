@@ -132,8 +132,14 @@ public sealed class DeterministicVerificationTests
     [InlineData("internal protected const int Limit = 42;", "protected internal const int Limit = 42;", "passed")]
     [InlineData("public const int Limit = 42;", "const int Limit = 42;", "passed")]
     [InlineData("public const int Limit = 43;", "public const int Limit = 42;", "failed", "value", "42", "43")]
-    [InlineData("public const long Limit = 42;", "public const int Limit = 42;", "failed", "type", "int", "long")]
-    [InlineData("internal const int Limit = 42;", "public const int Limit = 42;", "failed", "accessibility", "public", "internal")]
+    [InlineData("public const long Limit = 42;", "public const int Limit = 42;", "incomplete", "type", "int", "long")]
+    [InlineData("public const long Limit = 43;", "public const int Limit = 42;", "failed", "value", "42", "43")]
+    [InlineData("public const int Limit = unchecked((int)0xC0000005);", "public const uint Limit = 0xC0000005;", "incomplete", "value", "3221225477", "-1073741819")]
+    [InlineData("public const long Limit = -1;", "public const uint Limit = 0xFFFFFFFE;", "failed", "value", "4294967294", "-1")]
+    [InlineData("public const int Limit = 'A';", "public const char Limit = 'A';", "incomplete", "value", "'A'", "65")]
+    [InlineData("public const string Limit = \"42\";", "public const int Limit = 42;", "failed", "value", "42", "\"42\"")]
+    [InlineData("public const decimal Limit = 1.0m;", "public const decimal Limit = 1.00m;", "incomplete", "value", "1.00", "1.0")]
+    [InlineData("internal const int Limit = 42;", "public const int Limit = 42;", "incomplete", "accessibility", "public", "internal")]
     [InlineData("public const int Limit = 42;", "public const int Other = 42;", "failed", "name", "Other", "Limit")]
     [InlineData("public const double Limit = 0.0;", "public const double Limit = -0.0;", "failed", "value", "-0", "0")]
     [InlineData("public const int Limit = Base + 1; private const int Base = 41;", "public const int Limit = 42;", "incomplete")]
@@ -148,8 +154,8 @@ public sealed class DeterministicVerificationTests
         Assert.Equal(result != "passed" || declaration.Contains("nuint"), evidence["humanReviewRequired"]!.GetValue<bool>());
         if (property is not null)
         {
-            JsonNode difference = Assert.Single(evidence["properties"]!.AsArray(), item => item!["result"]!.GetValue<string>() == "failed")!;
-            Assert.Equal((property, expected, actual), (difference["name"]!.GetValue<string>(),
+            JsonNode difference = Assert.Single(evidence["properties"]!.AsArray(), item => item!["name"]!.GetValue<string>() == property)!;
+            Assert.Equal((result, expected, actual), (difference["result"]!.GetValue<string>(),
                 difference["expected"]!.GetValue<string>(), difference["actual"]!.GetValue<string>()));
         }
     }
@@ -177,13 +183,29 @@ public sealed class DeterministicVerificationTests
     [InlineData("[DllImport(\"libm\", SetLastError = true)] internal static extern int close(int fd);", "failed", "library", "\"libc\"", "\"libm\"")]
     [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(long fd);", "failed", "parameter[0]", "int", "long")]
     [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(ref int fd);", "failed", "parameter[0]", "int", "ref int")]
-    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(int fd, int flags);", "failed", "parameter[1]", null, "int")]
-    [InlineData("[DllImport(\"libc\", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern int close(int fd);", "failed", "return", "int", "[MarshalAs(UnmanagedType.Bool)] int")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(int fd, int flags);", "failed", "parameterCount", "1", "2")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true, EntryPoint = \"open\")] internal static extern int close(int fd);", "failed", "entryPoint", "\"close\"", "\"open\"")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true, PreserveSig = false)] internal static extern int close(int fd);", "failed", "preserveSig", "true", "false")]
+    // What HAIRS cannot judge is no contradiction.
+    [InlineData("[DllImport(Library, SetLastError = true)] internal static extern int close(int fd);", "incomplete", "library", "\"libc\"", "Library")]
+    [InlineData("[DllImport(\"/lib/libc.so.6\", SetLastError = true)] internal static extern int close(int fd);", "incomplete", "library", "\"libc\"", "\"/lib/libc.so.6\"")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true, CallingConvention = CallingConvention.Cdecl)] internal static extern int close(int fd);", "incomplete", "callingConvention", "CallingConvention.Winapi", "CallingConvention.Cdecl")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true, ExactSpelling = true)] internal static extern int close(int fd);", "incomplete", "exactSpelling", "false", "true")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(uint fd);", "incomplete", "parameter[0]", "int", "uint")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] internal static extern int close(Descriptor fd);", "incomplete", "parameter[0]", "int", "Descriptor")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern int close(int fd);", "incomplete", "return.MarshalAs", null, "[MarshalAs(UnmanagedType.Bool)]")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true)] [System.Runtime.Versioning.SupportedOSPlatform(\"linux\")] internal static extern int close(int fd);", "incomplete", "attribute.System.Runtime.Versioning.SupportedOSPlatform", null, "[System.Runtime.Versioning.SupportedOSPlatform(\"linux\")]")]
     [InlineData("[LibraryImport(\"libc\", SetLastError = true)] internal static partial int close(int fd);", "incomplete")]
+    // The same types behind a pointer, and the spelling of each side.
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(uint* fd);", "incomplete", "parameter[0]", "ref int", "uint*", "[DllImport(\"libc\")] static extern int close(ref int fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(nint fd);", "incomplete", "parameter[0]", "byte[]", "nint", "[DllImport(\"libc\")] static extern int close(byte[] fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(long* fd);", "failed", "parameter[0]", "ref int", "long*", "[DllImport(\"libc\")] static extern int close(ref int fd);")]
+    [InlineData("[DllImport(\"user32\")] internal static extern int close(nint fd);", "incomplete", "entryPoint", "\"closeW\"", "\"close\"", "[DllImport(\"user32\")] static extern int closeW(nint fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern int close([MarshalAs(UnmanagedType.U1)] bool fd);", "failed", "parameter[0].MarshalAs", "[MarshalAs(UnmanagedType.Bool)]", "[MarshalAs(UnmanagedType.U1)]", "[DllImport(\"libc\")] static extern int close([MarshalAs(UnmanagedType.Bool)] bool fd);")]
     public void Native_declarations_are_compared_by_meaning(string declaration, string result,
-        string? property = null, string? expected = null, string? actual = null)
+        string? property = null, string? expected = null, string? actual = null,
+        string reference = "[DllImport(\"libc\", SetLastError = true)] internal static extern int close(int fd);")
     {
-        const string reference = "[DllImport(\"libc\", SetLastError = true)] internal static extern int close(int fd);";
         using var project = new TemporaryComponent();
         string source = "using System.Runtime.InteropServices;\n" + Constants(declaration).Replace("static class", "static partial class");
         string name = AssurancePlanning.Scanner.ScanFile(source, "Constants.cs").Units
@@ -194,8 +216,8 @@ public sealed class DeterministicVerificationTests
         Assert.True(evidence["humanReviewRequired"]!.GetValue<bool>());
         if (property is not null)
         {
-            JsonNode difference = Assert.Single(evidence["properties"]!.AsArray(), item => item!["result"]!.GetValue<string>() == "failed")!;
-            Assert.Equal((property, expected, actual), (difference["name"]!.GetValue<string>(),
+            JsonNode difference = Assert.Single(evidence["properties"]!.AsArray(), item => item!["name"]!.GetValue<string>() == property)!;
+            Assert.Equal((result, expected, actual), (difference["result"]!.GetValue<string>(),
                 difference["expected"]?.GetValue<string>(), difference["actual"]?.GetValue<string>()));
         }
     }
@@ -384,6 +406,28 @@ public sealed class DeterministicVerificationTests
         var result = project.Run("check", "--root", project.Root);
         Assert.Contains(expected, result.Output);
         Assert.DoesNotContain(value, result.Output, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_value_that_generated_code_joins_from_many_parts_can_be_compared()
+    {
+        using var project = new TemporaryComponent();
+        string parts = string.Join(" + ", Enumerable.Repeat("\"a\"", 20000));
+        JsonNode evidence = Single(Verify(project, Constants($"public const string Limit = {parts};"),
+            Constant($"public const string Limit = \"{new string('a', 20000)}\";")));
+        Assert.Equal("passed", evidence["result"]!.GetValue<string>());
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_difference_that_cannot_be_judged_is_listed_but_stops_nothing()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("internal const long Limit = 42;"), Constant("public const int Limit = 42;"), signed: true);
+        var result = project.Run("check", "--root", project.Root, "--release");
+        Assert.Equal(0, result.Exit);
+        Assert.Contains("    HAIRS cannot judge every difference.", result.Output);
+        Assert.Contains("    accessibility: incomplete (expected public, found internal)", result.Output);
+        Assert.Contains("    type: incomplete (expected int, found long)", result.Output);
     }
 
     [Fact(Timeout = 600000)]
