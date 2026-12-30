@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 
@@ -128,6 +129,18 @@ public sealed record AssuranceComponentConfig
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Reads the content of a configuration file, in any encoding that <see cref="File.ReadAllText(string)"/> accepts.
+    /// The check and the supply chain audit have to find the same policy in it.
+    /// </summary>
+    internal static AssuranceComponentConfig Read(byte[] content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+
+        using var reader = new StreamReader(new MemoryStream(content, writable: false));
+        return Parse(reader.ReadToEnd());
     }
 
     public static AssuranceComponentConfig Parse(string json)

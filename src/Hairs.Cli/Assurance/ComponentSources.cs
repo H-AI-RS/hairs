@@ -139,10 +139,23 @@ internal static class ComponentSources
         void Exclude(string relative, string reason, string? fullPath = null) =>
             excluded.TryAdd(relative, new ComponentExcludedFile(relative, reason, fullPath));
 
-        // The compiler reads what is behind a link. Outside the root, that differs between machines.
-        string? ExcludedLink(string relative, string path) =>
-            config?.ExclusionFor(relative) is not null && File.Exists(path) && IsLink(path) &&
-            File.ResolveLinkTarget(path, returnFinalTarget: true) is { } target && IsUnder(target.FullName, fullRoot) ? path : null;
+        // The compiler reads what is behind a link. Outside the root and in build output, that differs between machines.
+        string? ExcludedLink(string relative, string path)
+        {
+            if (config?.ExclusionFor(relative) is null)
+                return null;
+
+            try
+            {
+                return File.ResolveLinkTarget(path, returnFinalTarget: true) is { Exists: true } target && IsUnder(target.FullName, fullRoot) &&
+                    !Relative(fullRoot, target.FullName).Split('/').Any(part => BuildOutput.Contains(part, StringComparer.OrdinalIgnoreCase)) ? path : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Two links can lead to each other. The compiler cannot read such a file either.
+                return null;
+            }
+        }
 
         foreach ((ComponentProject project, _) in projects)
         {

@@ -180,6 +180,35 @@ public sealed class AssuranceGenerateCommandTests
         Assert.Equal(inside ? 1 : 0, Check(component).Exit);
     }
 
+    // Such a link leads nowhere, in a circle, or to what a build has made on this machine.
+    [Theory(Timeout = 600000)]
+    [InlineData("Missing.txt")]
+    [InlineData("Tables.g.cs")]
+    [InlineData("../obj/Tables.txt")]
+    public void An_Excluded_Link_Without_A_File_Behind_It_Stops_Nothing(string target)
+    {
+        using TemporaryComponent component = Component(Excluding);
+        component.Write("src/Probe/Counter.cs", Counter);
+        component.Folder("src/Probe/Generated");
+        try
+        {
+            File.CreateSymbolicLink(component.PathOf(Tables), target);
+        }
+        catch (Exception exception) when (OperatingSystem.IsWindows() && exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("Creating a link needs a privilege on Windows.");
+        }
+
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Assert.Equal((0, "Probe: no violations.\n"), Check(component));
+        Assert.Equal(0, component.Run("status", "--root", component.Root).Exit);
+        if (target.StartsWith("../obj/", StringComparison.Ordinal))
+        {
+            component.Write("src/Probe/obj/Tables.txt", "static class Tables { }\n");
+            Assert.Equal((0, "Probe: no violations.\n"), Check(component));
+        }
+    }
+
     [Fact(Timeout = 600000)]
     public void An_Excluded_File_That_Comes_Or_Goes_Is_Noticed()
     {

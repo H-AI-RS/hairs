@@ -418,9 +418,9 @@ internal sealed class DeterministicVerification
 
     internal static string LocalSnapshot(string root, string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || path.Contains('\\') || path.Contains(':') ||
+        if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl) || path.Contains('\\') || path.Contains(':') ||
             path.Split('/').Any(part => part is "" or "." or ".." || part.Equals(".git", StringComparison.OrdinalIgnoreCase)))
-            throw new ArgumentException("Expected a component-relative path with forward slashes.");
+            throw new ArgumentException("Expected a component-relative path with forward slashes and without control characters.");
 
         string full = root;
         foreach (string part in path.Split('/'))

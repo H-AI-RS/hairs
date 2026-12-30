@@ -255,7 +255,7 @@ internal static partial class AssuranceCommand
             if (!File.Exists(path))
                 throw new UsageException($"--config: '{path}' does not exist");
 
-            return Named(AssuranceComponentConfig.Parse(File.ReadAllText(path)), root);
+            return Named(AssuranceComponentConfig.Read(File.ReadAllBytes(path)), root);
         }
 
         return LoadConfig(root)

@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Hairs.Assurance;
 using Hairs.Storage;
 using Hairs.SupplyChain;
 using Xunit;
@@ -395,7 +396,7 @@ public sealed class SupplyChainTests
     public async Task An_Audit_Covers_Everything_A_Verification_Policy_Relies_On(string configuration, string component)
     {
         using var repository = new TemporaryComponent();
-        repository.Write(configuration, """{"schema":1,/* comments are allowed */"verificationPolicy":"policies/verification.json",}""");
+        repository.Write(configuration, """{"schema":1,/* comments are allowed */"projects":["Probe.csproj"],"verificationPolicy":"policies/verification.json",}""");
         repository.Write(component + "policies/verification.json", Policy);
         repository.Write(component + "references/limits.json", """{"schema":1,"entries":[{"file":"Limits.cs","declaration":"const int Limit = 1;"}]}""");
         repository.Write(component + "references/windows.json", WindowsCatalog);
@@ -434,7 +435,7 @@ public sealed class SupplyChainTests
     public async Task The_Short_Policy_Form_Is_Followed_And_No_File_Is_Listed_Twice()
     {
         using var repository = new TemporaryComponent();
-        repository.Write("hairs.config.json", """{"schema":1,"verificationPolicy":"vendor/verification.json"}""");
+        repository.Write("hairs.config.json", """{"schema":1,"projects":["Probe.csproj"],"verificationPolicy":"vendor/verification.json"}""");
         repository.Write("vendor/verification.json", """{"schema":1,"referenceFile":"reference.json","referenceFingerprint":"sha256:0"}""");
         repository.Write("reference.json", """{"schema":1,"entries":[{"win32":{"metadata":{"file":"vendor/verification.json"}}}]}""");
 
@@ -455,7 +456,7 @@ public sealed class SupplyChainTests
     public async Task Inputs_That_Cannot_Be_Followed_Do_Not_Stop_An_Audit(string configuration, string? policy)
     {
         using var repository = new TemporaryComponent();
-        repository.Write("hairs.config.json", configuration);
+        repository.Write("hairs.config.json", configuration.Replace("{\"", "{\"projects\":[\"Probe.csproj\"],\""));
         if (policy is not null)
             repository.Write("policy.json", policy);
         SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
@@ -498,8 +499,29 @@ public sealed class SupplyChainTests
     public async Task A_Policy_In_Another_Encoding_Does_Not_Stop_An_Audit()
     {
         using var repository = new TemporaryComponent();
-        repository.Write("hairs.config.json", """{"verificationPolicy":"policy.json"}""");
+        repository.Write("hairs.config.json", """{"projects":["Probe.csproj"],"verificationPolicy":"policy.json"}""");
         repository.WriteBytes("policy.json", Encoding.Latin1.GetBytes("""{"referenceFile":"prüfung.json"}"""));
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Equal(["hairs.config.json", "policy.json"], report.Assets.Select(asset => asset.Path));
+    }
+
+    // If only the check could read a configuration, nobody would notice a changed reference.
+    [Theory]
+    [InlineData("us-ascii", "policy.json")]
+    [InlineData("iso-8859-1", "policy.json")]
+    [InlineData("utf-8", "policy.json")]
+    [InlineData("utf-16", "policy.json")]
+    [InlineData("us-ascii", " policy.json")]
+    [InlineData("us-ascii", "\\tpolicy.json ")]
+    public async Task An_Audit_Reads_A_Configuration_As_The_Check_Does(string encoding, string policy)
+    {
+        using var repository = new TemporaryComponent();
+        Encoding format = Encoding.GetEncoding(encoding);
+        string json = $$"""{"projects":["Probe.csproj"],"verificationPolicy":"{{policy}}"} // geprüft""";
+        repository.WriteBytes("hairs.config.json", [.. format.GetPreamble(), .. format.GetBytes(json)]);
+        repository.Write("policy.json", "{}");
+
+        Assert.Equal("policy.json", AssuranceComponentConfig.Parse(System.IO.File.ReadAllText(repository.PathOf("hairs.config.json"))).VerificationPolicy);
         SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
         Assert.Equal(["hairs.config.json", "policy.json"], report.Assets.Select(asset => asset.Path));
     }

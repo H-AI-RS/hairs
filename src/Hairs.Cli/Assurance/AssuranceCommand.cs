@@ -331,11 +331,11 @@ internal static partial class AssuranceCommand
     {
         string path = Path.Combine(root, AssuranceComponentConfig.FileName);
         if (File.Exists(path))
-            return Named(AssuranceComponentConfig.Parse(File.ReadAllText(path)), root);
+            return Named(AssuranceComponentConfig.Read(File.ReadAllBytes(path)), root);
 
         string legacyPath = Path.Combine(root, "assurance.config.json");
         if (File.Exists(legacyPath))
-            return Named(AssuranceComponentConfig.Parse(File.ReadAllText(legacyPath)), root);
+            return Named(AssuranceComponentConfig.Read(File.ReadAllBytes(legacyPath)), root);
 
         return null;
     }
