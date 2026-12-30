@@ -126,7 +126,10 @@ public sealed class DeterministicVerificationTests
     [InlineData("public const nuint Limit = 0x400445a0;", "public const nuint Limit = 1074021792;", "passed")]
     [InlineData("public const string Limit = @\"a\\b\";", "public const string Limit = \"a\\\\b\";", "passed")]
     [InlineData("public const uint Limit = uint.MaxValue;", "public const uint Limit = 0xFFFFFFFF;", "passed")]
-    [InlineData("public const string Limit = @\"a\r\nb\";", "public const string Limit = \"a\\nb\";", "passed")]
+    [InlineData("public const string Limit = @\"a\r\nb\";", "public const string Limit = \"a\\nb\";", "incomplete")]
+    [InlineData("public const string Limit = @\"a\r\nb\";", "public const string Limit = \"a\\r\\nb\";", "incomplete")]
+    [InlineData("public const string Limit = @\"a\nb\";", "public const string Limit = \"a\\nb\";", "incomplete")]
+    [InlineData("public const string Limit = \"\"\"\r\n    a\r\n    \"\"\";", "public const string Limit = \"a\";", "passed")]
     [InlineData("public const string Limit = \"a\\r\\nb\";", "public const string Limit = \"a\\nb\";", "failed", "value", "\"a\\nb\"", "\"a\\r\\nb\"")]
     [InlineData("const int Limit = 42;", "private const int Limit = 42;", "passed")]
     [InlineData("internal protected const int Limit = 42;", "protected internal const int Limit = 42;", "passed")]
@@ -135,7 +138,12 @@ public sealed class DeterministicVerificationTests
     [InlineData("public const long Limit = 42;", "public const int Limit = 42;", "incomplete", "type", "int", "long")]
     [InlineData("public const long Limit = 43;", "public const int Limit = 42;", "failed", "value", "42", "43")]
     [InlineData("public const int Limit = unchecked((int)0xC0000005);", "public const uint Limit = 0xC0000005;", "incomplete", "value", "3221225477", "-1073741819")]
-    [InlineData("public const long Limit = -1;", "public const uint Limit = 0xFFFFFFFE;", "failed", "value", "4294967294", "-1")]
+    [InlineData("public const long Limit = -1;", "public const uint Limit = 0xFFFFFFFF;", "failed", "value", "4294967295", "-1")]
+    [InlineData("public const decimal Limit = 100m;", "public const int Limit = 256;", "failed", "value", "256", "100")]
+    [InlineData("public const double Limit = 10;", "public const int Limit = 16;", "failed", "value", "16", "10")]
+    [InlineData("public const decimal Limit = 1000.0m;", "public const int Limit = 1000;", "incomplete", "value", "1000", "1000.0")]
+    [InlineData("public const char Limit = '\\uFEFF';", "public const ushort Limit = 0xFEFF;", "incomplete", "value", "65279", "'\uFEFF'")]
+    [InlineData("public const sbyte Limit = -1;", "public const byte Limit = 255;", "incomplete", "value", "255", "-1")]
     [InlineData("public const int Limit = 'A';", "public const char Limit = 'A';", "incomplete", "value", "'A'", "65")]
     [InlineData("public const string Limit = \"42\";", "public const int Limit = 42;", "failed", "value", "42", "\"42\"")]
     [InlineData("public const decimal Limit = 1.0m;", "public const decimal Limit = 1.00m;", "incomplete", "value", "1.00", "1.0")]
@@ -164,6 +172,7 @@ public sealed class DeterministicVerificationTests
     [InlineData("#nullable enable", "passed")]
     [InlineData("#pragma warning disable CS1591", "passed")]
     [InlineData("#region Limits\n#endregion", "passed")]
+    [InlineData("#warning Check the limits", "passed")]
     [InlineData("#if DEBUG\n#endif", "incomplete")]
     [InlineData("#define DECLARATIONS", "incomplete")]
     public void Only_conditional_directives_keep_a_constant_from_being_compared(string directive, string result)
@@ -196,9 +205,17 @@ public sealed class DeterministicVerificationTests
     [InlineData("[DllImport(\"libc\", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern int close(int fd);", "incomplete", "return.MarshalAs", null, "[MarshalAs(UnmanagedType.Bool)]")]
     [InlineData("[DllImport(\"libc\", SetLastError = true)] [System.Runtime.Versioning.SupportedOSPlatform(\"linux\")] internal static extern int close(int fd);", "incomplete", "attribute.System.Runtime.Versioning.SupportedOSPlatform", null, "[System.Runtime.Versioning.SupportedOSPlatform(\"linux\")]")]
     [InlineData("[LibraryImport(\"libc\", SetLastError = true)] internal static partial int close(int fd);", "incomplete")]
+    [InlineData("[DllImport(\"libc\", SetLastError = true, CharSet = CharSet.Unicode)] internal static extern int close(int fd);", "incomplete", "charSet", "CharSet.Ansi", "CharSet.Unicode")]
+    [InlineData("[DllImport(\"libc\", CharSet = CharSet.Unicode)] internal static extern int close(string fd);", "failed", "charSet", "CharSet.Ansi", "CharSet.Unicode", "[DllImport(\"libc\")] static extern int close(string fd);")]
+    [InlineData("[DllImport(\"libc\", CharSet = CharSet.Unicode)] internal static extern unsafe int close(char* fd);", "incomplete", "charSet", "CharSet.Ansi", "CharSet.Unicode", "[DllImport(\"libc\")] static extern int close(char* fd);")]
     // The same types behind a pointer, and the spelling of each side.
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(uint* fd);", "incomplete", "parameter[0]", "ref int", "uint*", "[DllImport(\"libc\")] static extern int close(ref int fd);")]
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(nint fd);", "incomplete", "parameter[0]", "byte[]", "nint", "[DllImport(\"libc\")] static extern int close(byte[] fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(out nint fd);", "incomplete", "parameter[0]", "byte**", "out nint", "[DllImport(\"libc\")] static extern int close(byte** fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(string[] fd);", "incomplete", "parameter[0]", "byte**", "string[]", "[DllImport(\"libc\")] static extern int close(byte** fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(out int fd);", "failed", "parameter[0]", "byte**", "out int", "[DllImport(\"libc\")] static extern int close(byte** fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(bool* fd);", "incomplete", "parameter[0]", "byte*", "bool*", "[DllImport(\"libc\")] static extern int close(byte* fd);")]
+    [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(int* fd);", "failed", "parameter[0]", "bool*", "int*", "[DllImport(\"libc\")] static extern int close(bool* fd);")]
     [InlineData("[DllImport(\"libc\")] internal static extern unsafe int close(long* fd);", "failed", "parameter[0]", "ref int", "long*", "[DllImport(\"libc\")] static extern int close(ref int fd);")]
     [InlineData("[DllImport(\"user32\")] internal static extern int close(nint fd);", "incomplete", "entryPoint", "\"closeW\"", "\"close\"", "[DllImport(\"user32\")] static extern int closeW(nint fd);")]
     [InlineData("[DllImport(\"libc\")] internal static extern int close([MarshalAs(UnmanagedType.U1)] bool fd);", "failed", "parameter[0].MarshalAs", "[MarshalAs(UnmanagedType.Bool)]", "[MarshalAs(UnmanagedType.U1)]", "[DllImport(\"libc\")] static extern int close([MarshalAs(UnmanagedType.Bool)] bool fd);")]
@@ -361,9 +378,11 @@ public sealed class DeterministicVerificationTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("public const int Limit = Base + 1; private const int Base = 41;", "Probe.Constants.Limit", "The value 'Base + 1' is made of more than literals and built-in types.")]
+    [InlineData("public const int Limit = Base + 1; private const int Base = 41;", "Probe.Constants.Limit", "The value uses 'Base'. Only literals, operators and built-in types can be compared.")]
     [InlineData("[System.Obsolete] public const int Limit = 42;", "Probe.Constants.Limit", "A constant with an attribute cannot be compared.")]
-    [InlineData("public const int Limit = 42;\n#if DEBUG\n#endif", "Probe.Constants.Limit", "The file uses conditional compilation.")]
+    [InlineData("public const System.Int32 Limit = 42;", "Probe.Constants.Limit", "The type 'System.Int32' is not written as a C# keyword.")]
+    [InlineData("public const int Limit = \"a\";", "Probe.Constants.Limit", "The value is not a constant of type 'int'.")]
+    [InlineData("public const int Limit = 42;\n#if DEBUG\n#endif", "Probe.Constants.Limit", "The file has a directive such as #if, which can change the code.")]
     [InlineData("public const int Limit = 42;", "Probe.Constants.Other", "The file has no declaration with this name.")]
     [InlineData("public const int Limit = 42;", "Probe.Constants.Limit", "The file is not covered or cannot be read.", "Uncovered.cs")]
     public void An_incomplete_check_says_why(string declaration, string subject, string reason, string file = "Constants.cs")
@@ -408,14 +427,48 @@ public sealed class DeterministicVerificationTests
         Assert.DoesNotContain(value, result.Output, StringComparison.Ordinal);
     }
 
-    [Fact(Timeout = 600000)]
-    public void A_value_that_generated_code_joins_from_many_parts_can_be_compared()
+    [Theory(Timeout = 600000)]
+    [InlineData("", "passed", null)]
+    [InlineData(" + Other", "incomplete", "The value uses 'Other'. Only literals, operators and built-in types can be compared.")]
+    public void A_value_that_generated_code_joins_from_many_parts_can_be_read(string more, string result, string? problem)
     {
         using var project = new TemporaryComponent();
         string parts = string.Join(" + ", Enumerable.Repeat("\"a\"", 20000));
-        JsonNode evidence = Single(Verify(project, Constants($"public const string Limit = {parts};"),
+        JsonNode evidence = Single(Verify(project, Constants($"public const string Limit = {parts}{more};"),
             Constant($"public const string Limit = \"{new string('a', 20000)}\";")));
-        Assert.Equal("passed", evidence["result"]!.GetValue<string>());
+        Assert.Equal((result, problem), (evidence["result"]!.GetValue<string>(), evidence["problem"]?.GetValue<string>()));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_difference_in_a_long_value_is_shown()
+    {
+        using var project = new TemporaryComponent();
+        string same = new('a', 500), rest = new('c', 500);
+        Verify(project, Constants($"public const string Limit = \"{same}1{rest}\";"), Constant($"public const string Limit = \"{same}2{rest}\";"));
+        string violation = project.Run("check", "--root", project.Root).Output.Split('\n').Single(line => line.StartsWith("::error", StringComparison.Ordinal));
+        Assert.Matches("value is \\.\\.\\.a+1c+\\.\\.\\., and the reference says \\.\\.\\.a+2c+\\.\\.\\.", violation);
+        Assert.True(violation.Length < 700, violation);
+    }
+
+    // A CI server reads a line that starts with "::" as a command, so nothing from a file may start one.
+    [Theory(Timeout = 600000)]
+    [InlineData("public const string Limit = $@\"\n::stop-commands::x\n\";")]
+    [InlineData("public const string Limit = Other + @\"\n::stop-commands::x\n\";")]
+    [InlineData("public const string Limit = \"\\n::stop-commands::x\\n\";")]
+    public void Text_from_a_file_never_starts_a_line_of_its_own(string declaration)
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants(declaration), Constant("public const string Limit = \"a\";"));
+        JsonObject catalog = JsonNode.Parse(project.Read("reference.json"))!.AsObject();
+        Assert.DoesNotContain(Lines(), line => line.StartsWith("::stop", StringComparison.Ordinal));
+
+        // An unapproved catalog, whose name and version are printed as well.
+        catalog["reference"] = "a\n::stop-commands::x\n";
+        catalog["version"] = "\u001b[2J";
+        project.Write("reference.json", catalog.ToJsonString());
+        Assert.DoesNotContain(Lines(), line => line.StartsWith("::stop", StringComparison.Ordinal) || line.Contains('\u001b'));
+
+        string[] Lines() => project.Run("check", "--root", project.Root).Output.Split('\n');
     }
 
     [Fact(Timeout = 600000)]
@@ -506,7 +559,7 @@ public sealed class DeterministicVerificationTests
         Assert.Contains("  Matches: accessibility, type, name", shown[2]);
         Assert.Contains("  value: failed (expected 42, found 43)", shown[2]);
         Assert.Contains("Reference check: incomplete (Test specification 1, §3)", shown[3]);
-        Assert.Contains("  The value 'Right + 1' is made of more than literals and built-in types.", shown[3]);
+        Assert.Contains("  The value uses 'Right'. Only literals, operators and built-in types can be compared.", shown[3]);
         Assert.Contains("Reference check: none, because no catalog has an entry for this constant.", shown[4]);
         Assert.Contains("Reference check: none, because no catalog has an entry for this import.", shown[5]);
     }

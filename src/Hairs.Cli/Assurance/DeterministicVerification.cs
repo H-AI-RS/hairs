@@ -149,18 +149,31 @@ internal sealed class DeterministicVerification
         }
     }
 
-    private static string Difference(Win32PInvoke.Property property) => (property.Expected, property.Actual) switch
+    private static string Difference(Win32PInvoke.Property property)
     {
-        (null, { } actual) => $"{property.Name} is {Short(actual)}, and the reference has none",
-        ({ } expected, null) => $"{property.Name} is missing, and the reference says {Short(expected)}",
-        var (expected, actual) => $"{property.Name} is {Short(actual!)}, and the reference says {Short(expected!)}",
-    };
+        string expected = property.Expected ?? "nothing", actual = property.Actual ?? "nothing";
+        int start = 0;
+        if (Math.Max(expected.Length, actual.Length) > Shown)
+        {
+            // Show the place where two long values part, with a little of what comes before.
+            int first = expected.Zip(actual).TakeWhile(pair => pair.First == pair.Second).Count();
+            start = Math.Max(0, first - Shown / 4);
+        }
 
-    private static string Short(string value) => Visible(value.Length <= 200 ? value : value[..200] + "...");
+        return $"{property.Name} is {Part(actual)}, and the reference says {Part(expected)}";
 
-    /// <summary>The text in ASCII, because two different letters, or a letter and its accent, can look the same.</summary>
+        string Part(string value) => Visible((start == 0 ? "" : "...") + value[Math.Min(start, value.Length)..Math.Min(start + Shown, value.Length)] +
+            (value.Length > start + Shown ? "..." : ""));
+    }
+
+    private const int Shown = 200;
+
+    /// <summary>
+    /// The text in printable ASCII, because two different letters, or a letter and its accent, can look the same,
+    /// and a line break would start a line of its own.
+    /// </summary>
     internal static string Visible(string value) =>
-        string.Concat(value.Select(character => character < 0x7F ? character.ToString() : $"\\u{(int)character:X4}"));
+        string.Concat(value.Select(character => character is >= ' ' and < (char)0x7F ? character.ToString() : $"\\u{(int)character:X4}"));
 
     private static string? Unusable(Policy policy, Pin[] pins) =>
         policy.Schema != 1 ? "Its schema must be 1."
@@ -238,7 +251,7 @@ internal sealed class DeterministicVerification
                 .OfType<MemberDeclarationSyntax>()
                 .ToLookup(node => tree.GetLineSpan(node.Span).StartLinePosition);
             string? unusable = tree is null ? Uncovered
-                : file!.Scan.Directives.Any(directive => !IsHarmless(directive.Text)) ? "The file uses conditional compilation."
+                : file!.Scan.Directives.Any(directive => !IsHarmless(directive.Text)) ? "The file has a directive such as #if, which can change the code."
                 : tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error) ? "The file does not parse."
                 : null;
             string? sourceFingerprint = file is null ? null : Fingerprint(Encoding.UTF8.GetBytes(file.Source.Text));
@@ -329,7 +342,7 @@ internal sealed class DeterministicVerification
 
     // These directives neither select code nor change what a declaration means.
     private static bool IsHarmless(string directive) =>
-        directive.TrimStart('#', ' ', '\t').Split(' ', '\t')[0] is "nullable" or "pragma" or "region" or "endregion" or "line";
+        directive.TrimStart('#', ' ', '\t').Split(' ', '\t')[0] is "nullable" or "pragma" or "region" or "endregion" or "line" or "warning";
 
     private static bool Valid(Entry? entry) =>
         entry is not null &&

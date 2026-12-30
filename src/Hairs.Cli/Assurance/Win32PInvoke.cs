@@ -541,7 +541,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         if (!AttributeName(attribute, "DllImport"))
             return Unsupported($"DllImport has to be written as {Interop}DllImport.", out problem);
         if (attributes.FirstOrDefault(candidate => candidate != attribute) is { } other)
-            return Unsupported($"The attribute '{other.Name.WithoutTrivia()}' cannot be compared yet.", out problem);
+            return Unsupported($"The attribute {DeclarationFacts.Quote(other.Name)} cannot be compared yet.", out problem);
         if (attribute.ArgumentList?.Arguments is not { Count: > 0 } arguments ||
             arguments[0] is not { NameEquals: null, NameColon: null } ||
             arguments[0].Expression is not LiteralExpressionSyntax library || !library.IsKind(SyntaxKind.StringLiteralExpression))
@@ -577,13 +577,13 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 case ("PreserveSig", var value) when value.IsKind(SyntaxKind.TrueLiteralExpression):
                     break;
                 default:
-                    return Unsupported($"The DllImport argument '{argument.WithoutTrivia()}' cannot be compared yet.", out problem);
+                    return Unsupported($"The DllImport argument {DeclarationFacts.Quote(argument)} cannot be compared yet.", out problem);
             }
         }
 
         var returns = method.AttributeLists.Where(list => list.Target?.Identifier.ValueText == "return");
         if (method.AttributeLists.FirstOrDefault(list => list.Target is not null && list.Target.Identifier.ValueText != "return") is { } target)
-            return Unsupported($"The attribute '{target.WithoutTrivia()}' cannot be compared yet.", out problem);
+            return Unsupported($"The attribute {DeclarationFacts.Quote(target)} cannot be compared yet.", out problem);
 
         problem = null;
         return new ManagedImport(library.Token.ValueText, entryPoint, exactSpelling, convention, lastError,

@@ -5,6 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -28,11 +30,12 @@ internal sealed class DeclarationFacts
     private DeclarationFacts(string? problem) => Problem = problem;
 
     /// <param name="Text">What the declaration says, in one spelling.</param>
-    /// <param name="Meaning">
-    /// What has to differ for a contradiction. Null if a difference cannot be judged here, for example because
-    /// the text is a name that other code defines, or because it is not a fact that a reference can settle.
+    /// <param name="Meanings">
+    /// What has to differ for a contradiction. Several if the text can stand for more than one thing. None if a
+    /// difference cannot be judged here, for example because the text is a name that other code defines, or
+    /// because it is not a fact that a reference can settle.
     /// </param>
-    private readonly record struct Fact(string Text, string? Meaning);
+    private readonly record struct Fact(string Text, params string[] Meanings);
 
     /// <summary>Why the declaration cannot be compared, or null.</summary>
     internal string? Problem { get; }
@@ -66,7 +69,7 @@ internal sealed class DeclarationFacts
                 Fact? wanted = expected.facts.TryGetValue(name, out Fact stated) ? stated : null;
                 Fact? found = actual.facts.TryGetValue(name, out stated) ? stated : null;
                 return new Win32PInvoke.Property(name, wanted?.Text == found?.Text ? "passed"
-                    : Contradict(name, wanted?.Meaning, found?.Meaning) ? "failed" : "incomplete", wanted?.Text, found?.Text);
+                    : Contradict(name, wanted, found) ? "failed" : "incomplete", wanted?.Text, found?.Text);
             })];
 
     /// <summary>Reads a constant or, with <paramref name="import"/>, a <c>DllImport</c> method.</summary>
@@ -87,26 +90,27 @@ internal sealed class DeclarationFacts
         if (field.AttributeLists.Count != 0)
             return new("A constant with an attribute cannot be compared.");
         if (!IsBuiltIn(declaration.Type))
-            return new($"The type '{Plain(declaration.Type)}' is not built into C#.");
-        if (!value.DescendantNodesAndSelf().All(IsSelfContained))
-            return new($"The value '{Plain(value)}' is made of more than literals and built-in types.");
+            return new($"The type {Quote(declaration.Type)} is not written as a C# keyword.");
+        if (value.DescendantNodesAndSelf().FirstOrDefault(part => !IsSelfContained(part)) is { } other)
+            return new($"The value uses {Quote(other)}. Only literals, operators and built-in types can be compared.");
 
-        // Only the tokens count. Comments and directives around them change nothing, and a line
-        // break inside a string is what the checkout made of it.
-        string text = string.Join(' ', field.DescendantTokens().Select(token => token.Text.Replace("\r\n", "\n", StringComparison.Ordinal)));
+        // Only the tokens count. Comments and directives around them change nothing.
+        string text = string.Join(' ', field.DescendantTokens().Select(token => token.Text));
         SyntaxTree tree = CSharpSyntaxTree.ParseText($"class Constant {{ {text} }}", new CSharpParseOptions(LanguageVersion.Latest));
         SemanticModel model = Isolated.AddSyntaxTrees(tree).GetSemanticModel(tree);
         if (model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single())
             is not IFieldSymbol { HasConstantValue: true } constant)
-            return new($"The value '{Plain(value)}' is not a constant of type '{Plain(declaration.Type)}'.");
+            return new($"The value is not a constant of type {Quote(declaration.Type)}.");
+        // The same commit has other line endings on another machine, and the compiler takes them as they are.
+        if (!statedOnly && constant.ConstantValue is string lines && lines.AsSpan().ContainsAny('\r', '\n') &&
+            field.DescendantTokens().Any(token => token.Text.AsSpan().ContainsAny('\r', '\n')))
+            return new("The value contains a line break of the file, which Git can change on checkout.");
 
         var read = new DeclarationFacts(null) { IsUnmistakable = !declaration.DescendantNodes().Any(IsRedefinable) };
         read.AddAccessibility(field, statedOnly);
-        read.Add("type", constant.Type.ToDisplayString(), null);
-        read.Add("name", constant.Name);
-        string shown = Primitive(constant.ConstantValue);
-        read.Add("value", shown, Number(constant.ConstantValue) ??
-            (constant.ConstantValue is decimal number ? number.ToString("G29", CultureInfo.InvariantCulture) : shown));
+        read.Add("type", new(constant.Type.ToDisplayString()));
+        read.Add("name", new(constant.Name, constant.Name));
+        read.Add("value", Constant(constant.ConstantValue));
         return read;
     }
 
@@ -124,10 +128,10 @@ internal sealed class DeclarationFacts
         // What a declaration leaves out has a fixed meaning, so stating it changes nothing.
         var options = new SortedDictionary<string, Fact>(StringComparer.Ordinal)
         {
-            ["CallingConvention"] = new("CallingConvention.Winapi", null),
+            ["CallingConvention"] = new("CallingConvention.Winapi"),
             ["CharSet"] = new("CharSet.Ansi", "CharSet.Ansi"),
             ["EntryPoint"] = new(Primitive(method.Identifier.ValueText), method.Identifier.ValueText),
-            ["ExactSpelling"] = new("false", null),
+            ["ExactSpelling"] = new("false"),
             ["PreserveSig"] = new("true", "true"),
             ["SetLastError"] = new("false", "false"),
         };
@@ -141,25 +145,29 @@ internal sealed class DeclarationFacts
             {
                 (_, var none) when Plain(none) == "CharSet.None" => options["CharSet"],
                 // Without exact spelling a runtime also tries other names, and an ordinal is no name.
-                ("ExactSpelling", _) => stated with { Meaning = null },
-                ("EntryPoint", LiteralExpressionSyntax name) => stated with { Meaning = name.Token.ValueText.StartsWith('#') ? null : name.Token.ValueText },
+                ("ExactSpelling", _) => new(stated.Text),
+                ("EntryPoint", LiteralExpressionSyntax name) => name.Token.ValueText.StartsWith('#') ? new(stated.Text) : new(stated.Text, name.Token.ValueText),
                 _ => stated,
             };
         }
 
+        // Without text that .NET converts, the character set only decides which name it looks for first.
+        if (!method.ParameterList.Parameters.Select(parameter => parameter.Type).Append(method.ReturnType)
+            .Any(type => type is not null && Text.IsMatch(Plain(type))))
+            options["CharSet"] = new(options["CharSet"].Text);
+
         var read = new DeclarationFacts(null);
         read.AddAccessibility(method, statedOnly);
-        read.Add("library", Value(library.Expression) with
-        {
-            Meaning = library.Expression is LiteralExpressionSyntax { Token.Value: string file } ? LibraryName(file) : null,
-        });
+        read.Add("library", library.Expression is LiteralExpressionSyntax { Token.Value: string file }
+            ? new(Primitive(file), LibraryName(file)) : Value(library.Expression));
         foreach (var (option, fact) in options)
             read.Add(char.ToLowerInvariant(option[0]) + option[1..], fact);
         read.AddAttributes("attribute", attributes.Where(group => group.Key != "DllImport").SelectMany(group => group));
 
         read.AddSlot("return", method.AttributeLists.Where(list => list.Target?.Identifier.ValueText == "return"), default, method.ReturnType);
         var parameters = method.ParameterList.Parameters;
-        read.Add("parameterCount", FormattableString.Invariant($"{parameters.Count}"));
+        string count = FormattableString.Invariant($"{parameters.Count}");
+        read.Add("parameterCount", new(count, count));
         for (int index = 0; index < parameters.Count; index++)
         {
             read.AddSlot(FormattableString.Invariant($"parameter[{index}]"),
@@ -168,10 +176,6 @@ internal sealed class DeclarationFacts
 
         return read;
     }
-
-    private void Add(string name, string text) => Add(name, text, text);
-
-    private void Add(string name, string text, string? meaning) => Add(name, new Fact(text, meaning));
 
     private void Add(string name, Fact fact) => facts.Add(name, fact);
 
@@ -182,9 +186,9 @@ internal sealed class DeclarationFacts
             SyntaxKind.InternalKeyword or SyntaxKind.ProtectedKeyword or SyntaxKind.PrivateKeyword)
             .Select(modifier => modifier.Text).Order(StringComparer.Ordinal)];
         if (stated.Length != 0)
-            Add("accessibility", string.Join(' ', stated), null);
+            Add("accessibility", new(string.Join(' ', stated)));
         else if (!statedOnly)
-            Add("accessibility", node.Parent is InterfaceDeclarationSyntax ? "public" : "private", null);
+            Add("accessibility", new(node.Parent is InterfaceDeclarationSyntax ? "public" : "private"));
     }
 
     private void AddAttributes(string slot, IEnumerable<AttributeSyntax> attributes)
@@ -193,7 +197,7 @@ internal sealed class DeclarationFacts
         {
             Fact[] read = [.. group.Select(Attribute).OrderBy(fact => fact.Text, StringComparer.Ordinal)];
             string text = string.Join(' ', read.Select(fact => fact.Text));
-            Add($"{slot}.{group.Key}", text, read.All(fact => fact.Meaning is not null) ? text : null);
+            Add($"{slot}.{group.Key}", read.All(fact => fact.Meanings.Length != 0) ? new(text, text) : new(text));
         }
     }
 
@@ -202,39 +206,53 @@ internal sealed class DeclarationFacts
     {
         AttributeSyntax[] attributes = [.. lists.SelectMany(list => list.Attributes)];
         string plain = type is null ? "" : Plain(type);
-        string? meaning = attributes.Any(attribute => AttributeName(attribute) == "MarshalAs") ? null : Storage(plain);
+        string? storage = attributes.Any(attribute => AttributeName(attribute) == "MarshalAs") ? null : Storage(plain);
         if (modifiers.Any(modifier => modifier.Kind() is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword))
-            meaning = meaning is null ? "pointer" : "pointer to " + meaning;
-        Add(name, string.Join(' ', modifiers.Select(modifier => modifier.Text).Append(plain)), meaning);
+            storage = "*" + storage;
+        string text = string.Join(' ', modifiers.Select(modifier => modifier.Text).Append(plain));
+        Add(name, storage is null ? new(text) : new(text, storage));
         AddAttributes(name, attributes);
     }
 
-    // The same bytes in the same place, whatever their sign. A pointer without a known target equals any other.
+    // The size of a value, whatever its sign, or a star and what the pointer leads to. Nothing behind the
+    // star means that the target is unknown. Null if the type itself is.
     private static string? Storage(string type) => type switch
     {
-        "sbyte" or "byte" => "1 byte",
-        "short" or "ushort" => "2 bytes",
-        "int" or "uint" or "bool" => "4 bytes",
-        "long" or "ulong" => "8 bytes",
+        "sbyte" or "byte" => "1",
+        "short" or "ushort" => "2",
+        "int" or "uint" or "bool" => "4",
+        "long" or "ulong" => "8",
         "void" or "float" or "double" => type,
-        "nint" or "nuint" or "string" or "void*" => "pointer",
-        "char*" => "pointer to 2 bytes",
-        _ when type.StartsWith("delegate*", StringComparison.Ordinal) => "pointer",
-        _ when type.EndsWith('*') => Storage(type[..^1]) is { } target ? "pointer to " + target : "pointer",
-        _ when type.EndsWith("[]", StringComparison.Ordinal) => Storage(type[..^2]) is { } element ? "pointer to " + element : "pointer",
+        "nint" or "nuint" or "string" or "void*" => "*",
+        // .NET converts a bool that it passes itself to four bytes, but not one behind a raw pointer.
+        "bool*" => "*1",
+        "char*" => "*2",
+        _ when type.StartsWith("delegate*", StringComparison.Ordinal) => "*",
+        _ when type.EndsWith('*') => "*" + Storage(type[..^1]),
+        _ when type.EndsWith("[]", StringComparison.Ordinal) => "*" + Storage(type[..^2]),
         _ => null,
     };
 
-    private static bool Contradict(string name, string? expected, string? actual)
+    private static bool Contradict(string name, Fact? expected, Fact? actual) =>
+        expected is { Meanings: { Length: > 0 } wanted } && actual is { Meanings: { Length: > 0 } found } &&
+        !wanted.Any(one => found.Any(other => Agree(name, one, other)));
+
+    private static bool Agree(string name, string expected, string actual)
     {
-        if (expected is null || actual is null || expected == actual)
-            return false;
-        if (expected == "pointer" && actual.StartsWith("pointer", StringComparison.Ordinal) ||
-            actual == "pointer" && expected.StartsWith("pointer", StringComparison.Ordinal))
-            return false;
+        if (expected == actual)
+            return true;
 
         // Windows has many functions twice, for example MessageBoxA and MessageBoxW, and .NET can add the letter.
-        return name != "entryPoint" || !(IsVariant(expected, actual) || IsVariant(actual, expected));
+        if (name == "entryPoint")
+            return IsVariant(expected, actual) || IsVariant(actual, expected);
+        if (name != "return" && !name.StartsWith("parameter[", StringComparison.Ordinal))
+            return false;
+
+        // Follow both pointers as long as there are two. An unknown target can be the same as any other.
+        int stars = 0;
+        while (stars < expected.Length && stars < actual.Length && expected[stars] == '*' && actual[stars] == '*')
+            stars++;
+        return stars != 0 && (stars == expected.Length || stars == actual.Length);
 
         static bool IsVariant(string name, string other) => other == name + "A" || other == name + "W";
     }
@@ -265,7 +283,7 @@ internal sealed class DeclarationFacts
                 .OrderBy(fact => fact.Text, StringComparer.Ordinal)];
         string text = stated.Length == 0 ? $"[{AttributeName(attribute)}]"
             : $"[{AttributeName(attribute)}({string.Join(", ", stated.Select(fact => fact.Text))})]";
-        return new(text, stated.All(fact => fact.Meaning is not null) ? text : null);
+        return stated.All(fact => fact.Meanings.Length != 0) ? new(text, text) : new(text);
     }
 
     internal static string AttributeName(AttributeSyntax attribute)
@@ -289,34 +307,62 @@ internal sealed class DeclarationFacts
             return new(Primitive(literal.Token.Value), Primitive(literal.Token.Value));
 
         string text = Plain(expression);
-        return new(text, InteropMember.IsMatch(text) ? text : null);
+        return InteropMember.IsMatch(text) ? new(text, text) : new(text);
     }
 
     private static string Primitive(object? value) =>
         value is null ? "null" : SymbolDisplay.FormatPrimitive(value, quoteStrings: true, useHexadecimalNumbers: false) ?? "null";
 
-    // The bytes of an integer: -1 is the same as an int and as a long, and equals 4294967295 as a uint.
-    private static string? Number(object? value) => value switch
+    // A number means the same in every type. A negative integer can also stand for its bytes: as an int,
+    // -1073741819 is what C# makes of 0xC0000005.
+    private static Fact Constant(object? value)
     {
-        sbyte number => unchecked((ulong)number),
-        short number => unchecked((ulong)number),
-        int number => unchecked((ulong)number),
-        long number => unchecked((ulong)number),
-        // The other types of the same size, as if they had a sign.
-        byte number => unchecked((ulong)(sbyte)number),
-        ushort number => unchecked((ulong)(short)number),
-        uint number => unchecked((ulong)(int)number),
-        ulong number => number,
-        char number => number,
-        _ => (ulong?)null,
-    } is { } bytes ? FormattableString.Invariant($"{bytes:x}") : null;
+        string text = Primitive(value);
+        BigInteger? whole = value switch
+        {
+            sbyte or short or int or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+            byte or ushort or uint or ulong => Convert.ToUInt64(value, CultureInfo.InvariantCulture),
+            char character => character,
+            decimal number when decimal.IsInteger(number) => (BigInteger)number,
+            float number when float.IsInteger(number) && !IsNegativeZero(number) => (BigInteger)number,
+            double number when double.IsInteger(number) && !IsNegativeZero(number) => (BigInteger)number,
+            _ => null,
+        };
+        if (whole is not { } integer)
+            return new(text, value is decimal fraction ? fraction.ToString("G29", CultureInfo.InvariantCulture) : text);
 
-    // The same type or enum member, whether its name is qualified, short or a C# keyword.
+        int bits = value switch { sbyte => 8, short => 16, int => 32, long => 64, _ => 0 };
+        string digits = integer.ToString(CultureInfo.InvariantCulture);
+        return bits == 0 || integer.Sign >= 0 ? new(text, digits)
+            : new(text, digits, (integer + (BigInteger.One << bits)).ToString(CultureInfo.InvariantCulture));
+
+        static bool IsNegativeZero(double number) => number == 0 && double.IsNegative(number);
+    }
+
+    /// <summary>The source of a node for a message: on one line, and not longer than needed to find it.</summary>
+    internal static string Quote(SyntaxNode node)
+    {
+        const int limit = 80;
+        string text = string.Join(' ', node.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return text.Length <= limit ? $"'{text}'" : $"'{text[..limit]}...'";
+    }
+
+    // The same type or enum member, whether its name is qualified, short or a C# keyword. The tokens are joined
+    // here, because Roslyn's own formatting needs a deep call stack for a long expression.
     private static string Plain(SyntaxNode node)
     {
-        string text = node.WithoutTrivia().NormalizeWhitespace().ToFullString().Replace("global::", "", StringComparison.Ordinal);
-        text = text.Replace("System.Runtime.InteropServices.", "", StringComparison.Ordinal);
+        var joined = new StringBuilder();
+        foreach (string token in node.DescendantTokens().Select(token => token.Text).Where(token => token.Length != 0))
+        {
+            if (joined.Length != 0 && IsWord(token[0]) && (IsWord(joined[^1]) || joined[^1] is ',' or '*'))
+                joined.Append(' ');
+            joined.Append(token);
+        }
+
+        string text = joined.Replace("global::", "").Replace("System.Runtime.InteropServices.", "").ToString();
         return FrameworkType.Replace(text, match => Keywords[match.Groups["name"].Value]);
+
+        static bool IsWord(char character) => char.IsLetterOrDigit(character) || character == '_';
     }
 
     private static readonly Dictionary<string, string> Keywords = new(StringComparer.Ordinal)
@@ -328,6 +374,8 @@ internal sealed class DeclarationFacts
 
     private static readonly Regex FrameworkType = new(
         $@"(?<![\w.])(?:System\.)?(?<name>{string.Join('|', Keywords.Keys)})\b", RegexOptions.CultureInvariant);
+
+    private static readonly Regex Text = new(@"\b(?:string|char(?!\*)|StringBuilder)\b", RegexOptions.CultureInvariant);
 
     // Winapi, Auto and LPTStr stand for something else on each platform.
     private static readonly Regex InteropMember = new(
