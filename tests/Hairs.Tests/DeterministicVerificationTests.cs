@@ -271,6 +271,90 @@ public sealed class DeterministicVerificationTests
         Assert.Equal(0, Exit(check));
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("public const int Limit = 42;", "public const uint Other = 7;", "passed", "passed", 0)]
+    [InlineData("public const int Limit = 41;", "public const uint Other = 7;", "failed", "passed", 1)]
+    [InlineData("public const int Limit = 42;", "public const uint Other = 8;", "passed", "failed", 1)]
+    public void A_policy_can_approve_several_catalogs(string first, string second, string firstResult, string secondResult, int violations)
+    {
+        using var project = new TemporaryComponent();
+        string source = Constants($"public const int Limit = 42;\n    {Pending}\n    public const uint Other = 7;");
+        Verify(project, source, Constant("public const int Limit = 42;"), signed: true);
+        JsonObject check = Approve(project,
+            ("references/limits.json", "Limit specification", 1, [Constant(first)]),
+            ("references/others.json", "Vendor header", 2, [Entry("Probe.Constants.Other", "literal-constant-declaration", second)]));
+
+        JsonNode verification = check["deterministicVerification"]!;
+        Assert.Null(verification["problem"]);
+        Assert.Equal([("references/limits.json", "Limit specification", 1), ("references/others.json", "Vendor header", 2)],
+            verification["references"]!.AsArray().Select(reference => (reference!["file"]!.GetValue<string>(),
+                reference["reference"]!.GetValue<string>(), reference["tier"]!.GetValue<int>())));
+        Assert.All(verification["references"]!.AsArray(), reference => Assert.StartsWith("sha256:", reference!["fingerprint"]!.GetValue<string>()));
+        Assert.Equal([("references/limits.json", firstResult), ("references/others.json", secondResult)],
+            verification["results"]!.AsArray().Select(result => (result!["catalog"]!.GetValue<string>(), result["result"]!.GetValue<string>())));
+        Assert.Equal(violations, check["violationCount"]!.GetValue<int>());
+        if (violations == 1)
+            Assert.Contains(firstResult == "failed" ? "Limit specification" : "Vendor header", check["violations"]![0]!["message"]!.GetValue<string>());
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("public const int Limit = 42;", true)]
+    [InlineData("public const int Limit = Base;", false)]
+    public void A_constant_counts_for_a_release_only_if_every_catalog_agrees(string second, bool credit)
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"));
+        JsonObject check = Approve(project,
+            ("first.json", "Specification", 1, [Constant("public const int Limit = 42;")]),
+            ("second.json", "Header", 1, [Constant(second)]));
+
+        Assert.Equal(credit ? 1 : 2, check["rules"]!["J11"]!.GetValue<int>());
+        Assert.All(check["deterministicVerification"]!["results"]!.AsArray(),
+            result => Assert.Equal(!credit, result!["humanReviewRequired"]!.GetValue<bool>()));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("""[{"file":"reference.json","fingerprint":"F"},{"file":"reference.json","fingerprint":"F"}]""", null, "twice")]
+    [InlineData("""[{"file":"reference.json","fingerprint":"F"}]""", "reference.json", "not both")]
+    [InlineData("""[{"fingerprint":"F"}]""", null, "names no file")]
+    [InlineData("[]", null, "names no reference catalog")]
+    [InlineData(null, null, "names no reference catalog")]
+    public void A_policy_has_to_name_each_catalog_once(string? references, string? referenceFile, string reason)
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"), signed: true);
+        JsonObject policy = JsonNode.Parse(project.Read("verification.json"))!.AsObject();
+        if (referenceFile is null)
+            policy.Remove("referenceFile");
+        string fingerprint = policy["referenceFingerprint"]!.GetValue<string>();
+        if (referenceFile is null)
+            policy.Remove("referenceFingerprint");
+        if (references is not null)
+            policy["references"] = JsonNode.Parse(references.Replace("\"F\"", $"\"{fingerprint}\""));
+        project.Write("verification.json", policy.ToJsonString());
+
+        var result = project.Run("check", "--root", project.Root);
+        Assert.Equal(1, result.Exit);
+        Assert.Contains(reason, result.Output);
+    }
+
+    /// <summary>Writes several catalogs and a policy that approves them.</summary>
+    private static JsonObject Approve(TemporaryComponent project, params (string File, string Reference, int Tier, object[] Entries)[] catalogs)
+    {
+        foreach (var (file, reference, tier, entries) in catalogs)
+            project.Write(file, JsonSerializer.Serialize(new { schema = 1, reference, version = "1", tier, entries }));
+        JsonObject policy = JsonNode.Parse(project.Read("verification.json"))!.AsObject();
+        policy.Remove("referenceFile");
+        policy.Remove("referenceFingerprint");
+        policy["references"] = new JsonArray([.. catalogs.Select(catalog => new JsonObject
+        {
+            ["file"] = catalog.File,
+            ["fingerprint"] = DeterministicVerification.Fingerprint(project.ReadBytes(catalog.File)),
+        })]);
+        project.Write("verification.json", policy.ToJsonString());
+        return JsonNode.Parse(project.Run("check", "--root", project.Root, "--release", "--json", "-").Output)!.AsObject();
+    }
+
     private static int Exit(JsonObject check) => check["violationCount"]!.GetValue<int>() == 0 ? 0 : 1;
 
     private const string Pending = "// Hairs-AI: Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=TBF\n    // Hairs-Human: PENDING";

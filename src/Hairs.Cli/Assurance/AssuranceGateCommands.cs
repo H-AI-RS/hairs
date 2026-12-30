@@ -165,7 +165,8 @@ internal static partial class AssuranceCommand
         {
             annotations.WriteLine($"Deterministic verification {DeterministicVerification.Ruleset} {DeterministicVerification.RulesetVersion}");
             annotations.WriteLine($"  Verifier fingerprint: {verification.VerifierFingerprint ?? "unavailable"}");
-            annotations.WriteLine($"  Reference fingerprint: {verification.ReferenceFingerprint ?? "unavailable"}");
+            foreach (DeterministicVerification.Source source in verification.References)
+                annotations.WriteLine(Invariant($"  Catalog {source.File}: {source.Fingerprint} ({source.Reference} {source.Version}, tier {source.Tier})"));
             if (verification.Problem is { } problem)
                 annotations.WriteLine($"  Not applied: {problem}");
 

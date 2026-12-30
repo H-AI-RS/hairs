@@ -32,9 +32,16 @@ internal sealed class DeterministicVerification
         AllowDuplicateProperties = false,
     };
 
+    /// <param name="ReferenceFile">With <paramref name="ReferenceFingerprint"/>, the short form for a single catalog.</param>
     internal sealed record Policy(
         int Schema, string? Reviewer, string? RulesetVersion, string? ReferenceFile,
-        string? ReferenceFingerprint, string? VerifierFingerprint);
+        string? ReferenceFingerprint, string? VerifierFingerprint, Approval[]? References = null);
+
+    /// <summary>One catalog, and the content of it that a person approved.</summary>
+    internal sealed record Approval(string? File, string? Fingerprint);
+
+    /// <summary>One catalog as it was read.</summary>
+    internal sealed record Source(string File, string? Reference, string? Version, int Tier, string Fingerprint);
 
     internal sealed record Catalog(int Schema, string? Reference, string? Version, int Tier, Entry[]? Entries);
 
@@ -42,7 +49,7 @@ internal sealed class DeterministicVerification
         string? Locator, string? Declaration, Win32PInvoke.Reference? Win32);
 
     internal sealed record Evidence(string File, string Assembly, string Subject, string Scope,
-        string Locator, string? SourceFingerprint, string Result, bool HumanReviewRequired,
+        string Locator, string Catalog, string? SourceFingerprint, string Result, bool HumanReviewRequired,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Line = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Problem = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Win32PInvoke.Property>? Properties = null,
@@ -56,10 +63,7 @@ internal sealed class DeterministicVerification
     private DeterministicVerification(string policyPath) => this.policyPath = policyPath;
 
     internal string? Reviewer { get; private set; }
-    internal string? Reference { get; private set; }
-    internal string? ReferenceVersion { get; private set; }
-    internal int? ReferenceTier { get; private set; }
-    internal string? ReferenceFingerprint { get; private set; }
+    internal List<Source> References { get; } = [];
     internal string? VerifierFingerprint { get; private set; }
     internal string? Problem { get; private set; }
     internal List<Evidence> Results { get; } = [];
@@ -74,16 +78,24 @@ internal sealed class DeterministicVerification
             report.VerifierFingerprint = FingerprintVerifier();
             Policy policy = Read<Policy>(policyPath, ReadInput(root, policyPath));
             report.Reviewer = policy.Reviewer;
-            byte[] reference = ReadInput(root, policy.ReferenceFile);
-            report.ReferenceFingerprint = Fingerprint(reference);
-            Catalog catalog = Read<Catalog>(policy.ReferenceFile!, reference);
-            report.Reference = catalog.Reference;
-            report.ReferenceVersion = catalog.Version;
-            report.ReferenceTier = catalog.Tier;
+            Approval[] approvals = policy.References ?? (policy.ReferenceFile is null ? [] : [new(policy.ReferenceFile, policy.ReferenceFingerprint)]);
+            report.Problem = Unusable(policy, approvals);
+            if (report.Problem is not null)
+                return report;
 
-            report.Problem = Unusable(policy) ?? Unusable(policy.ReferenceFile!, catalog) ?? report.Unapproved(policy);
+            var catalogs = new List<(string File, Catalog Catalog)>();
+            foreach (Approval approval in approvals)
+            {
+                byte[] bytes = ReadInput(root, approval.File);
+                Catalog catalog = Read<Catalog>(approval.File!, bytes);
+                catalogs.Add((approval.File!, catalog));
+                report.References.Add(new Source(approval.File!, catalog.Reference, catalog.Version, catalog.Tier, Fingerprint(bytes)));
+            }
+
+            report.Problem = catalogs.Select(item => Unusable(item.File, item.Catalog)).FirstOrDefault(problem => problem is not null)
+                ?? report.Unapproved(policy, approvals);
             if (report.Problem is null)
-                report.Compare(root, plan, sources, catalog.Entries!, build);
+                report.Compare(root, plan, sources, catalogs, build);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
@@ -107,10 +119,11 @@ internal sealed class DeterministicVerification
 
         foreach (Evidence evidence in Results.Where(evidence => evidence.Result == "failed"))
         {
+            Source source = References.Single(reference => reference.File == evidence.Catalog);
             IEnumerable<string> differences = (evidence.Win32?.Properties ?? evidence.Properties ?? [])
                 .Where(property => property.Result == "failed").Select(Difference);
             yield return new AssuranceViolation(Rule, evidence.File, evidence.Line,
-                $"{evidence.Subject} contradicts its approved reference ({Reference} {ReferenceVersion}, {evidence.Locator}): " +
+                $"{evidence.Subject} contradicts its approved reference ({source.Reference} {source.Version}, {evidence.Locator}): " +
                 $"{string.Join("; ", differences)}. Correct the declaration, or have a person approve a corrected reference.");
         }
     }
@@ -124,9 +137,15 @@ internal sealed class DeterministicVerification
 
     private static string Short(string value) => value.Length <= 200 ? value : value[..200] + "…";
 
-    private static string? Unusable(Policy policy) =>
+    private static string? Unusable(Policy policy, Approval[] approvals) =>
         policy.Schema != 1 ? "Its schema must be 1."
         : string.IsNullOrWhiteSpace(policy.Reviewer) ? "It names no reviewer."
+        : policy.References is not null && (policy.ReferenceFile ?? policy.ReferenceFingerprint) is not null
+            ? "It can use references or referenceFile, but not both."
+        : approvals.Length == 0 ? "It names no reference catalog."
+        : approvals.Any(static approval => string.IsNullOrWhiteSpace(approval?.File)) ? "One of its references names no file."
+        : approvals.GroupBy(static approval => approval.File, StringComparer.Ordinal).FirstOrDefault(static group => group.Count() > 1) is { } repeated
+            ? $"It names {repeated.Key} twice."
         : null;
 
     private static string? Unusable(string path, Catalog catalog)
@@ -144,21 +163,22 @@ internal sealed class DeterministicVerification
     }
 
     // Name each approval that is out of date, with the value a person has to check.
-    private string? Unapproved(Policy policy)
+    private string? Unapproved(Policy policy, Approval[] approvals)
     {
         var changed = new List<string>();
         if (policy.RulesetVersion != RulesetVersion)
             changed.Add($"It approves ruleset {policy.RulesetVersion}, and this is ruleset {RulesetVersion}.");
         if (policy.VerifierFingerprint != VerifierFingerprint)
             changed.Add($"It does not approve this build of HAIRS, whose verifier fingerprint is {VerifierFingerprint}.");
-        if (policy.ReferenceFingerprint != ReferenceFingerprint)
-            changed.Add($"It does not approve the current content of {policy.ReferenceFile}, whose fingerprint is {ReferenceFingerprint}.");
+        foreach (var (approval, source) in approvals.Zip(References).Where(pair => pair.First.Fingerprint != pair.Second.Fingerprint))
+            changed.Add($"It does not approve the current content of {source.File}, whose fingerprint is {source.Fingerprint}.");
         return changed.Count == 0 ? null : string.Join(' ', changed) + " A person has to review the change and approve it there.";
     }
 
-    private void Compare(string root, AssurancePlan plan, ComponentSourceSet sources, Entry[] entries,
-        Win32PInvoke.BuildSelection build)
+    private void Compare(string root, AssurancePlan plan, ComponentSourceSet sources,
+        IReadOnlyList<(string File, Catalog Catalog)> catalogs, Win32PInvoke.BuildSelection build)
     {
+        var credits = new List<(int Result, AssuranceCorpusUnit Unit)>();
         using var win32 = new Win32PInvoke(root);
         var files = plan.Files.ToDictionary(file => (file.Source.RelativePath, file.Source.Assembly));
         var sourcesByProject = sources.Files.ToLookup(source => source.Project.RelativePath, StringComparer.Ordinal);
@@ -173,13 +193,15 @@ internal sealed class DeterministicVerification
         var projectsByFile = projects.Keys.Select(path => graph.Resolve(path, build)!)
             .SelectMany(project => project.Paths.Select(path => (path, project)))
             .ToDictionary(item => item.path, item => item.project, StringComparer.Ordinal);
-        foreach (var group in entries.GroupBy(entry => (entry.File!, entry.Assembly!)))
+        foreach (var group in catalogs.SelectMany(item => item.Catalog.Entries!
+            .GroupBy(entry => (entry.File!, entry.Assembly!)).Select(entries => (item.File, Entries: entries))))
         {
-            files.TryGetValue(group.Key, out AssurancePlannedFile? file);
-            projectsByFile.TryGetValue(group.Key.Item1, out Win32PInvoke.LayoutProject? project);
-            SyntaxTree? tree = file is { Indexable: true } && group.Any(entry => entry.Scope != Win32)
+            var (catalog, entries) = group;
+            files.TryGetValue(entries.Key, out AssurancePlannedFile? file);
+            projectsByFile.TryGetValue(entries.Key.Item1, out Win32PInvoke.LayoutProject? project);
+            SyntaxTree? tree = file is { Indexable: true } && entries.Any(entry => entry.Scope != Win32)
                 ? CSharpSyntaxTree.ParseText(file.Source.Text) : null;
-            SyntaxTree? win32Tree = file is { Indexable: true } && group.Any(entry => entry.Scope == Win32)
+            SyntaxTree? win32Tree = file is { Indexable: true } && entries.Any(entry => entry.Scope == Win32)
                 ? project?.TreeFor(file.Source.RelativePath) : null;
             var win32Methods = win32Tree is not null &&
                 !win32Tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -196,7 +218,7 @@ internal sealed class DeterministicVerification
                 : null;
             string? sourceFingerprint = file is null ? null : Fingerprint(Encoding.UTF8.GetBytes(file.Source.Text));
 
-            foreach (var targets in group.GroupBy(entry => entry.Subject, StringComparer.Ordinal))
+            foreach (var targets in entries.GroupBy(entry => entry.Subject, StringComparer.Ordinal))
             {
                 AssuranceCorpusUnit[] matches = units?[targets.Key!].ToArray() ?? [];
                 AssuranceCorpusUnit? unit = matches.Length == 1 ? matches[0] : null;
@@ -218,7 +240,7 @@ internal sealed class DeterministicVerification
                         bool win32Ambiguous = targets.Count() > 1 || methods.Length > 1;
                         Win32PInvoke.Evidence? details = win32Ambiguous ? null
                             : win32.Check(methods.SingleOrDefault()?.Declaration as MethodDeclarationSyntax, entry.Win32!, project);
-                        Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!,
+                        Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
                             sourceFingerprint, details?.Result ?? "ambiguous", true, unit?.Line, Win32: details));
                         continue;
                     }
@@ -235,13 +257,23 @@ internal sealed class DeterministicVerification
                         unit.Annotation?.Field("IP") is "None" or "Low";
 
                     if (credit)
-                        ReleaseCredits.Add(unit!);
+                        credits.Add((Results.Count, unit!));
 
                     string result = ambiguous ? "ambiguous" : properties is null ? "incomplete" : passed ? "passed" : "failed";
-                    Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!,
+                    Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
                         sourceFingerprint, result, !credit, unit?.Line, problem, properties));
                 }
             }
+        }
+
+        // Several catalogs can describe one declaration. It counts for a release only if all of them agree.
+        var results = Results.ToLookup(evidence => (evidence.File, evidence.Assembly, evidence.Subject));
+        foreach (var (index, unit) in credits)
+        {
+            if (results[(unit.File, unit.Assembly, unit.Name)].All(evidence => evidence.Result == "passed"))
+                ReleaseCredits.Add(unit);
+            else
+                Results[index] = Results[index] with { HumanReviewRequired = true };
         }
     }
 

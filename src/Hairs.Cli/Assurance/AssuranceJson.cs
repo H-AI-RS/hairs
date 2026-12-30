@@ -408,19 +408,22 @@ internal static class AssuranceJson
                 writer.WriteString("ruleset", DeterministicVerification.Ruleset);
                 writer.WriteString("rulesetVersion", DeterministicVerification.RulesetVersion);
                 writer.WriteString("reviewer", verification.Reviewer);
-                writer.WriteString("reference", verification.Reference);
-                writer.WriteString("referenceVersion", verification.ReferenceVersion);
-                if (verification.ReferenceTier is { } tier)
-                    writer.WriteNumber("referenceTier", tier);
-                writer.WriteString("referenceFingerprint", verification.ReferenceFingerprint);
+                if (verification.References is [var single])
+                {
+                    writer.WriteString("reference", single.Reference);
+                    writer.WriteString("referenceVersion", single.Version);
+                    writer.WriteNumber("referenceTier", single.Tier);
+                    writer.WriteString("referenceFingerprint", single.Fingerprint);
+                }
+
                 writer.WriteString("verifierFingerprint", verification.VerifierFingerprint);
                 if (verification.Problem is { } problem)
                     writer.WriteString("problem", problem);
+                var camelCase = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+                writer.WritePropertyName("references");
+                JsonSerializer.Serialize(writer, verification.References, camelCase);
                 writer.WritePropertyName("results");
-                JsonSerializer.Serialize(writer, verification.Results, new JsonSerializerOptions
-                {
-                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-                });
+                JsonSerializer.Serialize(writer, verification.Results, camelCase);
                 writer.WriteEndObject();
             }
 
