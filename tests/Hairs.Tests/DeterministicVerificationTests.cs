@@ -749,6 +749,21 @@ public sealed class DeterministicVerificationTests
         Assert.Contains(expected, project.Run("check", "--root", project.Root).Output);
     }
 
+    // Rust and Zig call a byte u8, and HAIRS uses the same letters for eight bytes.
+    [Fact(Timeout = 600000)]
+    public void A_name_from_the_code_is_shown_as_written()
+    {
+        using var project = new TemporaryComponent();
+        project.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
+        project.Write("docs.md", "Test snapshot.");
+        string source = "using u8 = System.Byte;\n" + Constants("[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] " +
+            "internal static extern unsafe int CloseHandle(u8* handle);");
+        Verify(project, source, Win32Entry(project, "Probe.Constants.CloseHandle(u8*)"));
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains("HAIRS cannot tell what u8* leads to, because other code defines the type.", output);
+        Assert.Contains("signature.parameter[0]: incomplete (expected HANDLE, found u8*)", output);
+    }
+
     private static object Win32Entry(TemporaryComponent project, string subject)
     {
         return new

@@ -56,7 +56,7 @@ public sealed class Win32PInvokeTests
                     public static extern BOOL ProbeA(HANDLE handle);
 
                     [DllImport("kernel32.dll", SetLastError = true)]
-                    public static extern unsafe BOOL Slots(HWND window, LPARAM value, void* any, byte* bytes, uint* number, nuint size);
+                    public static extern unsafe BOOL Slots(HWND window, LPARAM value, void* any, byte* bytes, uint* number, nuint size, nuint* written);
                 }
             }
             namespace Windows.Win32.Foundation.Metadata
@@ -1359,16 +1359,22 @@ public sealed class Win32PInvokeTests
     [InlineData(4, "byte*", "incomplete")]
     [InlineData(5, "nint", "passed")]
     [InlineData(5, "double", "failed")]
-    public void A_parameter_fails_only_if_its_storage_differs(int index, string type, string signature, string marshalling = "passed")
+    [InlineData(6, "nint*", "passed")]
+    [InlineData(6, "uint*", "failed")]
+    [InlineData(6, "uint*", "incomplete", "passed", "x86")]
+    [InlineData(6, "uint*", "failed", "passed", "x64")]
+    [InlineData(6, "ulong*", "incomplete", "passed", "x64")]
+    public void A_parameter_fails_only_if_its_storage_differs(int index, string type, string signature, string marshalling = "passed", string? platform = null)
     {
-        string[] types = ["nint", "nint", "void*", "byte*", "uint*", "nuint"];
+        string[] types = ["nint", "nint", "void*", "byte*", "uint*", "nuint", "nuint*"];
         types[index] = type;
         using var component = new TemporaryComponent();
         string source = "using i8 = System.SByte; enum ExitCode : uint { } struct u4 { long Value; } static unsafe class Native { " +
             "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] static extern int Slots(" +
             string.Join(", ", types.Select((text, position) => $"{text} p{position}")) + "); }";
+        var project = new Win32PInvoke.LayoutProject("Probe.csproj", []) { ResolveReferences = () => new(null, [], true, new("Release", platform, "net10.0")) };
         var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "Slots",
-            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
+            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project);
 
         Assert.All(result.Properties.Where(item => !item.Name.EndsWith($"parameter[{index}]")), item => Assert.Equal("passed", item.Result));
         Assert.Equal((signature, marshalling), (Result("signature"), Result("marshalling")));

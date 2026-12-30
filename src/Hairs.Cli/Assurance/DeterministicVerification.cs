@@ -103,8 +103,9 @@ internal sealed class DeterministicVerification
                 byte[] bytes = ReadInput(root, pin.File);
                 Catalog catalog = Read<Catalog>(pin.File!, bytes);
                 catalogs.Add((pin.File!, catalog));
-                bool pinned = IsPinned(bytes, pin.Fingerprint);
-                var source = new Source(pin.File!, catalog.Reference, catalog.Version, catalog.Tier, pinned ? pin.Fingerprint! : PinOf(bytes));
+                string[] accepted = Pins(bytes);
+                bool pinned = accepted.Contains(pin.Fingerprint);
+                var source = new Source(pin.File!, catalog.Reference, catalog.Version, catalog.Tier, pinned ? pin.Fingerprint! : accepted[0]);
                 report.References.Add(source);
                 if (!pinned)
                     outdated.Add(source);
@@ -161,7 +162,7 @@ internal sealed class DeterministicVerification
         evidence.Win32 is null || !IsStorage(property) ? property : property with
         {
             Expected = property.Expected is { } expected ? Win32PInvoke.InCSharp(expected) : null,
-            Actual = property.Actual is { } actual ? Win32PInvoke.InCSharp(actual) : null,
+            Actual = property.Actual is { } actual && !property.IsNamed ? Win32PInvoke.InCSharp(actual) : property.Actual,
         };
 
     /// <summary>Whether a property compares a type or a structure.</summary>
@@ -448,15 +449,16 @@ internal sealed class DeterministicVerification
     internal static string Fingerprint(byte[] bytes) => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     /// <summary>
-    /// The fingerprint of a file that a person approves. Git can change the line endings of a text file on
-    /// checkout, and neither JSON nor documentation depends on them, so text counts with LF.
+    /// The fingerprints under which a person can have approved this content. The first is the one to show. Git can
+    /// change the line endings of a text file on checkout, and neither JSON nor documentation depends on them.
     /// </summary>
-    internal static string PinOf(byte[] bytes) => Fingerprint(WithLineEnding(bytes, "\n") ?? bytes);
+    internal static string[] Pins(byte[] bytes)
+    {
+        if (!Utf8.IsValid(bytes))
+            return [Fingerprint(bytes)];
 
-    /// <summary>Whether a file has the approved content. The pin can come from a checkout with other line endings.</summary>
-    internal static bool IsPinned(byte[] bytes, string? pin) => pin == Fingerprint(bytes) ||
-        new[] { "\n", "\r\n" }.Any(ending => WithLineEnding(bytes, ending) is { } text && pin == Fingerprint(text));
-
-    private static byte[]? WithLineEnding(byte[] bytes, string ending) => !Utf8.IsValid(bytes) ? null
-        : Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", ending, StringComparison.Ordinal));
+        string text = Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal);
+        return [Fingerprint(Encoding.UTF8.GetBytes(text)), Fingerprint(bytes),
+            Fingerprint(Encoding.UTF8.GetBytes(text.Replace("\n", "\r\n", StringComparison.Ordinal)))];
+    }
 }

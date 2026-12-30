@@ -19,7 +19,7 @@ namespace Hairs.Cli.Assurance;
 internal sealed partial class Win32PInvoke(string root) : IDisposable
 {
     private const string Interop = "global::System.Runtime.InteropServices.";
-    private readonly Dictionary<string, (byte[] Bytes, string Fingerprint)> snapshots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (byte[] Bytes, string[] Pins)> snapshots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MetadataImage> images = new(StringComparer.Ordinal);
 
     internal sealed record Snapshot(string? File, string? Version, string? Fingerprint);
@@ -28,7 +28,11 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseMethod = null);
     internal sealed record Reference(Snapshot? Metadata, string? MetadataType, string? EntryPoint,
         Documentation? Documentation);
-    internal sealed record Property(string Name, string Result, string? Expected, string? Actual);
+    internal sealed record Property(string Name, string Result, string? Expected, string? Actual)
+    {
+        /// <summary>Whether <see cref="Actual"/> is a type name from the code. It can look like a code for storage.</summary>
+        internal bool IsNamed { get; init; }
+    }
     internal sealed record Evidence(string Result, Reference Reference, IReadOnlyList<Property> Properties, string? Problem,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null);
 
@@ -170,7 +174,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 _ => null,
             };
             string signature = typedPointer || ownedHandle ? "passed" : CompareStorage(expected, storage, PointerSize(project));
-            properties.Add(new Property($"signature.{name}", signature, expected, slot.Pointee is null ? managedType : slot.Shown));
+            properties.Add(new Property($"signature.{name}", signature, expected, slot.Shown) { IsNamed = slot.Pointee is not null });
             if (signature == "incomplete" && expected is not null && slot.Pointee is not null)
                 layoutProblem ??= $"HAIRS cannot tell what {slot.Shown} leads to, because other code defines the type.";
 
@@ -230,10 +234,9 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             return (Pointee(expected), Pointee(actual)) switch
             {
                 (null, _) or (_, null) => "incomplete",
-                var (wanted, found) when wanted == found => "passed",
                 // A pointer to bytes often stands for memory of any content.
-                ("u1", _) or (_, "u1") => "incomplete",
-                _ => "failed",
+                ("u1", not "u1") or (not "u1", "u1") => "incomplete",
+                var (wanted, found) => CompareStorage(wanted, found, pointerSize),
             };
         }
 
@@ -351,12 +354,12 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 throw new ChangedSnapshotException($"The pinned file '{path}' cannot be read. {exception.Message}");
             }
 
-            snapshot = (bytes, DeterministicVerification.PinOf(bytes));
+            snapshot = (bytes, DeterministicVerification.Pins(bytes));
             snapshots.Add(path, snapshot);
         }
 
-        if (!DeterministicVerification.IsPinned(snapshot.Bytes, expected))
-            throw new ChangedSnapshotException($"The pinned file '{path}' differs from its pin. Its fingerprint is {snapshot.Fingerprint}, and the pin is {expected}.");
+        if (!snapshot.Pins.Contains(expected))
+            throw new ChangedSnapshotException($"The pinned file '{path}' differs from its pin. Its fingerprint is {snapshot.Pins[0]}, and the pin is {expected}.");
 
         return snapshot.Bytes;
     }
@@ -623,6 +626,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
     {
         internal string? Shown => Pointee is null ? Type : DeclarationFacts.Join(Pointee) + "*";
     }
+
     private sealed record ManagedImport(string Library, string EntryPoint, bool ExactSpelling, string Convention,
         bool SetLastError, Slot Return, Slot[] Parameters);
 
