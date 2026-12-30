@@ -120,7 +120,9 @@ internal static partial class AssuranceCommand
         int release = Check(Parse([.. checkArguments, "--release"], CheckOptions, CheckFlags), output, error);
         output.WriteLine($"{signed} newly signed, {alreadySigned} already signed, {invalid} to review again, {failed} files failed.");
         WizardReviewSummary([.. session.Queue], output);
-        return invalid == 0 && failed == 0 && generation == Done && check == Done && release == Done ? Done : Refused;
+        // A constant that matches its reference needs no signature, but somebody may still have found something.
+        bool open = session.Queue.Any(entry => entry.Decision?.Outcome is WizardOutcome.Finding or WizardOutcome.Question);
+        return invalid == 0 && failed == 0 && !open && generation == Done && check == Done && release == Done ? Done : Refused;
     }
 
     private static bool HasWizardSignature(AssuranceCorpusUnit unit, WizardDecision decision) =>

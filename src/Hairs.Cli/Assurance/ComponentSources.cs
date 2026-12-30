@@ -40,7 +40,10 @@ internal sealed record ComponentSourceFile(string RelativePath, string FullPath,
 /// </summary>
 /// <param name="RelativePath">The file or directory, relative to the component root, forward slashes.</param>
 /// <param name="Reason">Why it is not covered.</param>
-/// <param name="FullPath">Where the file is, if the configuration excludes it. Null for what the tool cannot cover.</param>
+/// <param name="FullPath">
+/// Where the file is, if the configuration excludes it. Null for what the tool cannot cover, such as files in
+/// build output directories.
+/// </param>
 internal sealed record ComponentExcludedFile(string RelativePath, string Reason, string? FullPath = null);
 
 /// <summary>A path a <c>--files</c> list or an insert names that is not a covered file, and why.</summary>
@@ -136,6 +139,12 @@ internal static class ComponentSources
         void Exclude(string relative, string reason, string? fullPath = null) =>
             excluded.TryAdd(relative, new ComponentExcludedFile(relative, reason, fullPath));
 
+        // The compiler reads what is behind a link. Outside the root, that differs between machines.
+        string? ExcludedLink(string relative, string path) =>
+            config?.ExclusionFor(relative) is not null && File.Exists(path) && IsLink(path) &&
+            File.ResolveLinkTarget(path, returnFinalTarget: true) is { } target &&
+            !Relative(fullRoot, target.FullName).StartsWith("..", StringComparison.Ordinal) ? path : null;
+
         foreach ((ComponentProject project, _) in projects)
         {
             string start = project.Directory.Length == 0
@@ -146,7 +155,7 @@ internal static class ComponentSources
             {
                 if (entry.Skipped is { } reason)
                 {
-                    Exclude(entry.RelativePath, reason);
+                    Exclude(entry.RelativePath, reason, ExcludedLink(entry.RelativePath, entry.FullPath));
                     continue;
                 }
 
@@ -192,7 +201,7 @@ internal static class ComponentSources
 
                 if (IsLink(item.FullPath))
                 {
-                    Exclude(relative, $"{origin}, and a symbolic link, which the tool does not write through");
+                    Exclude(relative, $"{origin}, and a symbolic link, which the tool does not write through", ExcludedLink(relative, item.FullPath));
                     continue;
                 }
 

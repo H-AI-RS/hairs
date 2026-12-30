@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 using System.Threading;
 using System.Threading.Tasks;
 using Hairs.Assurance;
@@ -66,7 +67,7 @@ internal static class VerificationInputs
         // The check reads nothing outside the component, so nothing outside it is an input.
         string? Follow(string? relative, string description)
         {
-            if (string.IsNullOrWhiteSpace(relative) || relative.Contains('\\') || relative.Contains(':') ||
+            if (string.IsNullOrWhiteSpace(relative) || relative.Any(char.IsControl) || relative.Contains('\\') || relative.Contains(':') ||
                 relative.Split('/').Any(static part => part is "" or "." or ".."))
                 return null;
 
@@ -79,7 +80,7 @@ internal static class VerificationInputs
         async ValueTask<JsonDocument?> ReadAsync(string path)
         {
             StorageResult<byte[]> read = await storage.ReadBytesAsync(path, cancellationToken).ConfigureAwait(false);
-            if (!read.Succeeded || read.Value is not { } bytes)
+            if (!read.Succeeded || read.Value is not { } bytes || !Utf8.IsValid(bytes))
                 return null;
 
             try
@@ -97,8 +98,18 @@ internal static class VerificationInputs
     private static JsonElement? Property(JsonElement? element, string name) =>
         element is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty(name, out JsonElement property) ? property : null;
 
-    private static string? Text(JsonElement? element, string name) =>
-        Property(element, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+    private static string? Text(JsonElement? element, string name)
+    {
+        try
+        {
+            return Property(element, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // Half of a surrogate pair is valid JSON, but no text.
+            return null;
+        }
+    }
 
     private static IEnumerable<JsonElement> Items(JsonElement? element, string name) =>
         Property(element, name) is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray() : [];

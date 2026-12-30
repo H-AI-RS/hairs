@@ -63,8 +63,11 @@ public sealed record AssuranceReportContext(
     /// </summary>
     public bool CriteriaBelowHighRefused { get; init; }
 
-    /// <summary>The verification policy the check applies, or null. See <see cref="AssuranceComponentConfig.VerificationPolicy"/>.</summary>
-    public string? VerificationPolicy { get; init; }
+    /// <summary>
+    /// Whether the check compares declarations with references. See <see cref="AssuranceComponentConfig.VerificationPolicy"/>.
+    /// The reports do not name the policy file, because its name could read like a claim of a review.
+    /// </summary>
+    public bool HasVerificationPolicy { get; init; }
 
     /// <summary>The generate command the tool names when the configuration names none.</summary>
     // Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=FA5716

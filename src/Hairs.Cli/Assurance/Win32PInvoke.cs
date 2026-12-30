@@ -30,11 +30,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         Documentation? Documentation);
     internal sealed record Property(string Name, string Result, string? Expected, string? Actual);
     internal sealed record Evidence(string Result, Reference Reference, IReadOnlyList<Property> Properties, string? Problem,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null)
-    {
-        /// <summary>Why a pinned file is no longer the one that a person approved, or null. Not part of the report.</summary>
-        internal string? ChangedSnapshot { get; init; }
-    }
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null);
 
     /// <param name="missing">Why there is no <paramref name="method"/>, if there is none.</param>
     internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project = null, string? missing = null)
@@ -123,10 +119,6 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             string result = Overall(properties);
             return new Evidence(result, reference, properties,
                 layoutProblem ?? (result == "incomplete" ? "HAIRS cannot judge every difference." : null), layoutInputs);
-        }
-        catch (ChangedSnapshotException exception)
-        {
-            return Incomplete(exception.Message) with { ChangedSnapshot = exception.Message };
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or BadImageFormatException)
         {
@@ -285,6 +277,34 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         ("i1" or "u1", "I1" or "U1") or ("i2" or "u2", "I2" or "U2") or ("i4" or "u4", "I4" or "U4") or ("i8" or "u8", "I8" or "U8") or
         ("intptr" or "uintptr", "SysInt" or "SysUInt") or ("r4", "R4") or ("r8", "R8");
 
+    /// <summary>Why the files that an entry pins are no longer the approved ones, one reason for each.</summary>
+    internal IEnumerable<string> ChangedSnapshots(Reference reference)
+    {
+        foreach (var (file, version, fingerprint) in new[]
+        {
+            (reference.Metadata?.File, reference.Metadata?.Version, reference.Metadata?.Fingerprint),
+            (reference.Documentation?.File, reference.Documentation?.Version, reference.Documentation?.Fingerprint),
+        })
+        {
+            string? problem = null;
+            try
+            {
+                ReadSnapshot(file, version, fingerprint);
+            }
+            catch (ChangedSnapshotException exception)
+            {
+                problem = exception.Message;
+            }
+            catch (ArgumentException)
+            {
+                // The entry itself is incomplete, and its result says so.
+            }
+
+            if (problem is not null)
+                yield return problem;
+        }
+    }
+
     private byte[] ReadSnapshot(string? path, string? version, string? expected)
     {
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(expected))
@@ -306,11 +326,11 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 throw new ChangedSnapshotException($"The pinned file '{path}' cannot be read. {exception.Message}");
             }
 
-            snapshot = (bytes, DeterministicVerification.Fingerprint(bytes));
+            snapshot = (bytes, DeterministicVerification.PinOf(bytes));
             snapshots.Add(path, snapshot);
         }
 
-        if (!string.Equals(expected, snapshot.Fingerprint, StringComparison.Ordinal))
+        if (!DeterministicVerification.IsPinned(snapshot.Bytes, expected))
             throw new ChangedSnapshotException($"The pinned file '{path}' differs from its pin. Its fingerprint is {snapshot.Fingerprint}, and the pin is {expected}.");
 
         return snapshot.Bytes;

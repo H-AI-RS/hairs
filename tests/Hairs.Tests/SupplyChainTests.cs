@@ -450,6 +450,7 @@ public sealed class SupplyChainTests
     [InlineData("not json", null)]
     [InlineData("[]", null)]
     [InlineData("""{"verificationPolicy":"policy.json"}""", "not json")]
+    [InlineData("""{"verificationPolicy":"policy.json"}""", """{"referenceFile":"a\u0000b.json","references":[{"file":"\ud800.json"},{"file":"a\nb.json"}]}""")]
     [InlineData("""{"verificationPolicy":"policy.json"}""", """{"references":[7,{"file":8},{"file":"/etc/hostname"},{"file":"missing.json"}],"referenceFile":{}}""")]
     public async Task Inputs_That_Cannot_Be_Followed_Do_Not_Stop_An_Audit(string configuration, string? policy)
     {
@@ -491,6 +492,16 @@ public sealed class SupplyChainTests
         Assert.Contains("\"verified\": 1", json);
         Assert.Contains("\"stale\": 1", json);
         Assert.Contains("\"coveragePercent\": 33.33", json);
+    }
+
+    [Fact]
+    public async Task A_Policy_In_Another_Encoding_Does_Not_Stop_An_Audit()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("hairs.config.json", """{"verificationPolicy":"policy.json"}""");
+        repository.WriteBytes("policy.json", Encoding.Latin1.GetBytes("""{"referenceFile":"prüfung.json"}"""));
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Equal(["hairs.config.json", "policy.json"], report.Assets.Select(asset => asset.Path));
     }
 
     private static async Task RecordAsync(TemporaryComponent repository, FileReview review) =>

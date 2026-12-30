@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Unicode;
 using Hairs.Assurance;
 using Hairs.Language.CSharp;
 using Microsoft.CodeAnalysis;
@@ -73,6 +74,9 @@ internal sealed class DeterministicVerification
     internal List<Source> References { get; } = [];
     internal string? VerifierFingerprint { get; private set; }
     internal string? Problem { get; private set; }
+    /// <summary>The pinned files that are missing or differ from their pin, with the number of entries that need them.</summary>
+    private readonly List<(string Catalog, string Problem, int Entries)> changedPins = [];
+
     internal List<Evidence> Results { get; } = [];
     internal List<Unreferenced> WithoutReference { get; } = [];
     internal HashSet<AssuranceCorpusUnit> ReleaseCredits { get; } = [];
@@ -93,16 +97,21 @@ internal sealed class DeterministicVerification
                 return report;
 
             var catalogs = new List<(string File, Catalog Catalog)>();
+            var outdated = new List<Source>();
             foreach (Pin pin in pins)
             {
                 byte[] bytes = ReadInput(root, pin.File);
                 Catalog catalog = Read<Catalog>(pin.File!, bytes);
                 catalogs.Add((pin.File!, catalog));
-                report.References.Add(new Source(pin.File!, catalog.Reference, catalog.Version, catalog.Tier, Fingerprint(bytes)));
+                bool pinned = IsPinned(bytes, pin.Fingerprint);
+                var source = new Source(pin.File!, catalog.Reference, catalog.Version, catalog.Tier, pinned ? pin.Fingerprint! : PinOf(bytes));
+                report.References.Add(source);
+                if (!pinned)
+                    outdated.Add(source);
             }
 
             report.Problem = catalogs.Select(item => Unusable(item.File, item.Catalog)).FirstOrDefault(problem => problem is not null)
-                ?? report.Unapproved(policy, pins);
+                ?? report.Unapproved(policy, outdated);
             if (report.Problem is null)
             {
                 report.Compare(root, plan, sources, catalogs, build);
@@ -129,13 +138,11 @@ internal sealed class DeterministicVerification
                 $"{policyPath} cannot be applied, so nothing was compared with a reference. {problem}");
         }
 
-        // One file can be the source of hundreds of entries.
-        foreach (var changed in Results.Where(evidence => evidence.Win32?.ChangedSnapshot is not null)
-            .GroupBy(evidence => (evidence.Catalog, Problem: evidence.Win32!.ChangedSnapshot!)))
+        foreach (var (catalog, changed, entries) in changedPins)
         {
-            yield return new AssuranceViolation(Rule, changed.Key.Catalog, null,
-                FormattableString.Invariant($"{changed.Key.Catalog} cannot be applied in full, so {changed.Count()} of its entries could not be compared. ") +
-                $"{changed.Key.Problem} Restore the file, or have a person approve the new one.");
+            yield return new AssuranceViolation(Rule, catalog, null,
+                FormattableString.Invariant($"{catalog} cannot be applied in full, so {entries} of its entries could not be compared. ") +
+                $"{changed} Restore the file, or have a person approve the new one.");
         }
 
         foreach (Evidence evidence in Results.Where(evidence => evidence.Result == "failed"))
@@ -201,15 +208,14 @@ internal sealed class DeterministicVerification
     }
 
     // Name each pin that is out of date, with the value a person has to check.
-    private string? Unapproved(Policy policy, Pin[] pins)
+    private string? Unapproved(Policy policy, List<Source> outdated)
     {
         var changed = new List<string>();
         if (policy.RulesetVersion != RulesetVersion)
             changed.Add($"It approves ruleset {policy.RulesetVersion}, and this is ruleset {RulesetVersion}.");
         if (policy.VerifierFingerprint != VerifierFingerprint)
             changed.Add($"It does not approve this build of HAIRS, whose verifier fingerprint is {VerifierFingerprint}.");
-        foreach (var (pin, source) in pins.Zip(References).Where(pair => pair.First.Fingerprint != pair.Second.Fingerprint))
-            changed.Add($"It does not approve the current content of {source.File}, whose fingerprint is {source.Fingerprint}.");
+        changed.AddRange(outdated.Select(source => $"It does not approve the current content of {source.File}, whose fingerprint is {source.Fingerprint}."));
         return changed.Count == 0 ? null : string.Join(' ', changed) + " A person has to review the change and approve it there.";
     }
 
@@ -312,6 +318,14 @@ internal sealed class DeterministicVerification
                         sourceFingerprint, result, !credit, unit?.Line, problem, properties));
                 }
             }
+        }
+
+        // One file can be the source of hundreds of entries, and not every entry gets as far as reading it.
+        foreach (var (file, catalog) in catalogs)
+        {
+            changedPins.AddRange(catalog.Entries!.Where(entry => entry.Win32 is not null)
+                .SelectMany(entry => win32.ChangedSnapshots(entry.Win32!)).GroupBy(problem => problem, StringComparer.Ordinal)
+                .Select(problem => (file, problem.Key, problem.Count())));
         }
 
         // Several catalogs can describe one declaration. It counts for a release only if all of them agree.
@@ -420,4 +434,17 @@ internal sealed class DeterministicVerification
     }
 
     internal static string Fingerprint(byte[] bytes) => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    /// <summary>
+    /// The fingerprint of a file that a person approves. Git can change the line endings of a text file on
+    /// checkout, and neither JSON nor documentation depends on them, so text counts with LF.
+    /// </summary>
+    internal static string PinOf(byte[] bytes) => Fingerprint(WithLineEnding(bytes, "\n") ?? bytes);
+
+    /// <summary>Whether a file has the approved content. The pin can come from a checkout with other line endings.</summary>
+    internal static bool IsPinned(byte[] bytes, string? pin) => pin == Fingerprint(bytes) ||
+        new[] { "\n", "\r\n" }.Any(ending => WithLineEnding(bytes, ending) is { } text && pin == Fingerprint(text));
+
+    private static byte[]? WithLineEnding(byte[] bytes, string ending) => !Utf8.IsValid(bytes) ? null
+        : Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", ending, StringComparison.Ordinal));
 }

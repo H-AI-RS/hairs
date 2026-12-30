@@ -32,7 +32,7 @@ namespace Hairs.Assurance;
 public static class AssuranceComponentReport
 {
     /// <summary>The report for <paramref name="units"/>, the post-generation units of every covered file.</summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=957E63
+    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=9C781E
     // Hairs-Falsified-If: the report's count of decided units exceeds the number of relevant units whose human line binds a decision to their current fingerprint
     // Hairs-Human:        PENDING
     public static string Render(AssuranceReportContext context, IReadOnlyList<AssuranceCorpusUnit> units)
@@ -225,9 +225,9 @@ public static class AssuranceComponentReport
         report.Append(
             $"| Release | `{context.CheckCommand} --release` | The check, and additionally every relevant unit left in a " +
             "state that blocks a release. |\n\n");
-        if (context.VerificationPolicy is { } policy)
+        if (context.HasVerificationPolicy)
         {
-            report.Append($"The check also compares declarations with the references pinned in `{policy}`,\n");
+            report.Append("The check also compares declarations with the references of the component's verification policy\n");
             report.Append("and reports every contradiction. A constant that matches its reference needs no decision for\n");
             report.Append("a release if its IP and security risks are `None` or `Low`. The results are in the output of\n");
             report.Append("the check. They can depend on the machine, so this file does not repeat them.\n\n");

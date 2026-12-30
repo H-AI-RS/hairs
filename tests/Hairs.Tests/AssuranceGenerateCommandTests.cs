@@ -153,6 +153,28 @@ public sealed class AssuranceGenerateCommandTests
     }
 
     [Fact(Timeout = 600000)]
+    public void A_Change_Behind_An_Excluded_Link_Is_Noticed()
+    {
+        using TemporaryComponent component = Component(Excluding);
+        component.Write("src/Probe/Counter.cs", Counter);
+        component.Write("shared/Tables.txt", "static class Tables { }\n");
+        component.Folder("src/Probe/Generated");
+        try
+        {
+            File.CreateSymbolicLink(component.PathOf(Tables), component.PathOf("shared/Tables.txt"));
+        }
+        catch (Exception exception) when (OperatingSystem.IsWindows() && exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("Creating a link needs a privilege on Windows.");
+        }
+
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Assert.Equal(0, Check(component).Exit);
+        component.Write("shared/Tables.txt", "static class Tables { const int Changed = 1; }\n");
+        Assert.Contains($"J7 {Tables} is excluded from the review, and its content differs", Check(component).Output);
+    }
+
+    [Fact(Timeout = 600000)]
     public void An_Excluded_File_That_Comes_Or_Goes_Is_Noticed()
     {
         using TemporaryComponent component = Component(Excluding);

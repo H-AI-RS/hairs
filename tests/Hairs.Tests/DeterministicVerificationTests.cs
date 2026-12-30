@@ -647,6 +647,94 @@ public sealed class DeterministicVerificationTests
         Assert.Contains(number.Length == 0 ? "[win32-pinvoke] passed" : "The file has no method with this name in the selected build.", debug.Output);
     }
 
+    // Git changes the line endings of a text file on checkout. The content that a person approved is the same.
+    [Theory(Timeout = 600000)]
+    [InlineData("\n", "\r\n")]
+    [InlineData("\r\n", "\n")]
+    public void Pins_hold_in_a_checkout_with_other_line_endings(string pinned, string checkedOut)
+    {
+        using var project = new TemporaryComponent();
+        project.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
+        project.Write("docs.md", "Test snapshot.\nLast error is available on failure.\n".Replace("\n", pinned));
+        const string import = "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] internal static extern int CloseHandle(nint handle);";
+        Verify(project, Constants(import), Win32Entry(project, "Probe.Constants.CloseHandle(nint)"));
+        project.Write("reference.json", JsonNode.Parse(project.Read("reference.json"))!.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = pinned }));
+        JsonObject policy = JsonNode.Parse(project.Read("verification.json"))!.AsObject();
+        policy["referenceFingerprint"] = DeterministicVerification.Fingerprint(project.ReadBytes("reference.json"));
+        project.Write("verification.json", policy.ToJsonString());
+        Assert.Contains("  Results: 1 passed", project.Run("check", "--root", project.Root).Output);
+
+        foreach (string file in new[] { "reference.json", "docs.md" })
+            project.Write(file, project.Read(file).Replace("\r\n", "\n").Replace("\n", checkedOut));
+        var result = project.Run("check", "--root", project.Root);
+        Assert.Contains("  Results: 1 passed", result.Output);
+        Assert.Equal(0, result.Exit);
+
+        // Every checkout names the same fingerprint, so approving it once is enough.
+        project.Write("reference.json", project.Read("reference.json").Replace("Test specification", "Another specification"));
+        string windows = Named(checkedOut), linux = Named(pinned);
+        Assert.Equal(windows, linux);
+
+        string Named(string lineEnding)
+        {
+            project.Write("reference.json", project.Read("reference.json").Replace("\r\n", "\n").Replace("\n", lineEnding));
+            string output = project.Run("check", "--root", project.Root).Output;
+            Assert.Contains("It does not approve the current content of reference.json", output);
+            return System.Text.RegularExpressions.Regex.Match(output, "Catalog reference.json: (sha256:[0-9a-f]{64})").Groups[1].Value;
+        }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("Windows.Win32.winmd", 1)]
+    [InlineData("docs.md", 2)]
+    public void A_missing_pinned_file_is_noticed_even_if_an_entry_is_ambiguous(string file, int entries)
+    {
+        using var project = new TemporaryComponent();
+        project.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
+        project.Write("docs.md", "Test snapshot.");
+        const string import = "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] internal static extern int CloseHandle(nint handle);";
+        Verify(project, Constants(import), Win32Entry(project, "Probe.Constants.CloseHandle(nint)"));
+        Approve(project, ("reference.json", "Specification", 2,
+            [.. Enumerable.Repeat(Win32Entry(project, "Probe.Constants.CloseHandle(nint)"), entries)]));
+        File.Delete(project.PathOf(file));
+
+        string violation = Assert.Single(project.Run("check", "--root", project.Root).Output.Split('\n'), line => line.StartsWith("::error", StringComparison.Ordinal));
+        Assert.StartsWith($"::error file=reference.json::J12 reference.json cannot be applied in full, so {entries} of its entries could not be compared. " +
+            $"The pinned file '{file}' does not exist.", violation);
+    }
+
+    // The generated reports must not use such words for a review that nobody made (J9).
+    [Theory(Timeout = 600000)]
+    [InlineData("approved-references.json")]
+    [InlineData("references/verified.json")]
+    [InlineData("human-approval.json")]
+    public void A_policy_can_have_any_name(string name)
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"), signed: true);
+        project.Write(name, project.Read("verification.json"));
+        project.Write("hairs.config.json", project.Read("hairs.config.json").Replace("verification.json", name));
+        Assert.Equal(0, project.Run("generate", "--root", project.Root).Exit);
+        var result = project.Run("check", "--root", project.Root, "--release");
+        Assert.True(result.Exit == 0, result.Output);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("d", 0)]
+    [InlineData("f", 1)]
+    [InlineData("q", 1)]
+    public void Finalization_does_not_succeed_while_a_finding_is_open(string decision, int exit)
+    {
+        using var project = new TemporaryComponent();
+        // The reference matches, so the release check alone would pass.
+        Verify(project, Constants("public const int Limit = 42;"), Constant("public const int Limit = 42;"));
+        Assert.Equal(0, Wizard(project, "--prepare").Exit);
+        Wizard(project, "--review", $"a\nPilotReviewer\n\n{decision}\nThe reference is out of date\n");
+        var result = Wizard(project, "--finalize");
+        Assert.Contains(": no violations (release).", result.Output);
+        Assert.Equal(exit, result.Exit);
+    }
+
     private static object Win32Entry(TemporaryComponent project, string subject)
     {
         return new
@@ -714,9 +802,9 @@ public sealed class DeterministicVerificationTests
         }
 
         string report = project.Read("CODE-ASSURANCE.md"), record = project.Read("HUMAN_REVIEW.md");
-        Assert.Equal(policy, report.Contains("compares declarations with the references pinned in `verification.json`"));
+        Assert.Equal(policy, report.Contains("compares declarations with the references of the component's verification policy"));
         Assert.Equal(policy, report.Contains("A constant that matches its reference needs no decision for\na release"));
-        Assert.Equal(policy, record.Contains("A low-risk constant that matches its reference in `verification.json` needs none."));
+        Assert.Equal(policy, record.Contains("A low-risk constant that matches its reference needs none."));
         Assert.DoesNotContain("sha256:", report + record);
     }
 
