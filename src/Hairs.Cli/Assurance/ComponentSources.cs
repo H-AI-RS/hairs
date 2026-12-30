@@ -142,8 +142,7 @@ internal static class ComponentSources
         // The compiler reads what is behind a link. Outside the root, that differs between machines.
         string? ExcludedLink(string relative, string path) =>
             config?.ExclusionFor(relative) is not null && File.Exists(path) && IsLink(path) &&
-            File.ResolveLinkTarget(path, returnFinalTarget: true) is { } target &&
-            !Relative(fullRoot, target.FullName).StartsWith("..", StringComparison.Ordinal) ? path : null;
+            File.ResolveLinkTarget(path, returnFinalTarget: true) is { } target && IsUnder(target.FullName, fullRoot) ? path : null;
 
         foreach ((ComponentProject project, _) in projects)
         {

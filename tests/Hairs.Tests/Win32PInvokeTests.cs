@@ -142,6 +142,8 @@ public sealed class Win32PInvokeTests
     [InlineData("ReadFile", "passed", "signature.parameter[2]", "uint count", "int count")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "nint name")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "ushort* name")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "char* name")]
+    [InlineData("CreateFileW", "incomplete", "marshalling.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "string name")]
     [InlineData("CreateFileW", "incomplete", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "byte* name")]
     [InlineData("CreateFileW", "failed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "uint* name")]
     [InlineData("CreateFileW", "passed", "library", "Kernel32.dll", "kernel32")]
@@ -1344,13 +1346,19 @@ public sealed class Win32PInvokeTests
     [InlineData(2, "byte[]", "passed", "incomplete")]
     [InlineData(2, "[global::System.Runtime.InteropServices.In] byte[]", "passed", "incomplete")]
     [InlineData(2, "ExitCode*", "passed")]
+    [InlineData(2, "uint*", "passed")]
     [InlineData(2, "delegate* unmanaged[Stdcall]<nint, int>", "passed")]
     [InlineData(2, "int", "failed")]
     [InlineData(3, "byte[]", "passed", "incomplete")]
     [InlineData(3, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPStr)] string", "incomplete", "incomplete")]
+    [InlineData(3, "sbyte*", "passed")]
     [InlineData(3, "ushort*", "incomplete")]
+    [InlineData(3, "uint", "failed")]
     [InlineData(3, "delegate* unmanaged[Stdcall]<nint, int>", "incomplete")]
     [InlineData(4, "global::System.UInt32*", "passed")]
+    [InlineData(4, "int*", "passed")]
+    [InlineData(4, "nuint", "passed")]
+    [InlineData(4, "void*", "passed")]
     [InlineData(4, "ExitCode*", "incomplete")]
     [InlineData(4, "i8*", "incomplete")]
     [InlineData(4, "u4*", "incomplete")]
@@ -1358,6 +1366,7 @@ public sealed class Win32PInvokeTests
     [InlineData(4, "byte[]", "incomplete", "incomplete")]
     [InlineData(4, "byte*", "incomplete")]
     [InlineData(5, "nint", "passed")]
+    [InlineData(5, "Size", "incomplete", "incomplete")]
     [InlineData(5, "double", "failed")]
     [InlineData(6, "nint*", "passed")]
     [InlineData(6, "uint*", "failed")]
@@ -1369,7 +1378,7 @@ public sealed class Win32PInvokeTests
         string[] types = ["nint", "nint", "void*", "byte*", "uint*", "nuint", "nuint*"];
         types[index] = type;
         using var component = new TemporaryComponent();
-        string source = "using i8 = System.SByte; enum ExitCode : uint { } struct u4 { long Value; } static unsafe class Native { " +
+        string source = "using i8 = System.SByte; using Size = System.UIntPtr; enum ExitCode : uint { } struct u4 { long Value; } static unsafe class Native { " +
             "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] static extern int Slots(" +
             string.Join(", ", types.Select((text, position) => $"{text} p{position}")) + "); }";
         var project = new Win32PInvoke.LayoutProject("Probe.csproj", []) { ResolveReferences = () => new(null, [], true, new("Release", platform, "net10.0")) };
@@ -1382,6 +1391,28 @@ public sealed class Win32PInvokeTests
         Assert.Equal(result.Result != "incomplete" ? null
             : named ? $"HAIRS cannot tell what {type} leads to, because other code defines the type." : "HAIRS cannot judge every difference.", result.Problem);
         string Result(string name) => Assert.Single(result.Properties, item => item.Name == $"{name}.parameter[{index}]").Result;
+    }
+
+    // .NET can make a bool of four bytes, of two or of one, so it has to say which.
+    [Theory(Timeout = 600000)]
+    [InlineData("int", "", "passed", "passed")]
+    [InlineData("uint", "", "passed", "passed")]
+    [InlineData("bool", "Bool", "passed", "passed")]
+    [InlineData("bool", "", "passed", "incomplete")]
+    [InlineData("bool", "U1", "failed", "failed")]
+    [InlineData("bool", "VariantBool", "failed", "failed")]
+    [InlineData("byte", "", "failed", "passed")]
+    [InlineData("float", "", "failed", "passed")]
+    public void A_BOOL_takes_four_bytes(string type, string marshalling, string signature, string expected)
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        using var component = new TemporaryComponent();
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
+            Assert.IsType<MethodDeclarationSyntax>(SyntaxFactory.ParseMemberDeclaration($"[{interop}DllImport(\"kernel32.dll\", SetLastError = true)] " +
+                (marshalling.Length == 0 ? "" : $"[return: {interop}MarshalAs({interop}UnmanagedType.{marshalling})] ") +
+                $"static extern {type} CloseHandle(nint handle);")));
+        Assert.Equal((signature, expected), (Result("signature.return"), Result("marshalling.return")));
+        string Result(string name) => Assert.Single(result.Properties, item => item.Name == name).Result;
     }
 
     // Without exact spelling, .NET finds the function with an A as well.

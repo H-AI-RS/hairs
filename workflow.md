@@ -246,7 +246,7 @@ Pass exactly one mode per run. Pass `--root <dir>` to work from another director
 
 With a [verification policy](#deterministic-verification), the review starts with everything that stops the check, including contradictions in declarations that are already signed or exempt. Below each declaration, the wizard shows what matches its reference, what does not and why, and whether a release still needs a signature there. It also says if no catalog has an entry for an import or a constant.
 
-**Finalize.** Finalization checks each approval against the current declaration, signs matching approvals, regenerates the artifacts, and reports the regular assurance check and the release check separately. It exits with code 0 only when the release check passes too, so expect code 1 while other units are still pending. If a declaration needs another review, resume the session and then rerun finalization. If a write fails, address the reported file error and rerun finalization. The wizard recognizes matching signatures already on disk.
+**Finalize.** Finalization checks each approval against the current declaration, signs matching approvals, regenerates the artifacts, and reports the regular assurance check and the release check separately. It exits with code 0 only when the release check passes too and no finding or question is open, so expect code 1 while other units are still pending. If a declaration needs another review, resume the session and then rerun finalization. If a write fails, address the reported file error and rerun finalization. The wizard recognizes matching signatures already on disk.
 
 The session file is local working state, and the only place where findings, questions and notes are kept. Keep it while the review is active, and leave `.hairs-wizard/` out of version control. When the component configuration changes, resume the review to rebuild the queue and review the affected scope again before finalizing.
 
@@ -272,7 +272,7 @@ This changes `// Broiler-AI:`, `// Broiler-Human:` and `// Broiler-Falsified-If:
 | `schema` | | Format version. Must be `1`. |
 | `component` | Directory name | Name used in reports. |
 | `projects` | Required | The `.csproj` files whose sources are covered. |
-| `exclude` | None | Globs to leave out, each a string or `{ "glob", "reason" }`. A glob without `/` matches file names in any directory. The manifest records the content of each excluded file, so that a change to it is noticed. |
+| `exclude` | None | Globs to leave out, each a string or `{ "glob", "reason" }`. A glob without `/` matches file names in any directory. The manifest records the content of each excluded file, so that a change to it is noticed. It leaves out files in `bin` and `obj` directories, links that lead out of the component, and everything in `external` mode. |
 | `excludeBuildOutputAtAnyDepth` | `true` | Also leave out `bin` and `obj` directories below the top level of a project. |
 | `mode` | `"owned"` | `"external"` if another tool writes the annotations. HAIRS then only reads them. |
 | `exemptionPredicate` | `"strict"` | `"owning-component"` exempts more code. See [exemptions](concepts.md#exemptions). |
@@ -395,6 +395,11 @@ lineage when multiple references appear to agree.
    `Hairs.Cli` version for the review and for CI. When you build from source,
    set `ContinuousIntegrationBuild=true` in the environment for both builds,
    which removes the path, and use the same SDK version.
+
+   A fingerprint of a catalog, or of a file that a catalog pins, is the SHA-256
+   of its bytes. Git can change the line endings of a text file on checkout, so
+   HAIRS accepts the same text with LF and with CRLF. It shows the fingerprint
+   of the LF version.
 5. Protect policy and reference changes through human-reviewed repository
    controls and run a trusted HAIRS build in CI. The reviewer field records
    who approved the policy. Repository review authenticates that approval.
@@ -418,12 +423,16 @@ how it is written:
 - **Constants** are compared by type, name and value, so `0x2A` equals `42`. A
   value can consist of literals, operators, casts and built-in types, for
   example `-1`, `1 << 3` or `int.MaxValue`. A value that uses other code, a
-  constant with an attribute, and a file with `#if` or `#define` are incomplete.
+  constant with an attribute, a string with a line break of the file, and a file
+  with `#if` or `#define` are incomplete.
 - **`DllImport` methods** are compared by library, entry point, options, return
   value and parameters. Qualified names, the order of attributes, stated
   defaults and parameter names make no difference. `LibraryImport` methods are
   incomplete. For Windows, use the `win32-pinvoke` scope, which does not rely on
   a hand-written reference.
+
+Names of parameters are not compared in any scope. Two parameters of the same
+type can be swapped without a difference, so check their order yourself.
 
 A match can satisfy J11 for a pending constant whose security and IP risks are
 both assessed `None` or `Low`. It covers only that declaration. Its uses,
@@ -445,9 +454,10 @@ own.
 A property fails only if both sides state something that cannot be true at the
 same time, such as two values, or two parameters of different size. What only one
 side states, and what depends on other code, such as an alias or a constant as
-the library name, is incomplete. So are another accessibility and another type
-for the same number. A different `SetLastError` is a contradiction, even if the
-code never reads the error.
+the library name, is incomplete. So are another accessibility, another type for
+the same number, and a pointer to bytes where the reference has another pointer,
+because bytes often stand for memory of any content. A different `SetLastError`
+is a contradiction, even if the code never reads the error.
 
 `J12` also reports the following, because the comparison would otherwise stop
 without anyone noticing:
@@ -465,8 +475,8 @@ the scanned source text, and in `runtime` the .NET version, which the verifier
 fingerprint does not cover.
 
 `assurance status` counts the results, and the [review wizard](#review-wizard)
-shows them for each declaration. The generated reports only name the policy,
-because a result can depend on the machine. Source annotations and generated
+shows them for each declaration. The generated reports only say that there is a
+policy, because a result can depend on the machine. Source annotations and generated
 human-review counts continue to record human decisions only.
 
 #### Pin Windows SDK metadata and documentation
@@ -534,12 +544,28 @@ options can be `EntryPoint`, `CallingConvention`, `SetLastError`,
 makes the result incomplete. The verifier supports
 numeric primitives, native-size integers, pointers to supported scalars,
 Win32 enum storage widths, and `HANDLE` and `BOOL` typedefs. `HWND` and
-`LPARAM` are compared as native-size integers. What counts is the storage: an
-integer may have the other sign, and `nint` or `void*` may stand for any pointer.
-A `HANDLE` has to be `nint` or `void*`. An input
-`PWSTR` can use a raw `char*` or `ushort*`, or an explicit `LPWStr` string
-projection. The review wizard lists every type that differs from the reference
-but has the same storage.
+`LPARAM` are compared as native-size integers.
+
+What counts is the storage. A type passes if it holds the same bytes, and fails
+only if the bytes cannot be the same:
+
+| The metadata has | Passes | Is incomplete | Fails, for example |
+|---|---|---|---|
+| An integer or an enum | An integer of the same size, with either sign | A type that your code defines | An integer of another size, `float` |
+| `BOOL` | `int`, `uint`, a `bool` marked `Bool` | A `bool` without `MarshalAs` | A `bool` marked `U1` |
+| Any pointer, a handle, `LPARAM` | `nint`, `nuint`, `void*` | Other pointers, except as below | `uint` |
+| `void*` | Any pointer | `byte[]` and strings | `uint` |
+| `uint*` | `uint*`, `int*` | `byte*`, a pointer to a type that your code defines | `ulong*` |
+| `byte*` | `byte*`, `sbyte*` | Any other pointer | `uint` |
+| An input `PWSTR` | `char*`, `ushort*`, a string marked `LPWStr` | `byte*`, a string without `MarshalAs` | `uint*`, a string marked `LPStr` |
+
+The metadata does not say how .NET has to pass a `byte[]` or a string for another
+type, so both are incomplete there. The exception is an input `byte[]` whose
+`LPArray` attribute names the parameter that the metadata gives for its size. A
+number of the size of a pointer, such as `long` for a handle, is incomplete if
+the selected platform has pointers of that size, and fails otherwise. The review
+wizard lists every type that differs from the reference but has the same storage.
+
 `SECURITY_ATTRIBUTES*` and `OVERLAPPED*` can be passed as opaque
 `void*` or `nint` values, or as typed pointers to verify their layouts.
 For typed pointers, the managed structs may be in any covered source file
@@ -573,7 +599,9 @@ the size, the alignment and the bytes that each field covers with
 the pinned WinMD. A struct may nest its fields in another way or leave out an
 alternative of a union, as .NET's own `NativeOverlapped` does for
 `OVERLAPPED`. If it covers the same bytes with fields of another size or kind,
-the result is incomplete. With `--platform x86`, `x64`, or `ARM64`, it computes
+the result is incomplete. So is a struct with an inline array or a fixed buffer.
+Names of fields are not compared either, so check their order yourself.
+With `--platform x86`, `x64`, or `ARM64`, it computes
 byte sizes, alignment, and sequential offsets using the importing project's
 selected Windows ABI for both layouts. The calculation uses four-byte
 pointers for x86 and eight-byte pointers for x64 and ARM64. Without one of

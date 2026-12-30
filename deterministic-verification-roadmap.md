@@ -32,7 +32,7 @@ More checks only help if a bad result stops something. Before this step, it coul
 - [x] **A contradiction stops the check** with the new rule `J12`, whoever has signed the declaration.
 - [x] **So does a policy that cannot be applied**, for example after a HAIRS update, and a pinned file that is missing or has changed.
 - [x] **Values are compared, not spelling.** `0x2A` equals `42`, and `nint` can stand for a pointer. A difference that HAIRS cannot judge is incomplete, not failed. In a test, 9 of 12 correct ways to write the same Windows import used to fail.
-- [x] **Reviewers see the results.** The review wizard shows them next to each declaration, and `assurance status` counts them. The generated reports only name the policy, because a result can depend on the machine.
+- [x] **Reviewers see the results.** The review wizard shows them next to each declaration, and `assurance status` counts them. The generated reports only say that there is a policy, because a result can depend on the machine.
 - [x] **Declarations without a reference are listed**, both imports and constants.
 - [x] **The inputs are watched.** `hairs supply-chain` lists the policy, the catalogs and the pinned files. The manifest records the content of files that are left out with `exclude`.
 - [x] **A policy can use several catalogs**, for example Windows metadata and an RFC.
@@ -72,6 +72,7 @@ The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD`. 
 - [ ] **Versions that can move.** `uses: actions/checkout@v5` runs whatever the tag points to on that day, while the review of the workflow stays current. In 2025, attackers [moved the tags of a popular action](https://nvd.nist.gov/vuln/detail/CVE-2025-30066). Require commit hashes for actions and digests for container images. This repository uses tags in all seven places.
 - [ ] **Outside input in scripts.** A workflow that pastes `${{ github.event… }}` into a script lets that text run as code. The NuGet workflow of HAIRS does this with three inputs, which only people with write access can set.
 - [ ] **Key files.** Report keystores and private keys in the repository. `hairs supply-chain` does not list them today, and a reviewer cannot read what a binary file contains.
+- [ ] **More excluded files.** The manifest does not record excluded files in `bin` and `obj` directories or behind links that lead out of the component, and nothing in `external` mode. The compiler can still read them.
 - [ ] **Packages without a lock.** Require lock files, so that a restore cannot bring in other content than before. This repository has none.
 - [ ] **Packages that differ from the source.** Build a published package again from its commit and compare the two. This is aimed at attacks on the build itself, such as SolarWinds. It needs [reproducible builds](pinvoke-verifier-roadmap.md#1-make-the-verifier-fingerprint-reproducible) first.
 

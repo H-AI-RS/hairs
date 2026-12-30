@@ -122,6 +122,8 @@ internal static partial class AssuranceCommand
         WizardReviewSummary([.. session.Queue], output);
         // A constant that matches its reference needs no signature, but somebody may still have found something.
         bool open = session.Queue.Any(entry => entry.Decision?.Outcome is WizardOutcome.Finding or WizardOutcome.Question);
+        if (open)
+            output.WriteLine("The review is not finished while a finding or question is open. Use --review --revisit to decide it.");
         return invalid == 0 && failed == 0 && !open && generation == Done && check == Done && release == Done ? Done : Refused;
     }
 

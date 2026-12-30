@@ -13,7 +13,7 @@ The items under "Next" were inferred in December 2026 from those limits and from
 - **Representative Win32 APIs added.** `EnumWindows` covers callbacks, `WriteFile` covers byte buffers and count-linked marshalling, and the change-notification APIs cover ownership and release. Pinned tests exercise declaration mismatches and missing documentation.
 - **Installed SDK comparison added.** Controlled fixtures compare Compile items, output-bearing project references, effective build properties, compiler defines, and nearest compatible framework selection. HAIRS selects and propagates the nearest supported plain .NET framework, legacy .NET Core target, or .NET Standard fallback and surfaces unsupported selections or conflicting reference builds as incomplete.
 
-- **Equal declarations no longer fail.** The checks compare what is stored where: an integer may have the other sign, `nint` can stand for a pointer, `kernel32` for `kernel32.dll`, and a struct may leave out an alternative of a union, as `NativeOverlapped` does. In a test, 9 of 12 correct ways to write the same import used to fail. That matters more now, because a contradiction stops the check ([step 1](deterministic-verification-roadmap.md#1-make-every-result-count)).
+- **Equal declarations no longer fail.** The checks compare what is stored where: an integer may have the other sign, `nint` can stand for a pointer, `kernel32` for `kernel32.dll`, and a struct may leave out an alternative of a union, as `NativeOverlapped` does. A type that HAIRS cannot judge, such as one that the code defines itself, is incomplete. In a test, 9 of 12 correct ways to write the same import used to fail. That matters more now, because a contradiction stops the check ([step 1](deterministic-verification-roadmap.md#1-make-every-result-count)).
 - **Every incomplete result has a reason.** The report names the attribute, option or spelling that HAIRS cannot read, and shows the first compiler errors if a project does not compile for a layout check.
 
 ## Next
@@ -49,7 +49,7 @@ Declarations in the right column come back as incomplete today and fall back to 
 | Callbacks | Function pointer for `WNDENUMPROC` | Other callback types, delegates |
 | Owned handles | `SafeHandleMinusOneIsInvalid`, released through `kernel32.dll` | Other `SafeHandle` base classes and libraries |
 | Windows types | `BOOL`, `HANDLE`, `HWND`, `LPARAM`, `PWSTR` | `WPARAM`, `LRESULT`, `HRESULT`, `HMODULE`, `PSTR` |
-| Structs behind pointers | `SECURITY_ATTRIBUTES`, `OVERLAPPED` | Other structs |
+| Structs behind pointers | `SECURITY_ATTRIBUTES`, `OVERLAPPED` | Other structs, inline arrays, fixed buffers |
 
 **Measured need.** Broiler.Native (commit `837aec7`) has 191 Windows imports, and the pinned metadata knows 190 of them. All 190 come back as incomplete, because 188 use `LibraryImport` and two use short attribute names. To see what is needed after that, the imports were rewritten in a copy to the form that HAIRS reads. 37 of them then passed. The others need one or more of these:
 
@@ -71,6 +71,7 @@ A different `SetLastError` counts as a contradiction, so these 41 imports would 
 - [ ] Read `LibraryImport` and short attribute names. A `LibraryImport` method has no body until a source generator adds one, so the layout check also has to compile without it. Today one such method makes all layout checks of its project incomplete.
 - [ ] Work through the rest of the table from top to bottom.
 - [ ] Read callbacks, handle releases and struct types from the metadata instead of matching fixed names.
+- [ ] Notice swapped parameters and fields. HAIRS compares only their types, so two of the same type can change places. The metadata has their names, and the review wizard could show both lists.
 - [ ] Compare the minimum Windows version and the processor architecture. The metadata gives the first for 11,021 of its 18,364 functions and the second for 224, such as `SetWindowLongPtrW`.
 - [ ] Report imports that do not say where to look for their library. By default, .NET also searches the current directory, where someone could plant another DLL ([CA5392](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca5392)). None of the imports in Broiler.Native sets `DefaultDllImportSearchPaths`.
 

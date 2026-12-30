@@ -646,6 +646,12 @@ public sealed class DeterministicVerificationTests
 
         var debug = project.Run("check", "--root", project.Root, "--configuration", "Debug");
         Assert.Contains(number.Length == 0 ? "[win32-pinvoke] passed" : "The file has no method with this name in the selected build.", debug.Output);
+
+        // The wizard shows the declaration of the scan, so it says if the result belongs to the other one.
+        Assert.Equal(0, Wizard(project, "--prepare").Exit);
+        string review = Wizard(project, "--review", "d\nPilotReviewer\n\nd\n\nd\n\n", ["--configuration", "Release"]).Output;
+        Assert.Contains("Reference check: failed", review);
+        Assert.Equal(number.Length == 0, review.Contains($" for line {line}, which the selected build contains instead"));
     }
 
     // Git changes the line endings of a text file on checkout. The content that a person approved is the same.
@@ -733,6 +739,7 @@ public sealed class DeterministicVerificationTests
         Wizard(project, "--review", $"a\nPilotReviewer\n\n{decision}\nThe reference is out of date\n");
         var result = Wizard(project, "--finalize");
         Assert.Contains(": no violations (release).", result.Output);
+        Assert.Equal(exit == 1, result.Output.Contains("The review is not finished while a finding or question is open. Use --review --revisit to decide it."));
         Assert.Equal(exit, result.Exit);
     }
 

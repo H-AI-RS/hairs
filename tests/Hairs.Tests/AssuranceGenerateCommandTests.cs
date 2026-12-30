@@ -152,16 +152,21 @@ public sealed class AssuranceGenerateCommandTests
         string Hash(string path) => ReviewContentHash.Compute(component.ReadBytes(path), path);
     }
 
-    [Fact(Timeout = 600000)]
-    public void A_Change_Behind_An_Excluded_Link_Is_Noticed()
+    // What is outside the component differs between machines, so the manifest cannot record it.
+    [Theory(Timeout = 600000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_Change_Behind_An_Excluded_Link_Is_Noticed_Inside_The_Component(bool inside)
     {
         using TemporaryComponent component = Component(Excluding);
+        using TemporaryComponent other = Component();
+        TemporaryComponent target = inside ? component : other;
         component.Write("src/Probe/Counter.cs", Counter);
-        component.Write("shared/Tables.txt", "static class Tables { }\n");
+        target.Write("shared/Tables.txt", "static class Tables { }\n");
         component.Folder("src/Probe/Generated");
         try
         {
-            File.CreateSymbolicLink(component.PathOf(Tables), component.PathOf("shared/Tables.txt"));
+            File.CreateSymbolicLink(component.PathOf(Tables), target.PathOf("shared/Tables.txt"));
         }
         catch (Exception exception) when (OperatingSystem.IsWindows() && exception is IOException or UnauthorizedAccessException)
         {
@@ -170,8 +175,9 @@ public sealed class AssuranceGenerateCommandTests
 
         Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
         Assert.Equal(0, Check(component).Exit);
-        component.Write("shared/Tables.txt", "static class Tables { const int Changed = 1; }\n");
-        Assert.Contains($"J7 {Tables} is excluded from the review, and its content differs", Check(component).Output);
+        target.Write("shared/Tables.txt", "static class Tables { const int Changed = 1; }\n");
+        Assert.Equal(inside, Check(component).Output.Contains($"J7 {Tables} is excluded from the review, and its content differs"));
+        Assert.Equal(inside ? 1 : 0, Check(component).Exit);
     }
 
     [Fact(Timeout = 600000)]

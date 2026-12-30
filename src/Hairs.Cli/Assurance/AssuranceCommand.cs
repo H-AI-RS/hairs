@@ -482,12 +482,13 @@ internal static partial class AssuranceCommand
                 applied (J12). --sources-only compares only the covered files and the manifest's
                 arrays, for a component whose own tooling owns the prose. --config reads the
                 configuration from elsewhere, for a component that has none.
-                --configuration, --platform and --target-framework select the build
-                properties used for conditional project references in Win32 layout checks.
+                --configuration, --platform and --target-framework select the build that
+                references are compared with. It decides which code behind #if counts, how
+                large a pointer is, and which conditional project references are active.
                 --annotation-prefix puts a path before every file= (the component's directory,
                 when the workflow runs from a parent); --annotation-limit caps the ::error lines
                 per rule and counts the rest.
-        status  A short summary of units, annotations and states.
+        status  A short summary of units, annotations, states and reference checks.
         prune   Removes the annotation lines the rubric no longer asks for: the whole block above
                 a unit the exemption predicate exempts (a named value, once "namedValues" is
                 "watched"), and the Hairs-Falsified-If line of a block assessed Security=None,
