@@ -145,7 +145,7 @@ public sealed class DeterministicVerificationTests
         JsonNode evidence = Single(Verify(project, Constants(declaration), Constant(reference)));
 
         Assert.Equal(result, evidence["result"]!.GetValue<string>());
-        Assert.Equal(result != "passed", evidence["humanReviewRequired"]!.GetValue<bool>());
+        Assert.Equal(result != "passed" || declaration.Contains("nuint"), evidence["humanReviewRequired"]!.GetValue<bool>());
         if (property is not null)
         {
             JsonNode difference = Assert.Single(evidence["properties"]!.AsArray(), item => item!["result"]!.GetValue<string>() == "failed")!;
@@ -339,7 +339,7 @@ public sealed class DeterministicVerificationTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("public const int Limit = Base + 1; private const int Base = 41;", "Probe.Constants.Limit", "The value 'Base + 1' refers to other code.")]
+    [InlineData("public const int Limit = Base + 1; private const int Base = 41;", "Probe.Constants.Limit", "The value 'Base + 1' is made of more than literals and built-in types.")]
     [InlineData("[System.Obsolete] public const int Limit = 42;", "Probe.Constants.Limit", "A constant with an attribute cannot be compared.")]
     [InlineData("public const int Limit = 42;\n#if DEBUG\n#endif", "Probe.Constants.Limit", "The file uses conditional compilation.")]
     [InlineData("public const int Limit = 42;", "Probe.Constants.Other", "The file has no declaration with this name.")]
@@ -356,6 +356,34 @@ public sealed class DeterministicVerificationTests
         Assert.Equal("incomplete", Single(check)["result"]!.GetValue<string>());
         Assert.Equal(reason, Single(check)["problem"]!.GetValue<string>());
         Assert.Contains("    " + reason, project.Run("check", "--root", project.Root).Output);
+    }
+
+    // Other code can give these names another meaning, for example with "using nint = System.Int32;".
+    [Theory(Timeout = 600000)]
+    [InlineData("public const nint Limit = 42;")]
+    [InlineData("public const nuint Limit = 42;")]
+    [InlineData("public const long Limit = (nint)42;")]
+    [InlineData("public const int Limit = sizeof(nint) == 0 ? 0 : 42;", "incomplete")]
+    public void A_name_that_other_code_can_define_never_replaces_a_signature(string declaration, string result = "passed")
+    {
+        using var project = new TemporaryComponent();
+        JsonObject check = Verify(project, Constants(declaration), Constant(declaration));
+        Assert.Equal(result, Single(check)["result"]!.GetValue<string>());
+        Assert.True(Single(check)["humanReviewRequired"]!.GetValue<bool>());
+        Assert.Equal(2, check["rules"]!["J11"]!.GetValue<int>());
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("\"e\u0301\"", "\"\u00e9\"", "value is \"e\\u0301\", and the reference says \"\\u00E9\"")]
+    [InlineData("\"a\u202eb\"", "\"ab\"", "value is \"a\\u202Eb\", and the reference says \"ab\"")]
+    [InlineData("\"p\u0430y\"", "\"pay\"", "value is \"p\\u0430y\", and the reference says \"pay\"")]
+    public void A_difference_that_nobody_can_see_is_spelled_out(string value, string reference, string expected)
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants($"public const string Limit = {value};"), Constant($"public const string Limit = {reference};"));
+        var result = project.Run("check", "--root", project.Root);
+        Assert.Contains(expected, result.Output);
+        Assert.DoesNotContain(value, result.Output, StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 600000)]
@@ -434,7 +462,7 @@ public sealed class DeterministicVerificationTests
         Assert.Contains("  Matches: accessibility, type, name", shown[2]);
         Assert.Contains("  value: failed (expected 42, found 43)", shown[2]);
         Assert.Contains("Reference check: incomplete (Test specification 1, §3)", shown[3]);
-        Assert.Contains("  The value 'Right + 1' refers to other code.", shown[3]);
+        Assert.Contains("  The value 'Right + 1' is made of more than literals and built-in types.", shown[3]);
         Assert.Contains("Reference check: none, because no catalog has an entry for this constant.", shown[4]);
         Assert.Contains("Reference check: none, because no catalog has an entry for this import.", shown[5]);
     }
@@ -498,6 +526,7 @@ public sealed class DeterministicVerificationTests
         if (configuration == "Release")
         {
             Assert.Contains("  Matches: library, entryPoint, callingConvention, setLastError, signature, marshalling", review);
+            Assert.Contains("  Other type, same storage: signature.return (i4 for BOOL), signature.parameter[0] (intptr for HANDLE)", review);
             Assert.DoesNotContain("A release needs no signature here", review);
         }
 

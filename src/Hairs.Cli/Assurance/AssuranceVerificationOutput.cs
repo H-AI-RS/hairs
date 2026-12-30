@@ -84,6 +84,11 @@ internal static partial class AssuranceCommand
                 .SelectMany(group => group.All(Matches) ? [group.Key] : group.Where(Matches).Select(property => property.Name))];
             if (matches.Length != 0)
                 output.WriteLine($"  Matches: {string.Join(", ", matches)}");
+            string[] projected = [.. PropertiesOf(evidence).Where(property => Matches(property) &&
+                property.Name.StartsWith("signature.", StringComparison.Ordinal) && property.Expected != property.Actual)
+                .Select(property => $"{property.Name} ({property.Actual} for {property.Expected})")];
+            if (projected.Length != 0)
+                output.WriteLine($"  Other type, same storage: {string.Join(", ", projected)}");
             WriteDetails(evidence, "  ", output);
         }
 
@@ -99,11 +104,13 @@ internal static partial class AssuranceCommand
         foreach (Win32PInvoke.Property property in PropertiesOf(evidence).Where(property => !Matches(property)))
         {
             output.WriteLine($"{indent}{property.Name}: {property.Result} " +
-                $"(expected {property.Expected ?? "unsupported"}, found {property.Actual ?? "unsupported"})");
+                $"(expected {Shown(property.Expected)}, found {Shown(property.Actual)})");
         }
 
         if (evidence.Win32?.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
             output.WriteLine($"{indent}This result depends on file times, which differ between machines: {string.Join(", ", files)}");
+
+        static string Shown(string? value) => value is null ? "unsupported" : DeterministicVerification.Visible(value);
     }
 
     private static string ResultCounts(DeterministicVerification verification) =>

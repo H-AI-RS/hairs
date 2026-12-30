@@ -31,6 +31,12 @@ internal sealed class DeclarationFacts
     /// <summary>Why the declaration cannot be compared, or null.</summary>
     internal string? Problem { get; }
 
+    /// <summary>
+    /// Whether nothing elsewhere can change what the declaration means. <c>nint</c> and <c>nuint</c> are no
+    /// keywords, so an alias or a type of that name can stand for something else.
+    /// </summary>
+    internal bool IsUnmistakable { get; private init; }
+
     /// <summary>Whether a declaration states a fact that usually has a source elsewhere: <c>import</c>, <c>constant</c> or null.</summary>
     internal static string? KindOf(MemberDeclarationSyntax node) => node switch
     {
@@ -67,7 +73,7 @@ internal sealed class DeclarationFacts
         if (!IsBuiltIn(declaration.Type))
             return new($"The type '{Plain(declaration.Type)}' is not built into C#.");
         if (!IsSelfContained(value))
-            return new($"The value '{Plain(value)}' refers to other code.");
+            return new($"The value '{Plain(value)}' is made of more than literals and built-in types.");
 
         // Only the tokens count. Comments and directives around them change nothing, and a line
         // break inside a string is what the checkout made of it.
@@ -78,7 +84,7 @@ internal sealed class DeclarationFacts
             is not IFieldSymbol { HasConstantValue: true } constant)
             return new($"The value '{Plain(value)}' is not a constant of type '{Plain(declaration.Type)}'.");
 
-        var facts = new DeclarationFacts(null);
+        var facts = new DeclarationFacts(null) { IsUnmistakable = !declaration.DescendantNodes().Any(IsRedefinable) };
         facts.AddAccessibility(field, statedOnly);
         facts.values.Add("type", constant.Type.ToDisplayString());
         facts.values.Add("name", constant.Name);
@@ -150,8 +156,9 @@ internal sealed class DeclarationFacts
             values.Add(Accessibility, node.Parent is InterfaceDeclarationSyntax ? "public" : "private");
     }
 
-    private static bool IsBuiltIn(TypeSyntax type) =>
-        type is PredefinedTypeSyntax or IdentifierNameSyntax { Identifier.ValueText: "nint" or "nuint" };
+    private static bool IsBuiltIn(TypeSyntax type) => type is PredefinedTypeSyntax || IsRedefinable(type);
+
+    private static bool IsRedefinable(SyntaxNode node) => node is IdentifierNameSyntax { Identifier.ValueText: "nint" or "nuint" };
 
     // Without a name that something else declares, the value is the same wherever the declaration stands.
     private static bool IsSelfContained(ExpressionSyntax expression) => expression switch

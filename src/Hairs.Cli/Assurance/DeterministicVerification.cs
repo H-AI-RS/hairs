@@ -156,7 +156,11 @@ internal sealed class DeterministicVerification
         var (expected, actual) => $"{property.Name} is {Short(actual!)}, and the reference says {Short(expected!)}",
     };
 
-    private static string Short(string value) => value.Length <= 200 ? value : value[..200] + "…";
+    private static string Short(string value) => Visible(value.Length <= 200 ? value : value[..200] + "...");
+
+    /// <summary>The text in ASCII, because two different letters, or a letter and its accent, can look the same.</summary>
+    internal static string Visible(string value) =>
+        string.Concat(value.Select(character => character < 0x7F ? character.ToString() : $"\\u{(int)character:X4}"));
 
     private static string? Unusable(Policy policy, Approval[] approvals) =>
         policy.Schema != 1 ? "Its schema must be 1."
@@ -278,7 +282,7 @@ internal sealed class DeterministicVerification
                         (expected.Problem is { } wrong ? "The declaration in the catalog cannot be used. " + wrong : null);
                     var properties = problem is not null ? null : DeclarationFacts.Compare(expected, found);
                     bool passed = properties?.All(property => property.Result == "passed") == true;
-                    bool credit = passed && entry.Scope == Constant && unit is { State: AssuranceUnitState.HumanPending } &&
+                    bool credit = passed && entry.Scope == Constant && found.IsUnmistakable && unit is { State: AssuranceUnitState.HumanPending } &&
                         unit.Annotation?.Field("Security") is "None" or "Low" &&
                         unit.Annotation?.Field("IP") is "None" or "Low";
 
