@@ -170,7 +170,7 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 351 test methods, which expand to 1,227 test cases. 31 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
+The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 366 test methods, which expand to 1,453 test cases. 31 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.
@@ -193,7 +193,7 @@ The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 3
 - `AssuranceWizardTests`: Preview, preparation and retry, scripted review, invalidated approvals, and finalization.
 - `DeterministicVerificationTests`: What counts for a release, what fails the check (J12), what needs a person, and how check, status and the wizard show it.
 - `Win32ConstantTests`: Constants, enums, GUIDs and handles compared with Windows metadata, and which of them count for a release.
-- `CatalogDraftTests`: What `draft-catalog` writes and what it leaves to a person, that values play no part, and that an existing catalog stays as it is.
+- `CatalogDraftTests`: Which place `draft-catalog` finds for a name, when it leaves the choice to a person, that values play no part, and that an existing catalog stays as it is.
 - `Win32PInvokeTests`: Signatures, marshalling, struct layouts, project evaluation, and the pinned Windows metadata.
 - `Win32ProjectEvaluationTests`: Comparison of project evaluation with the installed SDK by running `dotnet msbuild`.
 
