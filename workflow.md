@@ -518,7 +518,7 @@ imports. Documentation is not needed here.
 | A `static readonly` handle: `nint`, `nuint`, `IntPtr` or `UIntPtr` | The same | Name, value and type |
 | A `static readonly Guid` | The same, or only an interface or class in `metadataType` | Name and value |
 | An enum | Only the enum in `metadataType` | Size, and the name and value of each member |
-| An enum that Windows has only as single constants, such as `WM` | An `Apis` class in `metadataType`, and each member in `members` | The name and value of each member |
+| An enum that Windows has under another name or as single constants, such as `WM` | The enum or an `Apis` class in `metadataType`, and in `members` each member that HAIRS does not find there | The same, but the size only for an enum |
 
 - **Values** have to be equal. Another integer type makes no difference, because
   a `#define` in C has no type. The same bytes with another sign are incomplete,
@@ -530,8 +530,9 @@ imports. Documentation is not needed here.
   leave out the start of the Windows name up to an underscore, so `Close` fits
   `WM_CLOSE`. It cannot leave out words such as `NO`, and it must not be the name
   of a constant with another value anywhere in the metadata. The class around a
-  constant belongs to its name. `VK.DELETE` therefore means `VK_DELETE`, and not
-  `DELETE`, which is an access right. For a GUID, words such as `IID` and `CLSID`
+  constant completes a single word. `VK.DELETE` therefore means `VK_DELETE`, and
+  not `DELETE`, which is an access right. A name with an underscore is complete
+  without it, as in `Key.MOD_SHIFT`. For a GUID, words such as `IID` and `CLSID`
   can be left out, but the ID of an interface never fits a class. Any other name
   is incomplete.
 - **Enum members** are found by their names. They can leave out the name of the
@@ -552,7 +553,9 @@ these is true:
 
 - Its type differs from the one in the metadata. A handle or a pointer is an
   `nint` there, so a `const int` with its value does not count.
-- Its name leaves something out, or Windows uses it for two values.
+- Its name leaves something out, or can also stand for a Windows constant with
+  another value. For a single word, this includes longer names. `XBUTTON1`, for
+  example, can be short for `VK_XBUTTON1`.
 - The metadata has it only for some processors, or `--platform` is `x86`.
 - Its file contains `#if`. HAIRS then reads the code of the
   [selected build](#symbols-and-project-files).
@@ -582,13 +585,13 @@ The output starts with what needs a decision:
 - **Results that HAIRS cannot judge.** For example, name the missing members of an
   enum in `members`.
 - **Names that Windows has for different values.** Add an entry for the one that is
-  meant. A name in C# style can also be short for a longer one, for example
-  `FileNotFound` for `ERROR_FILE_NOT_FOUND`.
+  meant. A single word is often short for a longer name. `XBUTTON1`, for example,
+  is a constant of its own, but it can also mean `VK_XBUTTON1`.
 - **Declarations without an entry, although Windows has the name.** HAIRS cannot
   read the declaration, or Windows has the name for something else, such as text
   instead of a number.
 - **Names that Windows does not have.** The declaration can still mean a Windows
-  constant with another name. Then add an entry by hand.
+  constant with another or a longer name. Then add an entry by hand.
 
 Then go through the other entries. Their names fit, and in most cases their values
 match as well, so look for constants that only happen to have a name from Windows,
