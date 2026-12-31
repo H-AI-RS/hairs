@@ -74,6 +74,8 @@ public sealed class CatalogDraftTests
     [InlineData("public const int Isnormal = 1;", "?REASON.IS_NORMAL, EVENT.EVENT_ISNORMAL")]
     [InlineData("public const int IsNormal = 0;", "REASON.IS_NORMAL")]
     [InlineData("public const int IS_NORMAL = 0;", "REASON.IS_NORMAL")]
+    // C# can split a word of Windows.
+    [InlineData("public const uint WmMouseLeave = 675;", "Controls.Apis.WM_MOUSELEAVE")]
     [InlineData("public const int ICON_ERROR = 16;", "?IconIdentifier.Icon_Error, MESSAGEBOX_STYLE.MB_ICONERROR")]
     // The closest names come first. Two words in C# style, as in WmClose, are complete.
     [InlineData("public const int FileNotFound = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]

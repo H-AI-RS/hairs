@@ -83,11 +83,14 @@ internal sealed partial class Win32PInvoke
                     !LeavesNegationOut(place.Member![..start]) && CompareValues(places[0].Value, place.Value) != "passed");
 
     /// <summary>
-    /// Whether a C# name has all words of a Windows name: MOD_SHIFT is copied, and ModShift has the same words in C# style.
-    /// Others only look alike without case and underscores, as Isnormal and IS_NORMAL, or NOT_READY and NotReady.
+    /// Whether a C# name has all words of a Windows name: MOD_SHIFT is copied, ModShift has the same words in C# style, and
+    /// WmKeyDown splits one of WM_KEYDOWN. Others only look alike, as Isnormal and IS_NORMAL, or NOT_READY and NotReady.
     /// </summary>
     private static bool IsComplete(MetadataImage image, string name) => image.ConstantsByName[Plain(name)].Select(found => image.Reader.GetString(found.Field.Name))
-        .Any(native => HasSeveralWords(native) && (native == name || name.Any(char.IsLower) && Words(native).SequenceEqual(Words(name), StringComparer.OrdinalIgnoreCase)));
+        .Any(native => HasSeveralWords(native) && (native == name || name.Any(char.IsLower) && !WordStarts(native).Except(WordStarts(name)).Any()));
+
+    // Where the words of a name start, without counting underscores.
+    private static IEnumerable<int> WordStarts(string name) => Enumerable.Range(0, name.Length).Where(index => IsWordStart(name, index)).Select(index => Plain(name[..index]).Length);
 
     // Whether an underscore separates words, and does not only stand at the start, as in _2D.
     private static bool HasSeveralWords(string name) => name.Trim('_').Contains('_');

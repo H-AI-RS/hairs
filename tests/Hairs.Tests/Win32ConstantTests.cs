@@ -105,7 +105,7 @@ public sealed class Win32ConstantTests
                 public enum OLD_TOGGLE_STATE { OLD_TOGGLE_STATE_OFF = 5 }
                 public enum NEW_TOGGLE_STATE { NEW_TOGGLE_STATE_OFF, NEW_TOGGLE_STATE_ON }
                 public enum REASON { NotReady = 1, IS_NORMAL = 1 }
-                public enum EVENT { EVENT_NOT_READY = 5, EVENT_ISNORMAL = 0 }
+                public enum EVENT { EVENT_NOT_READY = 5, EVENT_ISNORMAL = 0, EVENT_WMMOUSELEAVE = 7 }
                 public enum LEVEL { Low = 1 }
                 public enum PRF_MONITOR { PRF_NONE = 0, PRF_ALL = 7, PRF_MONITOR_ALL = 3 }
                 public enum LEVEL_FLAGS { LEVEL_LOW = 4 }
