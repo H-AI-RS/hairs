@@ -30,14 +30,16 @@ internal sealed partial class Win32PInvoke
     internal sealed record FrameworkPackEvidence(string Name, string Version, int AssemblyCount, string Fingerprint);
     private sealed record FrameworkReferences(IReadOnlyList<MetadataReference>? Assemblies, FrameworkPackEvidence? Pack, string? Problem);
 
+    // The core library and the one for interop, of the .NET version that HAIRS runs on.
+    private static readonly Lazy<FrameworkReferences> HostReferences = new(() => new([.. new[] { typeof(object), typeof(GeneratedComInterfaceAttribute) }
+        .Select(type => MetadataReference.CreateFromFile(type.Assembly.Location))], null, null));
+
     private FrameworkReferences ReferencesFor(string? framework)
     {
         string key = framework ?? string.Empty;
         if (!frameworkReferences.TryGetValue(key, out FrameworkReferences? references))
         {
-            references = framework is null
-                ? new([.. new[] { typeof(object), typeof(GeneratedComInterfaceAttribute) }.Select(type => MetadataReference.CreateFromFile(type.Assembly.Location))], null, null)
-                : LoadFrameworkReferences(framework);
+            references = framework is null ? HostReferences.Value : LoadFrameworkReferences(framework);
             frameworkReferences.Add(key, references);
         }
 

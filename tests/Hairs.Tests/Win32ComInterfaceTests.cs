@@ -219,6 +219,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] PWSTR a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPTStr)] string a)", Old, "incomplete", "PWSTR", "string", "HAIRS cannot tell yet what Windows gets for this string.")]
     [InlineData("HRESULT M([In] PROPVARIANT a)", "[PreserveSig] int M(ComVariant a)", Generated, "passed")]
     [InlineData("HRESULT M([In] ushort a)", "[PreserveSig] int M(char a)", Old, "passed")]
+    [InlineData("HRESULT M([In] ushort a)", "[PreserveSig] int M(char a)", Generated, "incomplete", "ushort", "char", "The code does not say what Windows gets for this char.")]
     [InlineData("HRESULT M([In] VARIANT a)", "[PreserveSig] int M(object a)", Old, "passed")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(object a)", Old, "incomplete", "POINT", "VARIANT", ".NET hands over a VARIANT here.")]
     [InlineData("HRESULT M([In] SAFEARRAY* a)", "[PreserveSig] int M(int[] a)", Old, "passed")]
@@ -535,6 +536,7 @@ public sealed class Win32ComInterfaceTests
     }
 
     private const string Notify = "IWidget : IUnknown { HRESULT Notify([In] BSTR name, [In] uint count); HRESULT Finish();";
+    private const string NotifyWithId = "IWidget : IUnknown { HRESULT Notify([In] BSTR name, [In] uint count); HRESULT Finish([In] Guid* id);";
 
     [Fact(Timeout = 600000)]
     public void A_wrong_interface_fails_the_check()
@@ -603,11 +605,12 @@ public sealed class Win32ComInterfaceTests
     [InlineData("public struct Count { public uint Value;\n#if DEBUG\n    public uint More;\n#endif\n}\n", "Count", null, "incomplete")]
     [InlineData("public struct Count { public uint Value;\n#if DEBUG\n    public uint More;\n#endif\n}\n", "Count", "Release", "passed")]
     [InlineData("#if DEBUG\npublic enum Unused { }\n#endif\n", "uint", null, "passed")]
+    [InlineData("#if DEBUG\npublic struct Unused { public int Value; }\n#else\npublic struct Unused { public long Value; }\n#endif\n", "uint", null, "passed")]
     public void A_type_can_depend_on_the_build(string declaration, string type, string? configuration, string result)
     {
         using var project = new TemporaryComponent();
         project.Write("Types.cs", "namespace Probe;\n" + declaration);
-        Verify(project, Interface($"[PreserveSig] int Notify(IntPtr name, {type} count);"), Entry(project), tier: 2);
+        Verify(project, Interface($"[PreserveSig] int Notify(IntPtr name, {type} count); [PreserveSig] int Finish(in Guid id);"), Entry(project, NotifyWithId), tier: 2);
         string output = project.Run(["check", "--root", project.Root, .. configuration is null ? [] : new[] { "--configuration", configuration }]).Output;
         Assert.Contains($"Probe.IWidget [win32-com-interface] {result}", output);
         Assert.Equal(result == "incomplete", output.Contains("    The code depends on the configuration. Select one with --configuration."));
@@ -722,15 +725,15 @@ public sealed class Win32ComInterfaceTests
     private static string Interface(string methods) => $"using System;\nusing System.Runtime.InteropServices;\nusing System.Runtime.InteropServices.Marshalling;\nnamespace Probe;\n    {Pending}\n" +
         $"[GeneratedComInterface, Guid(\"{Widget}\")]\npublic partial interface IWidget\n{{\n{string.Concat(methods.Split("; ").Select(method => $"    {Pending}\n    {method.TrimEnd(';')};\n"))}}}\n";
 
-    private static object Entry(TemporaryComponent project)
+    private static object Entry(TemporaryComponent project, string native = Notify)
     {
-        project.WriteBytes("Windows.Win32.winmd", MetadataWith(Notify));
+        project.WriteBytes("Windows.Win32.winmd", MetadataWith(native));
         return new
         {
             file = "Constants.cs", assembly = "Probe", subject = "Probe.IWidget", scope = "win32-com-interface", locator = "IWidget",
             win32 = new
             {
-                metadata = new { file = "Windows.Win32.winmd", version = "test", fingerprint = DeterministicVerification.Fingerprint(MetadataWith(Notify)) },
+                metadata = new { file = "Windows.Win32.winmd", version = "test", fingerprint = DeterministicVerification.Fingerprint(MetadataWith(native)) },
                 metadataType = "Windows.Win32.Com.IWidget",
             },
         };

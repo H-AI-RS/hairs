@@ -197,7 +197,8 @@ internal sealed partial class Win32PInvoke
         INamedTypeSymbol[] types = [.. managed.Methods.SelectMany(method => method.Method.Parameters.Select(parameter => parameter.Type).Prepend(method.Method.ReturnType))
             .Select(TargetOf).OfType<INamedTypeSymbol>().Concat(managed.Bases).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)];
         return types.Where(type => type.TypeKind is not TypeKind.Struct).Select(project.DoubtAbout).FirstOrDefault(doubt => doubt is not null) ??
-            (types.Any(type => type.TypeKind is TypeKind.Struct && type.SpecialType is SpecialType.None) ? project.LayoutDoubt : null);
+            // The framework is the same for every build.
+            (types.Any(type => type.TypeKind is TypeKind.Struct && type.DeclaringSyntaxReferences.Length != 0) ? project.LayoutDoubt : null);
 
         static ITypeSymbol TargetOf(ITypeSymbol type) => type switch
         {
