@@ -54,6 +54,7 @@ public sealed class Win32ConstantTests
                     public const string WC_BUTTONW = "Button";
                     public const uint FOLDER_PublicDesktop = 7;
                     public const uint NO_ERROR = 0;
+                    public const uint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x20002;
                     public const uint VENDOR_TAG = 5;
                     public const string TAG = "tag";
                     public const DEVPROP_BOOLEAN DEVPROP_TRUE = (DEVPROP_BOOLEAN)255;
@@ -74,10 +75,13 @@ public sealed class Win32ConstantTests
                 public enum EDataFlow { eRender, eCapture }
                 public enum RESULT_CODE { RESULT_NOERROR, RESULT_BUSY }
                 public enum FORCE { FORCE_ALL = -1, FORCE_NONE = 0 }
-                public enum MANY { LIST }
+                public enum MANY { PLACE }
                 public enum SECURITY_INFORMATION : uint { DACL_SECURITY_INFORMATION = 4, PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000 }
                 public enum WAVE_FORMAT { WAVE_FORMAT_G726_ADPCM = 100, WAVE_FORMAT_G726ADPCM = 320 }
                 public enum GENERIC_RIGHTS : uint { GENERIC_READ = 0x80000000 }
+                public enum PROC_THREAD_ATTRIBUTE_NUM : uint { ProcThreadAttributeHandleList = 2 }
+                public enum OUTPUT_STATE { Disabled = 1 }
+                public enum INPUT_STATE { Disabled = 2 }
                 public enum FILE_RIGHTS : uint { FILE_GENERIC_READ = 0x00120089, FILE_READ_DATA = 1 }
                 public enum IF_ACCESS { IF_ACCESS_POINT_TO_POINT = 3, IF_ACCESS_POINTTOPOINT = 3, IF_ACCESS_IN_PUTS = 1, IF_ACCESS_INPUTS = 2 }
                 [SupportedArchitecture(Architecture.X64)] public enum REGISTER_NAME { REGISTER_RAX = 0, REGISTER_PENDING = 1 }
@@ -85,7 +89,7 @@ public sealed class Win32ConstantTests
             }
             """;
         string many = string.Join(", ", Enumerable.Range(0, 30).Select(index => $"MANY_{index}"));
-        var compilation = CSharpCompilation.Create("Windows.Win32", [CSharpSyntaxTree.ParseText(sdk.Replace("LIST", many))],
+        var compilation = CSharpCompilation.Create("Windows.Win32", [CSharpSyntaxTree.ParseText(sdk.Replace("PLACE", many))],
             [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)], new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         using var buffer = new MemoryStream();
         var emitted = compilation.Emit(buffer);
@@ -158,6 +162,8 @@ public sealed class Win32ConstantTests
     [InlineData("public const uint GenericRead = 0x00120089;", "FILE_RIGHTS", "FILE_GENERIC_READ", "incomplete", "name", "FILE_GENERIC_READ", "GenericRead")]
     [InlineData("public const uint FileGenericRead = 0x00120089;", "FILE_RIGHTS", "FILE_GENERIC_READ", "passed", "name", "FILE_GENERIC_READ", "FileGenericRead")]
     [InlineData("public const uint ReadData = 1;", "FILE_RIGHTS", "FILE_READ_DATA", "passed", "name", "FILE_READ_DATA", "ReadData")]
+    [InlineData("public const uint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 2;", "PROC_THREAD_ATTRIBUTE_NUM", "ProcThreadAttributeHandleList", "incomplete", "name", "ProcThreadAttributeHandleList", "PROC_THREAD_ATTRIBUTE_HANDLE_LIST")]
+    [InlineData("public const uint ProcThreadAttributeHandleList = 2;", "PROC_THREAD_ATTRIBUTE_NUM", "ProcThreadAttributeHandleList", "passed", "name", "ProcThreadAttributeHandleList", "ProcThreadAttributeHandleList")]
     // It has a namesake with the same value, or one that is no number.
     [InlineData("public const int POINT_TO_POINT = 3;", "IF_ACCESS", "IF_ACCESS_POINTTOPOINT", "passed", "name", "IF_ACCESS_POINTTOPOINT", "POINT_TO_POINT")]
     [InlineData("public const int PointToPoint = 3;", "IF_ACCESS", "IF_ACCESS_POINT_TO_POINT", "passed", "name", "IF_ACCESS_POINT_TO_POINT", "PointToPoint")]
@@ -313,6 +319,8 @@ public sealed class Win32ConstantTests
     [Theory(Timeout = 600000)]
     [InlineData("public const uint WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", true)]
     [InlineData("public const int WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", false)]
+    // Windows has this name twice, with two values.
+    [InlineData("public const int Disabled = 1;", "Disabled", "OUTPUT_STATE", "Disabled", "passed", false)]
     // A shorter name, and a handle that only the metadata stores as a number.
     [InlineData("public const uint Close = 16;", "Close", "Apis", "WM_CLOSE", "passed", false)]
     [InlineData("public const uint WmClose = 16;", "WmClose", "Apis", "WM_CLOSE", "passed", true)]
@@ -378,7 +386,7 @@ public sealed class Win32ConstantTests
         Assert.Equal(result == "failed", output.Contains($"::error file=Constants.cs,line={line}::J12 "));
     }
 
-    // The project names the framework, so nobody has to select it. If it names several, HAIRS cannot know which one counts.
+    // The project names the framework, so nobody has to select it. If it names several, they have to read the code alike.
     [Theory(Timeout = 600000)]
     [InlineData("<TargetFramework>net10.0</TargetFramework>", "NET8_0_OR_GREATER", null, "passed", null)]
     [InlineData("<TargetFramework>net8.0</TargetFramework>", "NET10_0_OR_GREATER", null, "failed", null)]
@@ -386,14 +394,22 @@ public sealed class Win32ConstantTests
     [InlineData("<TargetFrameworks>net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", null, "passed", null)]
     [InlineData("<Framework>net10.0</Framework><TargetFramework>$(Framework)</TargetFramework>", "NET10_0_OR_GREATER", null, "passed", null)]
     [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", null, "incomplete", "The code depends on the target framework, and Probe.csproj does not say which one is used. Select one with --target-framework.")]
+    [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET8_0_OR_GREATER", null, "passed", null)]
+    [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET8_0 || NET10_0", null, "passed", null)]
+    [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NETFRAMEWORK", null, "failed", null)]
+    [InlineData("<TargetFrameworks>net8.0;uap10.0</TargetFrameworks>", "NETFRAMEWORK", null, "incomplete", "The code depends on the target framework, and Probe.csproj does not say which one is used. Select one with --target-framework.")]
     [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", "net10.0", "passed", null)]
     [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", "net8.0", "failed", null)]
     [InlineData("<TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>", "WINDOWS && NET8_0_OR_GREATER && !ANDROID", null, "passed", null)]
     [InlineData("<TargetFramework>net10.0-windows</TargetFramework>", "WINDOWS7_0_OR_GREATER", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of net10.0-windows.")]
-    [InlineData("<TargetFramework>net48</TargetFramework>", "!NETFRAMEWORK", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of net48.")]
-    [InlineData("<TargetFramework>net48</TargetFramework>", "FAST", null, "failed", null)]
-    [InlineData("<TargetFramework>net48</TargetFramework><DefineConstants>NETFRAMEWORK</DefineConstants>", "NETFRAMEWORK", null, "passed", null)]
-    [InlineData("<TargetFramework>net48</TargetFramework><DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>", "NETFRAMEWORK", null, "failed", null)]
+    [InlineData("<TargetFramework>net10.0-windows</TargetFramework>", "WINDOWS7_0 || WINDOWS8_0 || WINDOWS10_0 || WINDOWS11_0 || WINDOWS12_0 || true", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of net10.0-windows.")]
+    [InlineData("<TargetFramework>net10.0-windows</TargetFramework>", "WINDOWS7_0 || WINDOWS8_0 || WINDOWS10_0 || WINDOWS11_0 || true", null, "passed", null)]
+    [InlineData("<TargetFramework>net48</TargetFramework>", "NETFRAMEWORK && NET48 && NET472_OR_GREATER && !NET && !NET7_0_OR_GREATER", null, "passed", null)]
+    [InlineData("<TargetFramework>net472</TargetFramework>", "NET48_OR_GREATER", null, "failed", null)]
+    [InlineData("<TargetFramework>uap10.0</TargetFramework>", "NETFRAMEWORK", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of uap10.0.")]
+    [InlineData("<TargetFramework>uap10.0</TargetFramework>", "FAST", null, "failed", null)]
+    [InlineData("<TargetFramework>uap10.0</TargetFramework><DefineConstants>WINDOWS</DefineConstants>", "WINDOWS", null, "passed", null)]
+    [InlineData("<TargetFramework>uap10.0</TargetFramework><DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>", "NETFRAMEWORK", null, "failed", null)]
     [InlineData("", "NET", null, "incomplete", "The code depends on the target framework, and Probe.csproj does not say which one is used. Select one with --target-framework.")]
     public void Conditional_code_for_a_framework_is_read_as_the_project_builds_it(string properties, string symbol, string? framework, string result, string? reason)
     {
@@ -422,17 +438,22 @@ public sealed class Win32ConstantTests
         Assert.Contains(reason ?? "", output);
     }
 
-    // The same for the configuration. A condition only matters around the declaration and in it, and where the compiler reads it.
+    // The same for the configuration. A condition only matters if the builds that have the declaration read it differently.
     [Theory(Timeout = 600000)]
     [InlineData("#if DEBUG", "", "#endif", null, "incomplete")]
-    [InlineData("#if RELEASE\n#else", "", "#endif", null, "incomplete")]
+    [InlineData("#if RELEASE\n#else", "", "#endif", null, "passed")]
+    [InlineData("#if DEBUG\n[System.Obsolete]\n#endif", "", "", null, "incomplete")]
+    [InlineData("#if TRACE\n#elif DEBUG\n[System.Obsolete]\n#endif", "", "", null, "passed")]
+    [InlineData("#if DEBUG || TRACE", "", "#endif", null, "passed")]
     [InlineData("#if RELEASE", "", "#endif", "Release", "passed")]
     [InlineData("#if DEBUG", "", "#endif", "Release", "incomplete")]
     [InlineData("#if TRACE", "", "#endif", null, "passed")]
     [InlineData("#if DEBUG\n#endif", "", "#if DEBUG\n#endif", null, "passed")]
     [InlineData("#if TRACE\n#else\n#if DEBUG\n#endif\n#endif", "", "", null, "passed")]
-    [InlineData("#if FAST\n#elif DEBUG\n#else", "", "#endif", null, "incomplete")]
-    [InlineData("#if TRACE\n#if !DEBUG", "", "#endif\n#endif", null, "incomplete")]
+    [InlineData("#if FAST\n#elif DEBUG\n#else", "", "#endif", null, "passed")]
+    [InlineData("#if TRACE\n#if !DEBUG", "", "#endif\n#endif", null, "passed")]
+    [InlineData("#if FAST\n#elif DEBUG", "", "#endif", null, "incomplete")]
+    [InlineData("", "\n#if TRACE\n#elif DEBUG\n+ 1\n#endif\n", "", null, "passed")]
     [InlineData("#if TRACE", "", "#elif DEBUG\n#endif", null, "passed")]
     [InlineData("", "\n#if DEBUG\n+ 1\n#endif\n", "", null, "incomplete")]
     [InlineData("", "\n#if FAST\n#if DEBUG\n+ 1\n#endif\n#endif\n", "", null, "passed")]
@@ -448,6 +469,23 @@ public sealed class Win32ConstantTests
         Assert.Contains($"Probe.Constants.WM_CLOSE [win32-constant] {result}", output);
         Assert.Equal(result == "incomplete" && configuration is null, output.Contains("    The code depends on the configuration. Select one with --configuration."));
         Assert.Equal(result == "incomplete" && configuration is not null, output.Contains("    The file has no declaration with this name in the selected build."));
+    }
+
+    // A file can define symbols itself, for certain or under a condition of its own.
+    [Theory(Timeout = 600000)]
+    [InlineData("#define DEBUG", "DEBUG", "passed")]
+    [InlineData("#undef TRACE", "TRACE", "failed")]
+    [InlineData("#if DEBUG\n#define SMALL\n#endif", "SMALL", "incomplete")]
+    [InlineData("#if TRACE\n#define SMALL\n#endif", "SMALL", "passed")]
+    public void Symbols_that_a_file_defines_are_known(string start, string symbol, string result)
+    {
+        using var project = new TemporaryComponent();
+        string source = start + "\n" + Constants("PLACE").Replace($"    {Pending}\n    PLACE", $"#if {symbol}\n    {Pending}\n    public const uint WM_CLOSE = 16;\n#else\n    " +
+            $"{Pending}\n    public const uint WM_CLOSE = 17;\n#endif");
+        Verify(project, source, Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains($"Probe.Constants.WM_CLOSE [win32-constant] {result}", output);
+        Assert.Equal(result == "incomplete", output.Contains("    The code depends on the configuration. Select one with --configuration."));
     }
 
     [Fact(Timeout = 600000)]

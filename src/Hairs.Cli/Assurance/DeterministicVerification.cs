@@ -267,7 +267,10 @@ internal sealed class DeterministicVerification
             var declarations = tree?.GetRoot().DescendantNodes()
                 .OfType<MemberDeclarationSyntax>()
                 .ToLookup(node => tree.GetLineSpan(node.Span).StartLinePosition);
-            string? unusable = tree is null ? Uncovered
+            // A file that several projects compile belongs to the first of them.
+            string uncovered = file is null && plan.Files.FirstOrDefault(other => other.Source.RelativePath == entries.Key.Item1) is { } elsewhere
+                ? $"HAIRS reads this file as part of {elsewhere.Source.Assembly}, but the entry names {entries.Key.Item2}." : Uncovered;
+            string? unusable = tree is null ? uncovered
                 : file!.Scan.Directives.Any(directive => !IsHarmless(directive.Text)) ? "The file has a directive such as #if, which can change the code."
                 : tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error) ? "The file does not parse."
                 : null;
@@ -277,9 +280,7 @@ internal sealed class DeterministicVerification
                 ? project?.TreeFor(file.Source.RelativePath) : null;
             var selectedUnits = selected is not null &&
                 !selected.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
-                ? CSharpAssuranceScanner.Units(selected, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Reviewed)
-                    .ToLookup(unit => unit.Unit.Name, StringComparer.Ordinal)
-                : null;
+                ? project!.UnitsOf(selected) : null;
             string? sourceFingerprint = file is null ? null : Fingerprint(Encoding.UTF8.GetBytes(file.Source.Text));
 
             foreach (var targets in entries.GroupBy(entry => entry.Subject, StringComparer.Ordinal))
@@ -308,12 +309,13 @@ internal sealed class DeterministicVerification
                             declared = [.. selectedUnits.SelectMany(named => named).Where(IsKind).Where(other => other.Unit.DeclarationLine == unit.Line - 1 &&
                                 other.Unit.DeclarationColumn == unit.Candidate.Unit.DeclarationColumn)];
                         MemberDeclarationSyntax? declaration = usesBuild ? declared.SingleOrDefault()?.Declaration : actual;
-                        string? doubt = usesBuild && selected is not null ? project!.DoubtAbout(file!.Source.RelativePath, declaration) : null;
+                        string? doubt = usesBuild && selected is not null
+                            ? project!.DoubtAbout(file!.Source.RelativePath, declared is [var only] ? only.Unit.Name : targets.Key!) : null;
                         if (doubt is not null)
                             declaration = null;
                         string? several = severalEntries ?? ((usesBuild ? declared.Length : matches.Length) > 1 ? SeveralDeclarations : null);
                         string missing = !usesBuild ? NoDeclaration
-                            : file is not { Indexable: true } || project is null ? Uncovered
+                            : file is not { Indexable: true } || project is null ? uncovered
                             : selected is null ? project.References.SymbolProblem ?? project.References.CompileProblem ??
                                 $"{project.Path} does not compile this file in the selected build."
                             : doubt is not null ? doubt

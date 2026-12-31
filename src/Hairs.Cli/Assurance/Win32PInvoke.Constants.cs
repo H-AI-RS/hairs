@@ -56,18 +56,17 @@ internal sealed partial class Win32PInvoke
             if (candidates.Length == 0)
                 return Incomplete($"The metadata has no type {reference.MetadataType}{(processors == EveryProcessor ? "" : " for " + platform)}.");
 
+            bool isExact = false;
             string? doubt = value.Members is { } members
                 ? CompareMembers(image, members, value.Type!, reference, candidates, properties)
-                : CompareValue(image, value, reference, candidates, properties);
+                : CompareValue(image, value, reference, candidates, properties, out isExact);
             string result = Overall(properties);
             if (result == "incomplete" || properties.Count == 0)
                 return Incomplete(doubt ?? "HAIRS cannot judge every difference.");
             return new Evidence(result, reference, properties, null)
             {
                 // The metadata describes 64-bit Windows. It does not say which of its constants have another value on x86.
-                IsExact = processors != 1 && candidates.All(candidate => candidate.Processors == EveryProcessor) &&
-                    properties.Any(property => property.Name == "type" && property.Expected == property.Actual) &&
-                    properties.Any(property => property.Name == "name" && Plain(property.Expected!) == Plain(property.Actual!)),
+                IsExact = isExact && processors != 1 && candidates.All(candidate => candidate.Processors == EveryProcessor),
             };
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or BadImageFormatException)
@@ -78,9 +77,12 @@ internal sealed partial class Win32PInvoke
         Evidence Incomplete(string problem) => new("incomplete", reference, properties, problem);
     }
 
-    // Adds the name, the value and the type, and returns what a person has to look at.
-    private static string? CompareValue(MetadataImage image, NamedValue value, Reference reference, Definition[] candidates, List<Property> properties)
+    // Adds the name, the value and the type, and returns what a person has to look at. A match is exact if the type is
+    // the same, the C# name leaves nothing out, and Windows has no other value for it.
+    private static string? CompareValue(MetadataImage image, NamedValue value, Reference reference, Definition[] candidates,
+        List<Property> properties, out bool isExact)
     {
+        isExact = false;
         if (reference.Members is not null)
             return "The entry names members, but the declaration is no enum.";
 
@@ -116,6 +118,8 @@ internal sealed partial class Win32PInvoke
             // A #define has no type, so any integer can hold it.
             bool sameKind = type == value.Type || NamedValue.IsInteger(expected!) && actual is not null && NamedValue.IsInteger(actual);
             properties.Add(new Property("type", sameKind ? "passed" : "incomplete", type, value.Type));
+            isExact = type == value.Type && Plain(name) == Plain(value.Name) &&
+                Namesake(image, name, expected!, candidates, reference.MetadataType!, everywhere: true) is null;
         }
 
         return doubt;
@@ -178,8 +182,8 @@ internal sealed partial class Win32PInvoke
     }
 
     /// <summary>Returns why a C# name may mean something else than the Windows constant that the entry names, or null.</summary>
-    /// <param name="everywhere">Whether a name that leaves words out must not be that of any other constant. The members of
-    /// an enum are named for their enum, so only that one counts.</param>
+    /// <param name="everywhere">Whether the name must not be that of any other constant. The members of an enum are named for
+    /// their enum, so only that one counts.</param>
     private static string? NameDoubt(MetadataImage image, string managed, string native, object expected,
         Definition[] candidates, string type, bool everywhere)
     {
@@ -196,24 +200,26 @@ internal sealed partial class Win32PInvoke
 
         if (start < 0 || Words(native[..start]).Any(word => Negations.Contains(word, StringComparer.OrdinalIgnoreCase)))
             return $"The names {managed} and {native} differ. Check that both mean the same.";
+        return Namesake(image, fitting!, expected, candidates, type, everywhere) is { } other
+            ? $"Windows also has {other}, with another value. Check which one is meant." : null;
+    }
 
-        // An exact name decides, so only another spelling or a shorter name can be that of another constant.
+    // Another constant of this name, in any spelling, that has another value. One of another kind cannot be meant.
+    private static string? Namesake(MetadataImage image, string name, object expected, Definition[] candidates, string type, bool everywhere)
+    {
         MetadataReader reader = image.Reader;
-        string plain = Plain(fitting!);
-        var others = candidates.SelectMany(candidate => candidate.Constants.Values).Select(field => (Type: type, Field: field));
-        if (everywhere && start > 0)
-            others = others.Concat(image.ConstantsByName[plain]);
-        foreach (var (place, field) in others)
+        foreach (var (place, field) in image.ConstantsByName[Plain(name)])
         {
-            string name = reader.GetString(field.Name);
-            if (name != native && Plain(name) == plain && ReadValue(reader, field) is { } value && IsSameKind(value, expected) &&
-                CompareValues(expected, value) != "passed")
-                return $"Windows also has {name} in {place}, with another value. Check which one is meant.";
+            // The type of the entry can have one definition for each processor, of which only the selected ones count.
+            string other = reader.GetString(field.Name);
+            var fields = place == type ? candidates.Where(candidate => candidate.Constants.ContainsKey(other)).Select(candidate => candidate.Constants[other])
+                : everywhere ? [field] : [];
+            if (fields.Select(constant => ReadValue(reader, constant)).Any(value => value is not null &&
+                value is Guid == expected is Guid && value is string == expected is string && CompareValues(expected, value) != "passed"))
+                return $"{other} in {place}";
         }
 
         return null;
-
-        static bool IsSameKind(object one, object other) => one is Guid == other is Guid && one is string == other is string;
     }
 
     // The one Windows member that a C# member stands for, or null. Some Windows names differ only in an underscore. Then the
@@ -242,6 +248,9 @@ internal sealed partial class Win32PInvoke
             return expected.Equals(actual) ? "passed" : expected is Guid && actual is not Guid ? "incomplete" : "failed";
         if (NamedValue.IsInteger(expected) && NamedValue.IsInteger(actual) && Whole(expected) == Whole(actual))
             return "passed";
+        // The metadata stores a char in C, which has a sign, as a byte.
+        if (expected is byte sign && NamedValue.IsInteger(actual) && Whole(actual) == unchecked((sbyte)sign))
+            return "incomplete";
         // Windows has no bool, so its 1 can be a true.
         return expected is bool || actual is bool || NamedValue.IsSameNumber(expected, actual) ? "incomplete" : "failed";
     }

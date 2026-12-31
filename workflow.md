@@ -526,9 +526,9 @@ imports. Documentation is not needed here.
   alone does not show that the right constant was meant, because a third of all
   constants share theirs with another one in the same place. The C# name can
   leave out the start of the Windows name up to an underscore, so `Close` fits
-  `WM_CLOSE`. It must not be the name of another constant, and it cannot leave out
-  words such as `NO`. For a GUID, words such as `IID` and `CLSID` do not count.
-  Any other name is incomplete.
+  `WM_CLOSE`. It cannot leave out words such as `NO`, and it must not be the name
+  of a constant with another value anywhere in the metadata. For a GUID, words
+  such as `IID` and `CLSID` do not count. Any other name is incomplete.
 - **Enum members** are found by their names. They can leave out the name of the
   enum and the words that all its Windows members share, so `On` fits
   `ToggleState_On`. Name the others in `members`, for example
@@ -544,7 +544,7 @@ these is true:
 
 - Its type differs from the one in the metadata. A handle or a pointer is an
   `nint` there, so a `const int` with its value does not count.
-- Its name leaves something out.
+- Its name leaves something out, or Windows uses it for two values.
 - The metadata has it only for some processors, or `--platform` is `x86`.
 - Its file contains `#if`. HAIRS then reads the code of the
   [selected build](#symbols-and-project-files).
@@ -886,18 +886,21 @@ use the supported build comparisons. An assignment can append to the
 previous value using `$(DefineConstants)`. For .NET SDK projects, it also
 adds the selected configuration and modern .NET framework symbols, such
 as `RELEASE`, `NET10_0`, and `NET8_0_OR_GREATER`, subject to the SDK's
-implicit-define switches. The JSON report records these symbols per
-project so reviewers can reproduce the active `#if` branches.
+implicit-define switches. For a layout check, the JSON report records
+these symbols per project so reviewers can reproduce the active `#if`
+branches.
 
-Without `--target-framework`, the framework that the project names counts.
-HAIRS cannot know every symbol. If a condition around or in a declaration uses
-one of these, the declaration is incomplete, and the output says why:
+Options can stay open, and then several builds are possible. HAIRS reads the
+file as each of them does. If they read a declaration or a struct differently,
+the result is incomplete, and the output says which option helps:
 
-- `DEBUG` and `RELEASE` without `--configuration`
-- Framework symbols, if a project names several frameworks and none is selected
-- Symbols of .NET Framework, such as `NET48`
-- Versions of a platform, such as `WINDOWS10_0_19041_0_OR_GREATER`. `WINDOWS`
-  itself is known from a framework such as `net10.0-windows`.
+- Without `--configuration`, the build can define `DEBUG`, `RELEASE` or neither.
+- Without `--target-framework`, it can use any framework that the project names.
+- The installed SDK decides which versions of a platform have a symbol, such as
+  `WINDOWS10_0_19041_0_OR_GREATER`. HAIRS only knows `WINDOWS`, from a framework
+  such as `net10.0-windows`.
+
+A build that does not have the declaration at all makes no difference.
 
 For .NET SDK projects, the verifier reads the nearest
 `Directory.Build.props` above the project within the component root

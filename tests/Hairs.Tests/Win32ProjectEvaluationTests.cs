@@ -92,11 +92,12 @@ public sealed class Win32ProjectEvaluationTests
         Assert.Equal(Items(childSdk, "Compile").Select(item => RelativeFile(component, item)), child.Inputs.Sources.Select(file => file.File));
     }
 
-    // If nothing is selected, the framework of the project counts. HAIRS has to know each symbol, or that it does not.
+    // If nothing is selected, the framework of the project counts. One of the builds that HAIRS holds possible has to be the
+    // real one, apart from symbols that it does not know.
     [Theory]
     [InlineData("net10.0-windows10.0.19041.0", "WINDOWS", "WINDOWS10_0_18362_0_OR_GREATER")]
-    [InlineData("net48", "TRACE", "NET472_OR_GREATER")]
-    public async Task Symbols_without_a_selected_build_match_the_installed_sdk(string framework, string known, string unknown)
+    [InlineData("net48", "NET472_OR_GREATER", null)]
+    public async Task Symbols_without_a_selected_build_match_the_installed_sdk(string framework, string known, string? unknown)
     {
         using var component = new TemporaryComponent();
         WriteSdkProject(component, "Probe.csproj", $"<TargetFramework>{framework}</TargetFramework><EnableWindowsTargeting>true</EnableWindowsTargeting>");
@@ -111,12 +112,12 @@ public sealed class Win32ProjectEvaluationTests
 
         using var sdk = await Query(component, "Probe.csproj", [], "-target:AddImplicitDefineConstants", SelectedProperties);
         string[] symbols = sdk.RootElement.GetProperty("Properties").GetProperty("DefineConstants").GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Subset(symbols.ToHashSet(), references.Symbols!.ToHashSet());
-        Assert.Contains(known, references.Symbols!);
-        string[] others = [.. symbols.Except(references.Symbols!)];
-        Assert.Contains("DEBUG", others);
-        Assert.Contains(unknown, others);
-        Assert.All(others, symbol => Assert.Contains(references.UnknownSymbols, open => open.Include(symbol)));
+        Win32PInvoke.OtherBuild build = Assert.Single(references.OtherBuilds, build => build.Symbols.Contains("DEBUG"));
+        Assert.Contains(known, build.Symbols);
+        Assert.Subset(symbols.ToHashSet(), build.Symbols.ToHashSet());
+        string[] others = [.. symbols.Except(build.Symbols)];
+        Assert.Equal(unknown is not null, others.Contains(unknown));
+        Assert.All(others, symbol => Assert.True(references.UnknownSymbols!.Include(symbol), symbol));
     }
 
     [Theory]

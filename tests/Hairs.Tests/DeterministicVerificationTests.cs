@@ -152,6 +152,7 @@ public sealed class DeterministicVerificationTests
     [InlineData("public const decimal Limit = 1000.0m;", "public const int Limit = 1000;", "incomplete", "value", "1000", "1000.0")]
     [InlineData("public const char Limit = '\\uFEFF';", "public const ushort Limit = 0xFEFF;", "incomplete", "value", "65279", "'\uFEFF'")]
     [InlineData("public const sbyte Limit = -1;", "public const byte Limit = 255;", "incomplete", "value", "255", "-1")]
+    [InlineData("public const int Limit = -1;", "public const byte Limit = 255;", "failed", "value", "255", "-1")]
     [InlineData("public const int Limit = 'A';", "public const char Limit = 'A';", "incomplete", "value", "'A'", "65")]
     [InlineData("public const string Limit = \"42\";", "public const int Limit = 42;", "failed", "value", "42", "\"42\"")]
     [InlineData("public const decimal Limit = 1.0m;", "public const decimal Limit = 1.00m;", "incomplete", "value", "1.00", "1.0")]
@@ -448,13 +449,14 @@ public sealed class DeterministicVerificationTests
     [InlineData("public const int Limit = 42;\n#if DEBUG\n#endif", "Probe.Constants.Limit", "The file has a directive such as #if, which can change the code.")]
     [InlineData("public const int Limit = 42;", "Probe.Constants.Other", "The file has no declaration with this name.")]
     [InlineData("public const int Limit = 42;", "Probe.Constants.Limit", "The file is not covered or cannot be read.", "Uncovered.cs")]
-    public void An_incomplete_check_says_why(string declaration, string subject, string reason, string file = "Constants.cs")
+    [InlineData("public const int Limit = 42;", "Probe.Constants.Limit", "HAIRS reads this file as part of Probe, but the entry names Other.", "Constants.cs", "Other")]
+    public void An_incomplete_check_says_why(string declaration, string subject, string reason, string file = "Constants.cs", string assembly = "Probe")
     {
         using var project = new TemporaryComponent();
         string members = declaration.Replace("; private", $";\n    {Pending}\n    private");
         JsonObject check = Verify(project, Constants(members), new
         {
-            file, assembly = "Probe", subject, scope = "literal-constant-declaration", locator = "§1", declaration = "public const int Limit = 42;",
+            file, assembly, subject, scope = "literal-constant-declaration", locator = "§1", declaration = "public const int Limit = 42;",
         });
 
         Assert.Equal("incomplete", Single(check)["result"]!.GetValue<string>());

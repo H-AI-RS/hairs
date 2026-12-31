@@ -200,7 +200,7 @@ internal sealed class NamedValue
     /// <summary>
     /// Whether two constants of different types can stand for the same number. The more precise one is rounded. A
     /// negative integer can also stand for its bytes: as an <c>int</c>, -1073741819 is what C# makes of 0xC0000005,
-    /// and in 64 bits its sign fills the rest. A <c>byte</c> can stand for a <c>char</c> in C, which has a sign.
+    /// and in 64 bits its sign fills the rest.
     /// </summary>
     internal static bool IsSameNumber(object? expected, object? actual)
     {
@@ -224,8 +224,8 @@ internal sealed class NamedValue
         {
             decimal value = Convert.ToDecimal(number, CultureInfo.InvariantCulture);
             int bits = number switch { sbyte => 8, short => 16, int => 32, long => 64, _ => 0 };
-            return value < 0 && bits != 0 ? [value, value + (decimal)(UInt128.One << bits), value + (decimal)(UInt128.One << 64)]
-                : number is byte and > (byte)sbyte.MaxValue ? [value, value - (byte.MaxValue + 1)] : [value];
+            return value < 0 && bits != 0
+                ? [value, value + (decimal)(UInt128.One << bits), value + (decimal)(UInt128.One << 64)] : [value];
         }
     }
 
