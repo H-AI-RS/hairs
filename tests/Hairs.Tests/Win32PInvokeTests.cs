@@ -1562,7 +1562,10 @@ public sealed class Win32PInvokeTests
     [InlineData("SecurityAttributes*", "public unsafe struct", "[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = Other.Packing)] public unsafe struct",
         "public class Other {\n#if DEBUG\npublic const int Packing = 1;\n#else\npublic const int Packing = 8;\n#endif\n}", true)]
     [InlineData("SecurityAttributes*", "", "", "public class Other {\n#if DEBUG\nconst bool Tracing = true; static int count; void Log() { }\n#endif\n}\n#if DEBUG\nclass Debugging { }\n#endif\n", false)]
+    [InlineData("SecurityAttributes*", "public int Inherit;", "public int Inherit;\n#if DEBUG\npublic override string ToString() => \"\";\n#endif\n", "", false)]
     [InlineData("FileHandle", "base(true)", "\n#if !DEBUG\nbase(true)\n#endif\n", "", true)]
+    [InlineData("FileHandle", "Native.CloseHandle(handle)", "Closing.CloseHandle(handle)", "public static class Closing {\n#if DEBUG\n[global::System.Runtime.InteropServices.DllImport(\"other.dll\")]\n#else\n" +
+        "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\")]\n#endif\n[return: global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.Bool)] internal static extern bool CloseHandle(nint handle); }", true)]
     [InlineData("FileHandle", "=> Native.CloseHandle(handle)", "{\n#if DEBUG\nSystem.Console.WriteLine();\n#endif\nreturn Native.CloseHandle(handle); }", "", null)]
     [InlineData("FileHandle", "", "", "\n#if DEBUG\npublic struct Flag { public byte Value; }\n#endif\n", false)]
     public void Types_that_differ_between_the_possible_builds_are_not_compared(string type, string from, string to, string other, bool? affected)

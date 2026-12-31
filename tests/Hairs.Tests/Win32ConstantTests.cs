@@ -278,6 +278,10 @@ public sealed class Win32ConstantTests
     [InlineData("enum DeviceState { Everything = 15 }", "DEVICE_STATE", "Everything=DEVICE_STATEMASK_ALL", "incomplete", "The names Everything and DEVICE_STATEMASK_ALL differ. Check that both mean the same.")]
     [InlineData("enum DeviceState { Active = 1 }", "DEVICE_STATE", "Gone=DEVICE_STATEMASK_ALL", "incomplete", "The entry names Gone in members, but the enum has no such member.")]
     [InlineData("enum DeviceState { Active = 1 }", "DEVICE_STATE", "Active=DEVICE_STATE_GONE", "incomplete", "The metadata type Windows.Win32.UI.DEVICE_STATE has no constant DEVICE_STATE_GONE.")]
+    // Within an enum, only its own Windows names can be confused. GENERIC_READ is somewhere else.
+    [InlineData("enum Rights : uint { GenericRead = 0x00120089 }", "FILE_RIGHTS", "GenericRead=FILE_GENERIC_READ", "passed", null)]
+    [InlineData("enum Information : uint { DACL_SECURITY_INFORMATION = 0x80000000 }", "SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION=PROTECTED_DACL_SECURITY_INFORMATION", "incomplete",
+        "Windows also has DACL_SECURITY_INFORMATION in Windows.Win32.UI.SECURITY_INFORMATION, with another value. Check which one is meant.")]
     // Constants without an enum in Windows can still form one in C#, if the entry names each of them.
     [InlineData("enum Messages : uint { Close = 16 }", "Apis", "Close=WM_CLOSE", "passed", null)]
     [InlineData("enum Messages : uint { Close = 16, Quit = 18 }", "Apis", "Close=WM_CLOSE", "incomplete", "The metadata has no counterpart for Quit. Name it in members.")]
