@@ -596,7 +596,10 @@ public sealed class Win32ComInterfaceTests
         Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT Own();", declaration, form: null);
         Assert.Equal((result, problem), (evidence.Result, evidence.Problem));
         if (problem?.StartsWith("Only an interface", StringComparison.Ordinal) != true)
-            Assert.Equal(result == "incomplete" && problem is not null ? "passed" : result, evidence.Properties.Single(property => property.Name == "id").Result);
+        {
+            Win32PInvoke.Property id = evidence.Properties.Single(property => property.Name == "id");
+            Assert.Equal((result == "incomplete" && problem is not null ? "passed" : result, declaration.Contains("Guid(") ? null : "The interface has no Guid attribute."), (id.Result, id.Reason));
+        }
     }
 
     [Theory(Timeout = 600000)]
