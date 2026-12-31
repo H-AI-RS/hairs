@@ -42,7 +42,7 @@ internal sealed class NamedValue
     internal string? Enclosing { get; private set; }
 
     /// <summary>What the class around an ID says about it, or its own name: IID is for an interface, CLSID for a class.</summary>
-    internal bool? IsForInterface => Win32PInvoke.IsForInterface(Whole ?? Name) ?? Win32PInvoke.IsForInterface(Name);
+    internal bool? IsForInterface => (Enclosing is null ? null : Win32PInvoke.IsForInterface(Enclosing)) ?? Win32PInvoke.IsForInterface(Name);
 
     /// <summary>The name with that of the type around it.</summary>
     internal string? Whole => Enclosing is null ? null : Enclosing + Name;

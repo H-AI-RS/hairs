@@ -40,10 +40,11 @@ internal sealed partial class Win32PInvoke
         Place? unfit = null;
         foreach (string name in value.Names.SelectMany(name => value.Enclosing is { } enclosing ? [enclosing + name, name] : new[] { name }))
         {
-            ILookup<bool, Place> places = PlacesNamed(image, name, value).ToLookup(found => found.Fits, found => found.Place);
-            if (places[true].Any())
-                return Choose(metadata, [.. places[true]], value);
-            unfit ??= places[false].FirstOrDefault();
+            var found = PlacesNamed(image, name, value).ToLookup(found => found.Fits, found => found.Place);
+            Place[] places = [.. found[true]];
+            if (places.Length != 0)
+                return Choose(metadata, [.. places, .. LongerNames(image, name, places)], value);
+            unfit ??= found[false].FirstOrDefault();
         }
 
         return unfit is null ? Nowhere : new(null, [], unfit.Name);
@@ -59,14 +60,27 @@ internal sealed partial class Win32PInvoke
         else
             places = [.. places.Where(place => exact.Contains(place) || exact.All(other => other.Type != place.Type))];
 
-        // One place can have a value for each processor. Between those, --platform decides.
-        string[] names = [.. places.Select(place => place.Name).Distinct().Order(StringComparer.Ordinal)];
+        // The closest names come first. One place can have a value for each processor. Between those, --platform decides.
+        string[] names = [.. places.OrderBy(place => place.Member?.Length).ThenBy(place => place.Name, StringComparer.Ordinal).Select(place => place.Name).Distinct()];
         if (names.Length > 1 && places.Any(place => CompareValues(places[0].Value, place.Value) != "passed"))
             return new(null, names);
 
         // Only a place with the same type can count for a release.
         Place chosen = places.OrderBy(place => place.Declared == value.Type ? 0 : 1).ThenBy(place => place.Name, StringComparer.Ordinal).First();
         return new(new(metadata, chosen.Type, null, null, chosen.Member), []);
+    }
+
+    // FileNotFound is a member of an unrelated enum, but in C# it is just as well short for ERROR_FILE_NOT_FOUND. A name in
+    // capitals or with an underscore is copied from Windows, so it leaves no such doubt. Only another value matters here.
+    private static IEnumerable<Place> LongerNames(MetadataImage image, string name, Place[] places)
+    {
+        string plain = Plain(name);
+        return !name.Any(char.IsLower) || places.Any(place => place.Member is null || place.Member.Contains('_')) ? []
+            : image.ConstantsByName.Where(group => group.Key.EndsWith(plain, StringComparison.Ordinal)).SelectMany(group => group)
+                .Select(found => new Place(found.Type, image.Reader.GetString(found.Field.Name), ReadValue(image.Reader, found.Field)!, null))
+                .Where(place => place.Value is not null && AreOfOneKind(place.Value, places[0].Value) &&
+                    StartOf(place.Member!, name) is > 0 and var start && !LeavesNegationOut(place.Member![..start]) &&
+                    CompareValues(places[0].Value, place.Value) != "passed");
     }
 
     // Every place that has the name, and whether it can be compared with the value. A number is no text, and neither is an ID.
@@ -90,7 +104,7 @@ internal sealed partial class Win32PInvoke
                 string member = reader.GetString(field.Name);
                 yield return (new(type, member, native is string text && Guid.TryParse(text, out Guid id) ? id : native, DeclaredType(image, field)),
                     value.Value is not null && (areIds ? CanMeanTheSame(value.IsForInterface, IsForInterface(member))
-                        : native is string == value.Value is string && native is Guid == value.Value is Guid));
+                        : AreOfOneKind(native, value.Value)));
             }
 
             foreach (string type in isId ? image.TypesByName[plain] : [])
@@ -109,6 +123,8 @@ internal sealed partial class Win32PInvoke
         .Concat(WithoutIdWords(name).Where(rest => rest.Length != 0).SelectMany(rest => IdWords.Select(word => word + rest).Prepend(rest))).Distinct();
 
     private static bool IsId(object? value) => value is Guid || Guid.TryParse(value as string, out _);
+
+    private static bool AreOfOneKind(object one, object other) => one is string == other is string && one is Guid == other is Guid;
 
     /// <param name="members">The names of the members, or null if HAIRS cannot read them.</param>
     private NamedPlace FindEnum(MetadataImage image, Snapshot metadata, string name, string[]? members)

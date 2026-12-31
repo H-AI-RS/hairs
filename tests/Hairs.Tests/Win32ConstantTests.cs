@@ -55,6 +55,7 @@ public sealed class Win32ConstantTests
                     public const uint DEVICE_STATEMASK_ALL = 15;
                     public const int ERROR_BUSY = 170;
                     [Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public static readonly Guid CLSID_ImagingFactory;
+                    [Guid(2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public static readonly Guid FrameTime;
                     public const HRESULT E_ACCESSDENIED = (HRESULT)(-2147024891);
                     public const HANDLE HKEY_CURRENT_USER = (HANDLE)(-2147483647);
                     public const HANDLE HWND_TOPMOST = (HANDLE)(-1);
@@ -89,7 +90,9 @@ public sealed class Win32ConstantTests
                 public enum GENERIC_RIGHTS : uint { GENERIC_READ = 0x80000000 }
                 public enum PROC_THREAD_ATTRIBUTE_NUM : uint { ProcThreadAttributeHandleList = 2 }
                 [Guid(11, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IImagingFactory { }
-                public enum WIN32_ERROR : uint { ERROR_BUSY = 170 }
+                public enum WIN32_ERROR : uint { ERROR_BUSY = 170, ERROR_FILE_NOT_FOUND = 2, ERROR_IDLE = 3, ERROR_NO_LINK = 5 }
+                public enum ENCODER { ENCODER_FRAME_TIME = 2 }
+                public enum STATUS { FileNotFound = 10, Idle = 3, Link = 6, ALONE = 7 }
                 public enum CODE { CODE_NO_ERROR, CODE_BUSY }
                 public enum VIRTUAL_KEY : ushort { VK_RETURN = 13, VK_DELETE = 46 }
                 public enum FILE_ACCESS_RIGHTS : uint { DELETE = 0x10000 }

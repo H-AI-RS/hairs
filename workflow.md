@@ -582,7 +582,8 @@ The output starts with what needs a decision:
 - **Results that HAIRS cannot judge.** For example, name the missing members of an
   enum in `members`.
 - **Names that Windows has for different values.** Add an entry for the one that is
-  meant.
+  meant. A name in C# style can also be short for a longer one, for example
+  `FileNotFound` for `ERROR_FILE_NOT_FOUND`.
 - **Declarations without an entry, although Windows has the name.** HAIRS cannot
   read the declaration, or Windows has the name for something else, such as text
   instead of a number.

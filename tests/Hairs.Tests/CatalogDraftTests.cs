@@ -47,12 +47,20 @@ public sealed class CatalogDraftTests
     [InlineData("public const long ERROR_BUSY = 0;", "Apis.ERROR_BUSY")]
     // A name with an underscore is copied from Windows. Without one, it can be the usual spelling of another in C#.
     [InlineData("public const uint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 2;", "Apis.PROC_THREAD_ATTRIBUTE_HANDLE_LIST")]
-    [InlineData("public const uint ProcThreadAttributeHandleList = 2;", "?Apis.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_NUM.ProcThreadAttributeHandleList")]
+    [InlineData("public const uint ProcThreadAttributeHandleList = 2;", "?PROC_THREAD_ATTRIBUTE_NUM.ProcThreadAttributeHandleList, Apis.PROC_THREAD_ATTRIBUTE_HANDLE_LIST")]
     // Within a type, the exact name decides between two spellings, whatever the value is.
     [InlineData("public const int WAVE_FORMAT_G726_ADPCM = 320;", "WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
     [InlineData("public const int WAVE_FORMAT_G726ADPCM = 100;", "WAVE_FORMAT.WAVE_FORMAT_G726ADPCM")]
     [InlineData("public const int WaveFormatG726Adpcm = 100;", "?WAVE_FORMAT.WAVE_FORMAT_G726ADPCM, WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
-    [InlineData("public const int Disabled = 1;", "?INPUT_STATE.Disabled, OUTPUT_STATE.Disabled")]
+    [InlineData("public const int Disabled = 1;", "?INPUT_STATE.Disabled, OUTPUT_STATE.Disabled, DEVICE_STATE.DEVICE_STATE_DISABLED")]
+    // Without an underscore, a name in C# style can also be short for a longer one. Capitals are copied from Windows.
+    [InlineData("public const int FileNotFound = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
+    [InlineData("public const int FileNotFound = 10;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
+    [InlineData("public const int FILENOTFOUND = 2;", "STATUS.FileNotFound")]
+    [InlineData("public const int Idle = 1;", "STATUS.Idle")]
+    [InlineData("public const int Link = 5;", "STATUS.Link")]
+    [InlineData("public const int Alone = 5;", "STATUS.ALONE")]
+    [InlineData("public static readonly Guid FrameTime = Guid.Empty;", "Apis.FrameTime")]
     [InlineData("public const int Many = 1;", "?MANY_A.Many, MANY_B.Many, MANY_C.Many, MANY_D.Many and 2 more")]
     // IDs of types and constants, with or without the word that says what they are.
     [InlineData("public static readonly Guid IWiaTransferCallback = Guid.Empty;", "IWiaTransferCallback")]
@@ -82,7 +90,8 @@ public sealed class CatalogDraftTests
     [InlineData("public static readonly Guid WM_CLOSEId = Guid.Empty;", null)]
     [InlineData("public static readonly Guid WM_CLOSE = Guid.Empty;", "!Windows.Win32.UI.Apis.WM_CLOSE is of another kind.")]
     [InlineData("public static readonly Guid ShellItem = Guid.Empty;", "ShellItem")]
-    // It counts more than a word at the end of the name.
+    // It counts more than a word at the end of the name. Any other class says nothing.
+    [InlineData("public static readonly Guid IID_IMapMIMEToCLSID = Guid.Empty;", "IMapMIMEToCLSID")]
     [InlineData("public static class IID { public static readonly Guid IMapMIMEToCLSID = Guid.Empty; }", "IMapMIMEToCLSID")]
     [InlineData("public const string GUID_ShellItem = \"73647561-0000-0010-8000-00aa00389b7\";", "ShellItem")]
     // Two interfaces fit, with and without the letter that this name leaves out.

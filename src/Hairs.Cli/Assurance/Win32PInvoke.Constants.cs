@@ -262,7 +262,7 @@ internal sealed partial class Win32PInvoke
             var fields = place == type ? candidates.Where(candidate => candidate.Constants.ContainsKey(other)).Select(candidate => candidate.Constants[other])
                 : everywhere ? [field] : [];
             if (fields.Select(constant => ReadValue(reader, constant)).Any(value => value is not null &&
-                value is Guid == expected is Guid && value is string == expected is string && CompareValues(expected, value) != "passed"))
+                AreOfOneKind(value, expected) && CompareValues(expected, value) != "passed"))
                 return $"{other} in {place}";
         }
 
