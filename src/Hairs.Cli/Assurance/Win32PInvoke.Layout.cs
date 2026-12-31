@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -160,13 +161,18 @@ internal sealed partial class Win32PInvoke
         /// Why HAIRS cannot tell how the selected build lays out structs, in this project or in one that it uses, or null.
         /// Any struct, enum, alias or number can play a part, but no method.
         /// </summary>
-        internal string? LayoutDoubt() => WithReferences().SelectMany(project => project.SelectedPaths.Select(file => project.Differs(file, tree =>
-            string.Join('\n', tree.GetRoot().DescendantNodes().Where(node => node is UsingDirectiveSyntax { Alias: not null } or
-                    StructDeclarationSyntax or EnumDeclarationSyntax or RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: (int)SyntaxKind.StructKeyword } ||
-                    node is FieldDeclarationSyntax { Declaration.Type: PredefinedTypeSyntax type } field && field.Modifiers.Any(SyntaxKind.ConstKeyword) &&
-                        !type.Keyword.IsKind(SyntaxKind.BoolKeyword) && !type.Keyword.IsKind(SyntaxKind.StringKeyword))
-                .Select(node => string.Join('.', node.Ancestors().Select(NameOf)) + ": " + Text(node, inner => inner is not BaseMethodDeclarationSyntax))))))
-            .FirstOrDefault(doubt => doubt is not null);
+        internal string? LayoutDoubt => (layoutDoubt ??= new(WithReferences()
+            .SelectMany(project => project.SelectedPaths.Select(file => project.Differs(file, tree => string.Join('\n',
+                tree.GetRoot().DescendantNodes().Where(CanShapeStructs).Select(node =>
+                    string.Join('.', node.Ancestors().Select(NameOf)) + ": " + Text(node, inner => inner is not BaseMethodDeclarationSyntax))))))
+            .FirstOrDefault(doubt => doubt is not null))).Value;
+
+        private StrongBox<string?>? layoutDoubt;
+
+        private static bool CanShapeStructs(SyntaxNode node) => node is UsingDirectiveSyntax { Alias: not null } or
+            StructDeclarationSyntax or EnumDeclarationSyntax or RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: (int)SyntaxKind.StructKeyword } ||
+            node is FieldDeclarationSyntax { Declaration.Type: PredefinedTypeSyntax type } field && field.Modifiers.Any(SyntaxKind.ConstKeyword) &&
+                !type.Keyword.IsKind(SyntaxKind.BoolKeyword) && !type.Keyword.IsKind(SyntaxKind.StringKeyword);
 
         private static string? NameOf(SyntaxNode node) => node switch
         {
@@ -398,7 +404,7 @@ internal sealed partial class Win32PInvoke
             {
                 MetadataImage? owner = symbol.ContainingAssembly?.Name == managed.Name ? managed.Image
                     : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
-                problem ??= project.LayoutDoubt();
+                problem ??= project.LayoutDoubt;
                 if (problem is null && owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
                     actual = size => Layout(owner, definitionInOwner, size);
                 else

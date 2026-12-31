@@ -900,7 +900,8 @@ the result is incomplete, and the output says which option helps:
   `WINDOWS10_0_19041_0_OR_GREATER`. HAIRS only knows `WINDOWS`, from a framework
   such as `net10.0-windows`.
 
-A build that does not have the declaration at all makes no difference.
+A build that does not have the declaration at all makes no difference. A file
+that several projects compile is read as part of the first one.
 
 For .NET SDK projects, the verifier reads the nearest
 `Directory.Build.props` above the project within the component root
