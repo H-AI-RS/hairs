@@ -150,13 +150,17 @@ internal sealed class DeterministicVerification
         foreach (Evidence evidence in Results.Where(evidence => evidence.Result == "failed"))
         {
             Source source = References.Single(reference => reference.File == evidence.Catalog);
-            IEnumerable<string> differences = (evidence.Win32?.Properties ?? evidence.Properties ?? [])
-                .Where(property => property.Result == "failed").Select(property => Difference(Readable(evidence, property)));
+            string[] differences = [.. (evidence.Win32?.Properties ?? evidence.Properties ?? [])
+                .Where(property => property.Result == "failed").Select(property => Difference(Readable(evidence, property)))];
+            string more = differences.Length > Listed ? FormattableString.Invariant($"; and {differences.Length - Listed} more") : "";
             yield return new AssuranceViolation(Rule, evidence.File, evidence.Line,
                 $"{evidence.Subject} contradicts its approved reference ({source.Reference} {source.Version}, {evidence.Locator}): " +
-                $"{string.Join("; ", differences)}. Correct the declaration, or have a person approve a corrected reference.");
+                $"{string.Join("; ", differences.Take(Listed))}{more}. Correct the declaration, or have a person approve a corrected reference.");
         }
     }
+
+    /// <summary>How many differences of one declaration are printed. An enum can have thousands of members.</summary>
+    internal const int Listed = 10;
 
     /// <summary>A property for a person. The report keeps the codes that name the storage of a Windows type.</summary>
     internal static Win32PInvoke.Property Readable(Evidence evidence, Win32PInvoke.Property property) =>

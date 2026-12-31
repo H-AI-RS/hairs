@@ -104,11 +104,15 @@ internal static partial class AssuranceCommand
     {
         if ((evidence.Problem ?? evidence.Win32?.Problem) is { } problem)
             WriteLine(output, indent + problem);
-        foreach (Win32PInvoke.Property property in PropertiesOf(evidence).Where(property => !Matches(property)))
+        Win32PInvoke.Property[] differences = [.. PropertiesOf(evidence).Where(property => !Matches(property))];
+        foreach (Win32PInvoke.Property property in differences.Take(DeterministicVerification.Listed))
         {
             WriteLine(output, $"{indent}{property.Name}: {property.Result} " +
                 $"(expected {Shown(property.Expected)}, found {Shown(property.Actual)})");
         }
+
+        if (differences.Length > DeterministicVerification.Listed)
+            WriteLine(output, Invariant($"{indent}and {differences.Length - DeterministicVerification.Listed} more, listed in the JSON report"));
 
         if (evidence.Win32?.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
             WriteLine(output, $"{indent}This result depends on file times, which differ between machines: {string.Join(", ", files)}");

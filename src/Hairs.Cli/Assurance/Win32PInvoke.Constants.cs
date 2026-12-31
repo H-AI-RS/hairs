@@ -264,11 +264,16 @@ internal sealed partial class Win32PInvoke
             Enumerable.Range(0, candidate.Shared.Length + 1).Any(start => IsWordStart(key, start) && Plain(key[start..]) == wanted));
     }
 
-    /// <summary>Whether the Windows name is the C# name, or ends with it at the start of a word. Case and underscores do not count.</summary>
+    /// <summary>
+    /// Whether the Windows name is the C# name, or ends with it after an underscore. Case and underscores do not count.
+    /// Only a name without an underscore, such as eRender, is split at its capitals.
+    /// </summary>
     private static bool IsSameName(string native, string managed)
     {
         string wanted = Plain(managed);
-        return wanted.Length != 0 && Enumerable.Range(0, native.Length).Any(start => IsWordStart(native, start) && Plain(native[start..]) == wanted);
+        bool underscores = native.Contains('_');
+        return wanted.Length != 0 && Enumerable.Range(0, native.Length).Any(start =>
+            (start == 0 || (underscores ? native[start - 1] == '_' : IsWordStart(native, start))) && Plain(native[start..]) == wanted);
     }
 
     // IidIStream and MMDeviceEnumeratorClassId without the word that says what the GUID is for.

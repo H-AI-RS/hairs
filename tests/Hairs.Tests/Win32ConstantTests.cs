@@ -48,6 +48,7 @@ public sealed class Win32ConstantTests
                     public const HANDLE HKEY_CURRENT_USER = (HANDLE)(-2147483647);
                     public const HANDLE HWND_TOPMOST = (HANDLE)(-1);
                     public const string WC_BUTTONW = "Button";
+                    public const uint FOLDER_PublicDesktop = 7;
                     public const double RATIO = 1.414213562;
                     public const float SCALE = 0.5f;
                     [Constant("{1, 2, 3}, 4")] public static readonly PROPERTYKEY PKEY_Name;
@@ -63,12 +64,14 @@ public sealed class Win32ConstantTests
                 public enum EDataFlow { eRender, eCapture }
                 public enum RESULT_CODE { RESULT_NOERROR, RESULT_BUSY }
                 public enum FORCE { FORCE_ALL = -1, FORCE_NONE = 0 }
+                public enum MANY { LIST }
                 public enum IF_ACCESS { IF_ACCESS_POINT_TO_POINT = 3, IF_ACCESS_POINTTOPOINT = 3, IF_ACCESS_IN_PUTS = 1, IF_ACCESS_INPUTS = 2 }
                 [SupportedArchitecture(Architecture.X64)] public enum REGISTER_NAME { REGISTER_RAX = 0, REGISTER_PENDING = 1 }
                 [SupportedArchitecture(Architecture.Arm64)] public enum REGISTER_NAMF { REGISTER_X0 = 0x20000, REGISTER_PENDING = 7 }
             }
             """;
-        var compilation = CSharpCompilation.Create("Windows.Win32", [CSharpSyntaxTree.ParseText(sdk)],
+        string many = string.Join(", ", Enumerable.Range(0, 30).Select(index => $"MANY_{index}"));
+        var compilation = CSharpCompilation.Create("Windows.Win32", [CSharpSyntaxTree.ParseText(sdk.Replace("LIST", many))],
             [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)], new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         using var buffer = new MemoryStream();
         var emitted = compilation.Emit(buffer);
@@ -98,6 +101,8 @@ public sealed class Win32ConstantTests
     // A third of all constants share their value with another one, so the names have to fit too.
     [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UIA_PROPERTY_ID", "UIA_ItemStatusPropertyId", "failed", "value", "30026", "30028")]
     [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UIA_PROPERTY_ID", "UIA_IsExpandCollapsePatternAvailablePropertyId", "incomplete", "name", "UIA_IsExpandCollapsePatternAvailablePropertyId", "UiaItemStatusPropertyId")]
+    [InlineData("public const uint PublicDesktop = 7;", "Apis", "FOLDER_PublicDesktop", "passed", "name", "FOLDER_PublicDesktop", "PublicDesktop")]
+    [InlineData("public const uint Desktop = 7;", "Apis", "FOLDER_PublicDesktop", "incomplete", "name", "FOLDER_PublicDesktop", "Desktop")]
     // GUIDs, on a constant or on a type.
     [InlineData("public static readonly Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
     [InlineData("public static readonly System.Guid MFMediaTypeAudio = new System.Guid(\"{73647561-0000-0010-8000-00AA00389B71}\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
@@ -137,6 +142,8 @@ public sealed class Win32ConstantTests
     [InlineData("public const uint WM_CLOSE = Other + 1;", "Apis", "WM_CLOSE", "The value uses 'Other'. Only literals, operators and built-in types can be compared.")]
     [InlineData("public static readonly Guid MFMediaType_Audio = Guid.NewGuid();", "Apis", "MFMediaType_Audio", "'Guid.NewGuid()' is no GUID or handle made of literals.")]
     [InlineData("public static readonly Guid MFMediaType_Audio = new(\"audio\");", "Apis", "MFMediaType_Audio", "'new(\"audio\")' is no GUID or handle made of literals.")]
+    [InlineData("static readonly Guid MFMediaType_Audio = new(c: 0x10, a: 0x73647561, b: 0, d: 0x80, e: 0, f: 0, g: 0xAA, h: 0, i: 0x38, j: 0x9B, k: 0x71);", "Apis", "MFMediaType_Audio",
+        "'new(c: 0x10, a: 0x73647561, b: 0, d: 0x80, e: 0, f: 0, g: 0xAA, h: 0, i: 0x38, j...' is no GUID or handle made of literals.")]
     [InlineData("public static readonly nint HWND_TOPMOST = Marshal.SizeOf<int>();", "Apis", "HWND_TOPMOST", "'Marshal.SizeOf<int>()' is no GUID or handle made of literals.")]
     [InlineData("public static readonly int WM_CLOSE = 16;", "Apis", "WM_CLOSE", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
     [InlineData("public static Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
@@ -323,6 +330,33 @@ public sealed class Win32ConstantTests
         Assert.Contains("Reference check: passed (Test specification 1, WM_CLOSE)", output);
         Assert.Contains("  Matches: name, value, type", output);
         Assert.Contains("  Other type: int for uint", output);
+    }
+
+    // A catalog can name the wrong enum, and some have thousands of members. The JSON report lists them all.
+    [Theory(Timeout = 600000)]
+    [InlineData("REGISTER_NAME", "A", "incomplete", "    member.A9: incomplete (expected unknown, found 9)", "    and 20 more, listed in the JSON report")]
+    [InlineData("ToggleState", "", "failed", "member.ToggleState_Off is 5, and the reference says 0 (ToggleState_Off)", "")]
+    public void A_long_list_of_differences_is_cut(string type, string prefix, string result, string shown, string rest)
+    {
+        using var project = new TemporaryComponent();
+        string members = prefix.Length == 0 ? "ToggleState_Off = 5" : string.Join(", ", Enumerable.Range(0, 30).Select(index => $"{prefix}{index}"));
+        Verify(project, Constants($"public enum State {{ {members} }}"), Entry(project, "State", type, null), tier: 2);
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains($"Probe.Constants.State [win32-constant] {result}", output);
+        Assert.Contains(shown, output);
+        Assert.Contains(rest, output);
+        Assert.DoesNotContain("member.A10:", output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_long_contradiction_names_only_the_first_members()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public enum Many { " + string.Join(", ", Enumerable.Range(0, 30).Select(index => $"MANY_{index} = {index + 1}")) + " }"),
+            Entry(project, "Many", "MANY", null), tier: 2);
+        string violation = Assert.Single(project.Run("check", "--root", project.Root).Output.Split('\n'), line => line.StartsWith("::error", StringComparison.Ordinal));
+        Assert.Contains("member.MANY_0 is 1, and the reference says 0 (MANY_0); ", violation);
+        Assert.Contains("member.MANY_9 is 10, and the reference says 9 (MANY_9); and 20 more. Correct the declaration", violation);
     }
 
     // The same check on the real metadata, with the errors that a trial run found in Broiler.Native.

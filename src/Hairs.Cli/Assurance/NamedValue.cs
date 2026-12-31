@@ -129,8 +129,9 @@ internal sealed class NamedValue
         byte[] end = [.. parts.Skip(3).Select(part => (byte)part)];
         return new Guid((uint)parts[0], (ushort)parts[1], (ushort)parts[2], end[0], end[1], end[2], end[3], end[4], end[5], end[6], end[7]);
 
-        object?[] Constants(SeparatedSyntaxList<ArgumentSyntax> list) =>
-            [.. list.Select(argument => model.GetConstantValue(argument.Expression) is { HasValue: true } constant ? constant.Value : null)];
+        // Named arguments can come in another order.
+        object?[] Constants(SeparatedSyntaxList<ArgumentSyntax> list) => [.. list.Select(argument =>
+            argument.NameColon is null && model.GetConstantValue(argument.Expression) is { HasValue: true } constant ? constant.Value : null)];
     }
 
     // -1, new(-1), (IntPtr)(-1), unchecked((nint)0x80000001) or IntPtr.Zero. The number behind it is a constant.

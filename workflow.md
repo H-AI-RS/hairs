@@ -522,10 +522,11 @@ imports. Documentation is not needed here.
   a `#define` in C has no type. The same bytes with another sign are incomplete,
   for example `0x80070005` for `-2147024891`.
 - **Names** have to be equal, apart from case and underscores. The C# name can
-  leave out words at the start, so `Close` fits `WM_CLOSE`. For a GUID, words
-  such as `IID` and `CLSID` do not count. Any other name is incomplete, because
-  a third of all constants share their value with another one in the same place.
-  An equal value alone does not show that the right one was meant.
+  leave out the start of the Windows name up to an underscore, so `Close` fits
+  `WM_CLOSE`. For a GUID, words such as `IID` and `CLSID` do not count. Any other
+  name is incomplete, because a third of all constants share their value with
+  another one in the same place. An equal value alone does not show that the
+  right one was meant.
 - **Enum members** are found by their names. They can leave out the name of the
   enum and the words that all its Windows members share, so `On` fits
   `ToggleState_On`. Name the others in `members`, for example
