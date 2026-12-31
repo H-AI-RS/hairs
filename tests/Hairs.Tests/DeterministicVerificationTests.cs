@@ -635,7 +635,7 @@ public sealed class DeterministicVerificationTests
         using var project = new TemporaryComponent();
         PrepareFiveResults(project, signed: true);
         if (unusable)
-            project.Write("verification.json", project.Read("verification.json").Replace("1.2.0", "1.1.0"));
+            project.Write("verification.json", project.Read("verification.json").Replace(DeterministicVerification.RulesetVersion, "1.1.0"));
         Assert.Equal(0, Wizard(project, "--prepare").Exit);
 
         // Everything is signed, so no question would mention these.
@@ -923,7 +923,7 @@ public sealed class DeterministicVerificationTests
         };
     }
 
-    private static (int Exit, string Output, string Error) Wizard(TemporaryComponent project, string mode, string input = "", string[]? args = null)
+    internal static (int Exit, string Output, string Error) Wizard(TemporaryComponent project, string mode, string input = "", string[]? args = null)
     {
         using var reader = new StringReader(input);
         using var output = new StringWriter();
@@ -933,7 +933,7 @@ public sealed class DeterministicVerificationTests
     }
 
     /// <summary>Writes several catalogs and a policy that approves them.</summary>
-    private static JsonObject Approve(TemporaryComponent project, params (string File, string Reference, int Tier, object[] Entries)[] catalogs)
+    internal static JsonObject Approve(TemporaryComponent project, params (string File, string Reference, int Tier, object[] Entries)[] catalogs)
     {
         foreach (var (file, reference, tier, entries) in catalogs)
             project.Write(file, JsonSerializer.Serialize(new { schema = 1, reference, version = "1", tier, entries }));
@@ -951,9 +951,9 @@ public sealed class DeterministicVerificationTests
 
     private static int Exit(JsonObject check) => check["violationCount"]!.GetValue<int>() == 0 ? 0 : 1;
 
-    private const string Pending = "// Hairs-AI: Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=TBF\n    // Hairs-Human: PENDING";
+    internal const string Pending = "// Hairs-AI: Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=TBF\n    // Hairs-Human: PENDING";
 
-    private static string Constants(string members, string block = Pending) =>
+    internal static string Constants(string members, string block = Pending) =>
         $"namespace Probe;\n\n    {block}\npublic static class Constants\n{{\n    {block}\n    {members}\n}}\n";
 
     private static object Constant(string declaration, string name = "Limit") =>
@@ -964,11 +964,11 @@ public sealed class DeterministicVerificationTests
         file = "Constants.cs", assembly = "Probe", subject, scope, locator = "test specification, §1", declaration,
     };
 
-    private static JsonNode Single(JsonObject check) =>
+    internal static JsonNode Single(JsonObject check) =>
         Assert.Single(check["deterministicVerification"]!["results"]!.AsArray())!;
 
     /// <summary>Checks one source file under a policy that approves the catalog and this verifier.</summary>
-    private static JsonObject Verify(TemporaryComponent project, string source, object entry, int tier = 1,
+    internal static JsonObject Verify(TemporaryComponent project, string source, object entry, int tier = 1,
         bool signed = false, string namedValues = "reviewed")
     {
         project.Project("Probe.csproj");

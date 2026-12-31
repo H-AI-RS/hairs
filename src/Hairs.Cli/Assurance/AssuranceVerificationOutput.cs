@@ -90,6 +90,8 @@ internal static partial class AssuranceCommand
                 .Select(property => $"{property.Name} ({property.Actual} for {property.Expected})")];
             if (projected.Length != 0)
                 WriteLine(output, $"  Other type, same storage: {string.Join(", ", projected)}");
+            if (PropertiesOf(evidence).FirstOrDefault(property => property.Name is "type" or "storage" && Matches(property) && property.Expected != property.Actual) is { } type)
+                WriteLine(output, $"  Other type: {type.Actual} for {type.Expected}");
             WriteDetails(evidence, "  ", output);
         }
 

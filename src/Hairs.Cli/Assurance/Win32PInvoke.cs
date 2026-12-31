@@ -26,15 +26,23 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
     internal sealed record Documentation(string? File, string? Version, string? Fingerprint,
         string? Locator, bool? SetLastError,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseMethod = null);
+    /// <param name="Member">For a constant or a GUID: its name in the metadata type. None for a GUID of the type itself.</param>
+    /// <param name="Members">For an enum: the names in the metadata of the members that are called differently.</param>
     internal sealed record Reference(Snapshot? Metadata, string? MetadataType, string? EntryPoint,
-        Documentation? Documentation);
+        Documentation? Documentation,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Member = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Members = null);
     internal sealed record Property(string Name, string Result, string? Expected, string? Actual)
     {
         /// <summary>Whether <see cref="Actual"/> is a type name from the code. It can look like a code for storage.</summary>
         internal bool IsNamed { get; init; }
     }
     internal sealed record Evidence(string Result, Reference Reference, IReadOnlyList<Property> Properties, string? Problem,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null)
+    {
+        /// <summary>Whether the metadata has the compared type only for some processors.</summary>
+        internal bool DependsOnProcessor { get; init; }
+    }
 
     /// <param name="missing">Why there is no <paramref name="method"/>, if there is none.</param>
     internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project = null, string? missing = null)
@@ -49,14 +57,8 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 string.IsNullOrWhiteSpace(docs.Locator))
                 return Incomplete("A metadata type, export and reviewed documentation fact are required.");
 
-            byte[] binary = ReadSnapshot(metadata.File, metadata.Version, metadata.Fingerprint);
+            MetadataImage image = Open(metadata);
             ReadSnapshot(docs.File, docs.Version, docs.Fingerprint);
-            if (!images.TryGetValue(metadata.File!, out MetadataImage? image))
-            {
-                image = new MetadataImage(binary);
-                images.Add(metadata.File!, image);
-            }
-
             MetadataReader reader = image.Reader;
             var matches = image.FindImports(reference.MetadataType, reference.EntryPoint).Take(2).ToArray();
             if (matches.Length != 1)
@@ -322,6 +324,18 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         ("i1" or "u1", "I1" or "U1") or ("i2" or "u2", "I2" or "U2") or ("i4" or "u4", "I4" or "U4") or ("i8" or "u8", "I8" or "U8") or
         ("intptr" or "uintptr", "SysInt" or "SysUInt") or ("r4", "R4") or ("r8", "R8");
 
+    private MetadataImage Open(Snapshot metadata)
+    {
+        byte[] binary = ReadSnapshot(metadata.File, metadata.Version, metadata.Fingerprint);
+        if (!images.TryGetValue(metadata.File!, out MetadataImage? image))
+        {
+            image = new MetadataImage(binary);
+            images.Add(metadata.File!, image);
+        }
+
+        return image;
+    }
+
     /// <summary>Why the files that an entry pins are no longer the approved ones, one reason for each.</summary>
     internal IEnumerable<string> ChangedSnapshots(Reference reference)
     {
@@ -419,6 +433,9 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         }
 
         internal MetadataReader Reader { get; }
+
+        /// <summary>Every type of this name. The metadata repeats some for other processors.</summary>
+        internal IEnumerable<TypeDefinition> TypesNamed(string name) => types[name];
 
         internal (MetadataImage Image, TypeDefinition Type)? ResolveLayoutType(EntityHandle handle, int depth = 0)
         {

@@ -1,0 +1,377 @@
+// SPDX-FileCopyrightText: 2026 HAIRS contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Hairs.Cli.Assurance;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static Hairs.Tests.DeterministicVerificationTests;
+
+namespace Hairs.Tests;
+
+/// <summary>Constants, enums, GUIDs and handles compared with the Windows metadata, as the scope win32-constant does.</summary>
+public sealed class Win32ConstantTests
+{
+    private const string Audio = "73647561-0000-0010-8000-00aa00389b71";
+    private const string Callback = "27d4eaaf-28a6-4ca5-9aab-e678168b9527";
+    private const string Enumerator = "bcde0395-e52f-467c-8e3d-c4579291692e";
+
+    // The shapes that Windows.Win32.winmd has. The image is read as data and never loaded.
+    private static readonly Lazy<byte[]> Metadata = new(() =>
+    {
+        const string sdk = """
+            using System;
+            using Windows.Win32.Foundation;
+            using Windows.Win32.Foundation.Metadata;
+            namespace Windows.Win32.Foundation.Metadata
+            {
+                public sealed class GuidAttribute : Attribute { public GuidAttribute(uint a, ushort b, ushort c, byte d, byte e, byte f, byte g, byte h, byte i, byte j, byte k) { } }
+                public sealed class ConstantAttribute : Attribute { public ConstantAttribute(string value) { } }
+                public sealed class SupportedArchitectureAttribute : Attribute { public SupportedArchitectureAttribute(Architecture architecture) { } }
+                [Flags] public enum Architecture { None = 0, X86 = 1, X64 = 2, Arm64 = 4, All = 7 }
+            }
+            namespace Windows.Win32.Foundation
+            {
+                public enum HRESULT { }
+                public enum HANDLE { }
+                public struct PROPERTYKEY { }
+            }
+            namespace Windows.Win32.UI
+            {
+                public static class Apis
+                {
+                    public const uint WM_CLOSE = 16;
+                    public const HRESULT E_ACCESSDENIED = (HRESULT)(-2147024891);
+                    public const HANDLE HKEY_CURRENT_USER = (HANDLE)(-2147483647);
+                    public const HANDLE HWND_TOPMOST = (HANDLE)(-1);
+                    public const string WC_BUTTONW = "Button";
+                    public const double RATIO = 1.414213562;
+                    public const float SCALE = 0.5f;
+                    [Constant("{1, 2, 3}, 4")] public static readonly PROPERTYKEY PKEY_Name;
+                    [Guid(0x73647561, 0, 0x10, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71)] public static readonly Guid MFMediaType_Audio;
+                }
+                [Guid(0x27D4EAAF, 0x28A6, 0x4CA5, 0x9A, 0xAB, 0xE6, 0x78, 0x16, 0x8B, 0x95, 0x27)] public interface IWiaTransferCallback { }
+                [Guid(0xBCDE0395, 0xE52F, 0x467C, 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E)] public struct MMDeviceEnumerator { }
+                public enum UIA_PROPERTY_ID { UIA_ItemStatusPropertyId = 30026, UIA_IsExpandCollapsePatternAvailablePropertyId = 30028 }
+                public enum ToggleState { ToggleState_Off, ToggleState_On, ToggleState_Indeterminate }
+                public enum D3D_FEATURE_LEVEL { D3D_FEATURE_LEVEL_9_1 = 0x9100, D3D_FEATURE_LEVEL_10_0 = 0xA000 }
+                public enum WHV_MAP_GPA_RANGE_FLAGS { WHvMapGpaRangeFlagRead = 1, WHvMapGpaRangeFlagReset = 2 }
+                public enum DEVICE_STATE : uint { DEVICE_STATE_ACTIVE = 1, DEVICE_STATE_DISABLED = 2, DEVICE_STATEMASK_ALL = 15 }
+                public enum EDataFlow { eRender, eCapture }
+                public enum RESULT_CODE { RESULT_NOERROR, RESULT_BUSY }
+                public enum FORCE { FORCE_ALL = -1, FORCE_NONE = 0 }
+                public enum IF_ACCESS { IF_ACCESS_POINT_TO_POINT = 3, IF_ACCESS_POINTTOPOINT = 3, IF_ACCESS_IN_PUTS = 1, IF_ACCESS_INPUTS = 2 }
+                [SupportedArchitecture(Architecture.X64)] public enum REGISTER_NAME { REGISTER_RAX = 0, REGISTER_PENDING = 1 }
+                [SupportedArchitecture(Architecture.Arm64)] public enum REGISTER_NAMF { REGISTER_X0 = 0x20000, REGISTER_PENDING = 7 }
+            }
+            """;
+        var compilation = CSharpCompilation.Create("Windows.Win32", [CSharpSyntaxTree.ParseText(sdk)],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)], new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var buffer = new MemoryStream();
+        var emitted = compilation.Emit(buffer);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+
+        // C# refuses two types of one name, but the metadata has them, one for each processor.
+        byte[] image = buffer.ToArray();
+        int second = image.AsSpan().IndexOf("REGISTER_NAMF\0"u8);
+        "REGISTER_NAME"u8.CopyTo(image.AsSpan(second));
+        return image;
+    });
+
+    [Theory(Timeout = 600000)]
+    [InlineData("public const uint WM_CLOSE = 0x0010;", "Apis", "WM_CLOSE", "passed", "value", "16", "16")]
+    [InlineData("public const int WmClose = 16;", "Apis", "WM_CLOSE", "passed", "type", "uint", "int")]
+    [InlineData("public const short Close = 16;", "Apis", "WM_CLOSE", "passed", "name", "WM_CLOSE", "Close")]
+    [InlineData("public const uint WM_CLOSE = 17;", "Apis", "WM_CLOSE", "failed", "value", "16", "17")]
+    [InlineData("public const string WM_CLOSE = \"16\";", "Apis", "WM_CLOSE", "failed", "value", "16", "\"16\"")]
+    [InlineData("public const double WM_CLOSE = 16;", "Apis", "WM_CLOSE", "incomplete", "type", "uint", "double")]
+    [InlineData("public const int E_ACCESSDENIED = unchecked((int)0x80070005);", "Apis", "E_ACCESSDENIED", "passed", "value", "-2147024891", "-2147024891")]
+    [InlineData("public const uint E_ACCESSDENIED = 0x80070005;", "Apis", "E_ACCESSDENIED", "incomplete", "value", "-2147024891", "2147942405")]
+    [InlineData("public const string WC_BUTTONW = \"Button\";", "Apis", "WC_BUTTONW", "passed", "value", "\"Button\"", "\"Button\"")]
+    [InlineData("public const string WC_BUTTONW = \"Static\";", "Apis", "WC_BUTTONW", "failed", "value", "\"Button\"", "\"Static\"")]
+    [InlineData("public const double Ratio = 1.414213562;", "Apis", "RATIO", "passed", "value", "1.414213562", "1.414213562")]
+    [InlineData("public const float Ratio = 1.414213562f;", "Apis", "RATIO", "incomplete", "value", "1.414213562", "1.4142135")]
+    [InlineData("public const double Ratio = 1.5;", "Apis", "RATIO", "failed", "value", "1.414213562", "1.5")]
+    // A third of all constants share their value with another one, so the names have to fit too.
+    [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UIA_PROPERTY_ID", "UIA_ItemStatusPropertyId", "failed", "value", "30026", "30028")]
+    [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UIA_PROPERTY_ID", "UIA_IsExpandCollapsePatternAvailablePropertyId", "incomplete", "name", "UIA_IsExpandCollapsePatternAvailablePropertyId", "UiaItemStatusPropertyId")]
+    // GUIDs, on a constant or on a type.
+    [InlineData("public static readonly Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
+    [InlineData("public static readonly System.Guid MFMediaTypeAudio = new System.Guid(\"{73647561-0000-0010-8000-00AA00389B71}\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
+    [InlineData("static readonly Guid MFMediaType_Audio = new(0x73647561, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
+    [InlineData("static readonly Guid MFMediaType_Audio = Guid.Parse(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
+    [InlineData("public const string MFMediaType_Audio = \"" + Audio + "\";", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
+    [InlineData("public static readonly Guid MFMediaType_Audio = Guid.Empty;", "Apis", "MFMediaType_Audio", "failed", "value", Audio, "00000000-0000-0000-0000-000000000000")]
+    [InlineData("public static readonly Guid IidIWiaTransferCallback = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "passed", "value", Callback, Callback)]
+    [InlineData("public static readonly Guid IidIWiaTransferCallback = new(\"27D4EA4F-5D06-4095-8E0F-ECE2E6E2D24E\");", "IWiaTransferCallback", null, "failed", "value", Callback, "27d4ea4f-5d06-4095-8e0f-ece2e6e2d24e")]
+    [InlineData("public static readonly Guid MMDeviceEnumeratorClassId = new(\"" + Enumerator + "\");", "MMDeviceEnumerator", null, "passed", "name", "MMDeviceEnumerator", "MMDeviceEnumeratorClassId")]
+    [InlineData("public static readonly Guid IID_IWiaTransferCallback2 = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "incomplete", "name", "IWiaTransferCallback", "IID_IWiaTransferCallback2")]
+    // Handles. Windows extends the sign of these numbers to the size of a pointer.
+    [InlineData("public static readonly nint HWND_TOPMOST = -1;", "Apis", "HWND_TOPMOST", "passed", "type", "int", "nint")]
+    [InlineData("public static readonly IntPtr HwndTopmost = new(-1);", "Apis", "HWND_TOPMOST", "passed", "value", "-1", "-1")]
+    [InlineData("public static readonly IntPtr HKEY_CURRENT_USER = new IntPtr(unchecked((int)0x80000001));", "Apis", "HKEY_CURRENT_USER", "passed", "value", "-2147483647", "-2147483647")]
+    [InlineData("public static readonly IntPtr HkeyCurrentUser = unchecked((IntPtr)0x80000001);", "Apis", "HKEY_CURRENT_USER", "incomplete", "value", "-2147483647", "2147483649")]
+    [InlineData("public static readonly nuint HWND_TOPMOST = unchecked((nuint)0xFFFFFFFFFFFFFFFF);", "Apis", "HWND_TOPMOST", "incomplete", "value", "-1", "18446744073709551615")]
+    [InlineData("public static readonly nint HWND_TOPMOST = IntPtr.Zero;", "Apis", "HWND_TOPMOST", "failed", "value", "-1", "0")]
+    public void A_value_is_compared_with_the_place_that_the_entry_names(string declaration, string type, string? member,
+        string result, string property, string expected, string actual)
+    {
+        var evidence = Check(declaration, type, member);
+        Assert.Equal(result, evidence.Result);
+        Assert.Equal(new Win32PInvoke.Property(property, property == "value" || result == "passed" ? result : "incomplete", expected, actual),
+            Assert.Single(evidence.Properties, item => item.Name == property));
+        Assert.Equal(result == "incomplete", evidence.Problem is not null);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("public const uint WM_CLOSE = 16;", "Apis", "WM_GONE", "The metadata type Windows.Win32.UI.Apis has no constant WM_GONE.")]
+    [InlineData("public const uint WM_CLOSE = 16;", "Gone", "WM_CLOSE", "The metadata has no type Windows.Win32.UI.Gone.")]
+    [InlineData("public const uint WM_CLOSE = 16;", "Apis", null, "The metadata type Windows.Win32.UI.Apis has no ID, so the entry has to name one of its constants in member.")]
+    [InlineData("public const uint PKEY_Name = 16;", "Apis", "PKEY_Name", "The metadata stores PKEY_Name in a form that HAIRS cannot read yet.")]
+    [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UIA_PROPERTY_ID", "UIA_IsExpandCollapsePatternAvailablePropertyId",
+        "The names UiaItemStatusPropertyId and UIA_IsExpandCollapsePatternAvailablePropertyId differ. Check that both mean the same.")]
+    [InlineData("public const uint E_ACCESSDENIED = 0x80070005;", "Apis", "E_ACCESSDENIED", "HAIRS cannot judge every difference.")]
+    [InlineData("public const uint WM_CLOSE = Other + 1;", "Apis", "WM_CLOSE", "The value uses 'Other'. Only literals, operators and built-in types can be compared.")]
+    [InlineData("public static readonly Guid MFMediaType_Audio = Guid.NewGuid();", "Apis", "MFMediaType_Audio", "'Guid.NewGuid()' is no GUID or handle made of literals.")]
+    [InlineData("public static readonly Guid MFMediaType_Audio = new(\"audio\");", "Apis", "MFMediaType_Audio", "'new(\"audio\")' is no GUID or handle made of literals.")]
+    [InlineData("public static readonly nint HWND_TOPMOST = Marshal.SizeOf<int>();", "Apis", "HWND_TOPMOST", "'Marshal.SizeOf<int>()' is no GUID or handle made of literals.")]
+    [InlineData("public static readonly int WM_CLOSE = 16;", "Apis", "WM_CLOSE", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public static Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public void Close() { }", "Apis", "WM_CLOSE", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public const string MFMediaType_Audio = \"audio\";", "Apis", "MFMediaType_Audio", "HAIRS cannot judge every difference.")]
+    public void A_value_that_cannot_be_judged_says_why(string declaration, string type, string? member, string reason)
+    {
+        var evidence = Check(declaration, type, member);
+        Assert.Equal(("incomplete", reason), (evidence.Result, evidence.Problem));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("enum ToggleState { Off, On, Indeterminate }", "ToggleState", "passed", "member.On", "1 (ToggleState_On)", "1")]
+    [InlineData("enum ToggleState : uint { Off = 0, On = 1 }", "ToggleState", "passed", "storage", "int", "uint")]
+    [InlineData("enum ToggleState { Off, On = 2, Indeterminate = 1 }", "ToggleState", "failed", "member.On", "1 (ToggleState_On)", "2")]
+    [InlineData("enum ToggleState : ushort { Off }", "ToggleState", "incomplete", "storage", "int", "ushort")]
+    [InlineData("enum ToggleState { ToggleState_On = 1 }", "ToggleState", "passed", "member.ToggleState_On", "1 (ToggleState_On)", "1")]
+    // Words that all Windows members share can be left out, all of them or only the first ones.
+    [InlineData("enum FeatureLevel { LEVEL_9_1 = 0x9100, _10_0 = 0xA000 }", "D3D_FEATURE_LEVEL", "passed", "member.LEVEL_9_1", "37120 (D3D_FEATURE_LEVEL_9_1)", "37120")]
+    [InlineData("enum MapFlags { Read = 1, Reset = 2 }", "WHV_MAP_GPA_RANGE_FLAGS", "passed", "member.Reset", "2 (WHvMapGpaRangeFlagReset)", "2")]
+    [InlineData("enum MapFlags { ad = 1 }", "WHV_MAP_GPA_RANGE_FLAGS", "incomplete", "member.ad", null, "1")]
+    [InlineData("enum DeviceState { Active = 1, Disabled = 1 << 1 }", "DEVICE_STATE", "passed", "member.Active", "1 (DEVICE_STATE_ACTIVE)", "1")]
+    [InlineData("enum DeviceState { All = 15 }", "DEVICE_STATE", "incomplete", "member.All", null, "15")]
+    // An end alone is not enough: this one would say the opposite.
+    [InlineData("enum ResultCode { Error }", "RESULT_CODE", "incomplete", "member.Error", null, "0")]
+    // Two Windows names that differ only in an underscore: the exact name decides, or a value that both have.
+    [InlineData("enum Access { IF_ACCESS_IN_PUTS = 1, IF_ACCESS_INPUTS = 2 }", "IF_ACCESS", "passed", "member.IF_ACCESS_INPUTS", "2 (IF_ACCESS_INPUTS)", "2")]
+    [InlineData("enum Access { PointToPoint = 3 }", "IF_ACCESS", "passed", "member.PointToPoint", "3 (IF_ACCESS_POINT_TO_POINT)", "3")]
+    [InlineData("enum Access { Inputs = 1 }", "IF_ACCESS", "incomplete", "member.Inputs", null, "1")]
+    // The members use the storage of the enum, so only its bits count.
+    [InlineData("enum Force : uint { All = 0xFFFFFFFF, None = 0 }", "FORCE", "passed", "member.All", "-1 (FORCE_ALL)", "4294967295")]
+    [InlineData("enum DeviceState { Active = Other }", "DEVICE_STATE", "incomplete", "member.Active", "1 (DEVICE_STATE_ACTIVE)", null)]
+    public void An_enum_is_compared_member_by_member(string declaration, string type, string result, string property, string? expected, string? actual)
+    {
+        var evidence = Check(declaration, type);
+        Assert.Equal(result, evidence.Result);
+        Assert.Equal(new Win32PInvoke.Property(property, result, expected, actual), Assert.Single(evidence.Properties, item => item.Name == property));
+        Assert.Equal(result == "incomplete", evidence.Problem is not null);
+    }
+
+    // The zero that .NET asks for in a set of flags says nothing about Windows.
+    [Theory(Timeout = 600000)]
+    [InlineData("enum DeviceState { None = 0, Active = 1 }", "DEVICE_STATE", "passed", null)]
+    [InlineData("enum DeviceState { None = 1, Active = 1 }", "DEVICE_STATE", "incomplete", "The metadata has no counterpart for None. Name it in members.")]
+    [InlineData("enum DeviceState { Active = 1, A, B, C, D, E, F, G }", "DEVICE_STATE", "incomplete", "The metadata has no counterpart for A, B, C, D, E and 2 more. Name them in members.")]
+    [InlineData("enum DeviceState { Active = Other }", "DEVICE_STATE", "incomplete", "The value of Active uses something outside the enum.")]
+    [InlineData("enum DeviceState : ushort { Active = 1 }", "DEVICE_STATE", "incomplete", "HAIRS cannot judge every difference.")]
+    public void An_enum_that_cannot_be_judged_says_why(string declaration, string type, string result, string? reason)
+    {
+        var evidence = Check(declaration, type);
+        Assert.Equal((result, reason), (evidence.Result, evidence.Problem));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("enum DataFlow { Render, Capture }", "EDataFlow", "Render=eRender;Capture=eCapture", "passed", null)]
+    [InlineData("enum DeviceState { Active = 1, All = 15 }", "DEVICE_STATE", "All=DEVICE_STATEMASK_ALL", "passed", null)]
+    [InlineData("enum DeviceState { Active = 1, All = 14 }", "DEVICE_STATE", "All=DEVICE_STATEMASK_ALL", "failed", null)]
+    [InlineData("enum DeviceState { Everything = 15 }", "DEVICE_STATE", "Everything=DEVICE_STATEMASK_ALL", "incomplete", "The names Everything and DEVICE_STATEMASK_ALL differ. Check that both mean the same.")]
+    [InlineData("enum DeviceState { Active = 1 }", "DEVICE_STATE", "Gone=DEVICE_STATEMASK_ALL", "incomplete", "The entry names Gone in members, but the enum has no such member.")]
+    [InlineData("enum DeviceState { Active = 1 }", "DEVICE_STATE", "Active=DEVICE_STATE_GONE", "incomplete", "The metadata type Windows.Win32.UI.DEVICE_STATE has no constant DEVICE_STATE_GONE.")]
+    // Constants without an enum in Windows can still form one in C#, if the entry names each of them.
+    [InlineData("enum Messages : uint { Close = 16 }", "Apis", "Close=WM_CLOSE", "passed", null)]
+    [InlineData("enum Messages : uint { Close = 16, Quit = 18 }", "Apis", "Close=WM_CLOSE", "incomplete", "The metadata has no counterpart for Quit. Name it in members.")]
+    public void An_entry_can_name_members_that_are_called_differently(string declaration, string type, string members, string result, string? reason)
+    {
+        var evidence = Check(declaration, type, members: members.Split(';').Select(pair => pair.Split('=')).ToDictionary(pair => pair[0], pair => pair[1]));
+        Assert.Equal((result, reason), (evidence.Result, evidence.Problem));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void An_entry_for_an_enum_cannot_name_one_member()
+    {
+        var evidence = Check("enum ToggleState { Off }", "ToggleState", "ToggleState_Off");
+        Assert.Equal(("incomplete", "The entry names one constant, but an enum is compared as a whole. Leave member out."), (evidence.Result, evidence.Problem));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void An_entry_for_a_constant_cannot_name_members()
+    {
+        var evidence = Check("public const uint WM_CLOSE = 16;", "Apis", "WM_CLOSE", members: new() { ["Close"] = "WM_CLOSE" });
+        Assert.Equal(("incomplete", "The entry names members, but the declaration is no enum."), (evidence.Result, evidence.Problem));
+    }
+
+    // The Windows Hypervisor Platform has other registers on ARM64 than on x64, under one name.
+    [Theory(Timeout = 600000)]
+    [InlineData("enum RegisterName { Rax = 0 }", null, "passed", null)]
+    [InlineData("enum RegisterName { Rax = 0, X0 = 0x20000 }", "AnyCPU", "passed", null)]
+    [InlineData("enum RegisterName { Rax = 0, Pending = 1 }", null, "incomplete", "The metadata has several values for REGISTER_PENDING, one for each processor. Select one with --platform.")]
+    [InlineData("enum RegisterName { Rax = 0, Pending = 1 }", "x64", "passed", null)]
+    [InlineData("enum RegisterName { X0 = 0x20000, Pending = 1 }", "ARM64", "failed", null)]
+    [InlineData("enum RegisterName { X0 = 0x20000 }", "x64", "incomplete", "The metadata has no counterpart for X0. Name it in members.")]
+    [InlineData("enum RegisterName { Rax = 0 }", "x86", "incomplete", "The metadata has no type Windows.Win32.UI.REGISTER_NAME for x86.")]
+    public void An_enum_can_differ_between_processors(string declaration, string? platform, string result, string? reason)
+    {
+        var evidence = Check(declaration, "REGISTER_NAME", platform: platform);
+        Assert.Equal((result, reason), (evidence.Result, evidence.Problem));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("public const uint WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", true)]
+    [InlineData("public const int WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", false)]
+    [InlineData("public static readonly System.Guid MFMediaType_Audio = new(\"" + Audio + "\");", "MFMediaType_Audio", "Apis", "MFMediaType_Audio", "passed", false)]
+    [InlineData("public static readonly nint HWND_TOPMOST = -1;", "HWND_TOPMOST", "Apis", "HWND_TOPMOST", "passed", false)]
+    [InlineData("public enum ToggleState { Off }", "ToggleState", "ToggleState", null, "passed", false)]
+    [InlineData("public const uint WM_CLOSE = 17;", "WM_CLOSE", "Apis", "WM_CLOSE", "failed", false)]
+    // The metadata has this one only for x64, and the component may run elsewhere.
+    [InlineData("public const int REGISTER_RAX = 0;", "REGISTER_RAX", "REGISTER_NAME", "REGISTER_RAX", "passed", false)]
+    // Another build can have another value, and a person has to judge a risk above Low.
+    [InlineData("public const uint WM_CLOSE = 16;\n#if DEBUG\n#endif", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", false)]
+    [InlineData("public const uint WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", false, "Medium")]
+    public void Only_a_constant_of_the_same_type_counts_for_a_release(string declaration, string name, string type, string? member,
+        string result, bool credit, string security = "Low")
+    {
+        using var project = new TemporaryComponent();
+        JsonObject check = Verify(project, Constants(declaration, Pending.Replace("Security=Low", "Security=" + security)), Entry(project, name, type, member), tier: 2);
+        JsonNode evidence = Single(check);
+        Assert.Equal((result, !credit), (evidence["result"]!.GetValue<string>(), evidence["humanReviewRequired"]!.GetValue<bool>()));
+        // The class around the constant always needs a signature.
+        Assert.Equal(credit ? 1 : 2, check["rules"]!["J11"]!.GetValue<int>());
+        Assert.Equal(result == "failed", check["rules"]!.AsObject().ContainsKey("J12"));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_wrong_constant_fails_the_check_even_if_it_is_exempt()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const int UiaItemStatusPropertyId = 30028;"),
+            Entry(project, "UiaItemStatusPropertyId", "UIA_PROPERTY_ID", "UIA_ItemStatusPropertyId"), tier: 2, namedValues: "watched");
+        var result = project.Run("check", "--root", project.Root);
+        Assert.Equal(1, result.Exit);
+        Assert.Contains("J12 Probe.Constants.UiaItemStatusPropertyId contradicts its approved reference (Test specification 1, UIA_ItemStatusPropertyId): " +
+            "value is 30028, and the reference says 30026.", result.Output);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("Debug", "passed")]
+    [InlineData("Release", "failed")]
+    [InlineData(null, "failed")]
+    public void Conditional_code_is_read_as_the_selected_build_sees_it(string? configuration, string result)
+    {
+        using var project = new TemporaryComponent();
+        string source = Constants("PLACE").Replace($"    {Pending}\n    PLACE", $"#if DEBUG\n    {Pending}\n    public const uint WM_CLOSE = 16;\n#else\n    " +
+            $"{Pending}\n    public const uint WM_CLOSE = 17;\n#endif");
+        Verify(project, source, Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        string output = project.Run(["check", "--root", project.Root, .. configuration is null ? Array.Empty<string>() : ["--configuration", configuration]]).Output;
+        Assert.Contains($"Probe.Constants.WM_CLOSE [win32-constant] {result}", output);
+        int line = project.Read("Constants.cs").Split('\n').TakeWhile(text => !text.Contains("= 17;")).Count() + 1;
+        Assert.Equal(result == "failed", output.Contains($"::error file=Constants.cs,line={line}::J12 "));
+    }
+
+    // Whoever writes a property that is not compared must not believe that it is.
+    [Theory(Timeout = 600000)]
+    [InlineData("win32-constant", "\"entryPoint\":\"CloseHandle\"")]
+    [InlineData("win32-constant", "\"documentation\":{\"file\":\"docs.md\"}")]
+    [InlineData("win32-pinvoke", "\"entryPoint\":\"CloseHandle\",\"member\":\"WM_CLOSE\"")]
+    [InlineData("win32-pinvoke", "\"entryPoint\":\"CloseHandle\",\"members\":{\"A\":\"B\"}")]
+    public void An_entry_cannot_state_what_its_scope_does_not_compare(string scope, string property)
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const uint WM_CLOSE = 16;"), JsonNode.Parse(
+            $$"""{"file":"Constants.cs","assembly":"Probe","subject":"Probe.Constants.WM_CLOSE","scope":"{{scope}}","locator":"x","win32":{"metadataType":"Windows.Win32.UI.Apis", {{property}} } }""")!, tier: 2);
+        Assert.Contains("Entry 1 of reference.json is incomplete or has an unknown scope.", project.Run("check", "--root", project.Root).Output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void GUIDs_and_handles_without_a_reference_are_listed()
+    {
+        using var project = new TemporaryComponent();
+        string source = Constants(string.Join($"\n    {Pending}\n    ", "public const uint WM_CLOSE = 16;", "public static readonly System.Guid Id = new(\"" + Audio + "\");",
+            "public static readonly nint Handle = -1;", "public static readonly object Gate = new();", "public enum State { Off }"));
+        JsonObject check = Verify(project, source, Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        Assert.Equal(["Probe.Constants.Id constant", "Probe.Constants.Handle constant"], check["deterministicVerification"]!["withoutReference"]!.AsArray()
+            .Select(item => $"{item!["subject"]} {item["kind"]}"));
+        Assert.Contains("  Without a reference: 0 imports and 2 constants", project.Run("check", "--root", project.Root).Output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_review_wizard_shows_what_a_constant_was_compared_with()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const int WmClose = 16;"), Entry(project, "WmClose", "Apis", "WM_CLOSE"), tier: 2);
+        Assert.Equal(0, Wizard(project, "--prepare").Exit);
+        string output = Wizard(project, "--review", "d\nPilotReviewer\n\nd\n\n").Output;
+        Assert.Contains("Reference check: passed (Test specification 1, WM_CLOSE)", output);
+        Assert.Contains("  Matches: name, value, type", output);
+        Assert.Contains("  Other type: int for uint", output);
+    }
+
+    // The same check on the real metadata, with the errors that a trial run found in Broiler.Native.
+    [Theory(Timeout = 600000)]
+    [InlineData("public const int UiaItemStatusPropertyId = 30026;", "UI.Accessibility.UIA_PROPERTY_ID", "UIA_ItemStatusPropertyId", "passed")]
+    [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UI.Accessibility.UIA_PROPERTY_ID", "UIA_ItemStatusPropertyId", "failed")]
+    [InlineData("public static readonly Guid WiaCategoryFeederBack = new(\"61CA74D4-39DB-42AA-89B1-8C19C9CD4C23\");", "Devices.ImageAcquisition.Apis", "WIA_CATEGORY_FEEDER_BACK", "passed")]
+    [InlineData("public static readonly Guid WiaCategoryFeederBack = new(\"FC0606C0-F2C9-4242-8C43-6E1F9E269A6B\");", "Devices.ImageAcquisition.Apis", "WIA_CATEGORY_FEEDER_BACK", "failed")]
+    [InlineData("public static readonly Guid IidIWiaTransferCallback = new(\"" + Callback + "\");", "Devices.ImageAcquisition.IWiaTransferCallback", null, "passed")]
+    [InlineData("public static readonly Guid IidIWiaTransferCallback = new(\"27D4EA4F-5D06-4095-8E0F-ECE2E6E2D24E\");", "Devices.ImageAcquisition.IWiaTransferCallback", null, "failed")]
+    [InlineData("public static readonly Guid MMDeviceEnumeratorClassId = new(\"" + Enumerator + "\");", "Media.Audio.MMDeviceEnumerator", null, "passed")]
+    [InlineData("public const int E_ACCESSDENIED = unchecked((int)0x80070005);", "Foundation.Apis", "E_ACCESSDENIED", "passed")]
+    [InlineData("public const uint WS_POPUP = 0x80000000;", "UI.WindowsAndMessaging.WINDOW_STYLE", "WS_POPUP", "passed")]
+    [InlineData("public static readonly nint INVALID_HANDLE_VALUE = -1;", "Foundation.Apis", "INVALID_HANDLE_VALUE", "passed")]
+    [InlineData("public const string WC_BUTTON = \"Button\";", "UI.Controls.Apis", "WC_BUTTON", "passed")]
+    [InlineData("public enum ToggleState { Off, On, Indeterminate }", "UI.Accessibility.ToggleState", null, "passed")]
+    [InlineData("public enum D2D1_FACTORY_TYPE : uint { SINGLE_THREADED = 0, MULTI_THREADED = 1 }", "Graphics.Direct2D.D2D1_FACTORY_TYPE", null, "passed")]
+    [InlineData("public enum D2D1_FACTORY_TYPE : uint { SINGLE_THREADED = 1, MULTI_THREADED = 0 }", "Graphics.Direct2D.D2D1_FACTORY_TYPE", null, "failed")]
+    public void The_pinned_metadata_confirms_or_refutes_a_value(string declaration, string type, string? member, string result)
+    {
+        string? snapshots = Environment.GetEnvironmentVariable("HAIRS_CLOSEHANDLE_REFERENCE_ROOT");
+        Assert.SkipWhen(string.IsNullOrEmpty(snapshots), "Set HAIRS_CLOSEHANDLE_REFERENCE_ROOT to the pinned WinMD and documentation directory.");
+        Assert.Equal(result, Check(declaration, type, member, metadata: File.ReadAllBytes(Path.Combine(snapshots!, "Windows.Win32.winmd")), root: "Windows.Win32.").Result);
+    }
+
+    private static Win32PInvoke.Evidence Check(string declaration, string type, string? member = null, string? platform = null,
+        Dictionary<string, string>? members = null, byte[]? metadata = null, string root = "Windows.Win32.UI.")
+    {
+        using var component = new TemporaryComponent();
+        component.WriteBytes("Windows.Win32.winmd", metadata ?? Metadata.Value);
+        var reference = new Win32PInvoke.Reference(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata ?? Metadata.Value)),
+            root + type, null, null, member, members);
+        var project = new Win32PInvoke.LayoutProject("Probe.csproj", []) { ResolveReferences = () => new(null, [], true, new("Release", platform, "net10.0")) };
+        MemberDeclarationSyntax node = CSharpSyntaxTree.ParseText($"class Constants {{ {declaration} }}").GetRoot()
+            .DescendantNodes().OfType<MemberDeclarationSyntax>().ElementAt(1);
+        using var verifier = new Win32PInvoke(component.Root);
+        return verifier.CheckConstant(NamedValue.Read(node), reference, project);
+    }
+
+    private static object Entry(TemporaryComponent project, string name, string type, string? member)
+    {
+        project.WriteBytes("Windows.Win32.winmd", Metadata.Value);
+        var win32 = new JsonObject
+        {
+            ["metadata"] = new JsonObject { ["file"] = "Windows.Win32.winmd", ["version"] = "test", ["fingerprint"] = DeterministicVerification.Fingerprint(Metadata.Value) },
+            ["metadataType"] = "Windows.Win32.UI." + type,
+        };
+        if (member is not null)
+            win32["member"] = member;
+        return new { file = "Constants.cs", assembly = "Probe", subject = "Probe.Constants." + name, scope = "win32-constant", locator = member ?? type, win32 };
+    }
+}

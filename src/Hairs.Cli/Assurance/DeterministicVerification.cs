@@ -22,10 +22,11 @@ namespace Hairs.Cli.Assurance;
 internal sealed class DeterministicVerification
 {
     internal const string Ruleset = "HAIRS.CSharp.Declaration";
-    internal const string RulesetVersion = "1.2.0";
+    internal const string RulesetVersion = "1.3.0";
     private const string Constant = "literal-constant-declaration";
     private const string Native = "native-api-declaration-syntax";
     private const string Win32 = "win32-pinvoke";
+    private const string Win32Constant = "win32-constant";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -258,13 +259,6 @@ internal sealed class DeterministicVerification
             projectsByFile.TryGetValue(entries.Key.Item1, out Win32PInvoke.LayoutProject? project);
             SyntaxTree? tree = file is { Indexable: true } && entries.Any(entry => entry.Scope != Win32)
                 ? CSharpSyntaxTree.ParseText(file.Source.Text) : null;
-            SyntaxTree? win32Tree = file is { Indexable: true } && entries.Any(entry => entry.Scope == Win32)
-                ? project?.TreeFor(file.Source.RelativePath) : null;
-            var win32Methods = win32Tree is not null &&
-                !win32Tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
-                ? CSharpAssuranceScanner.Units(win32Tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Reviewed)
-                    .Where(unit => unit.Declaration is MethodDeclarationSyntax).ToLookup(unit => unit.Unit.Name, StringComparer.Ordinal)
-                : null;
             var units = file?.Before.ToLookup(unit => unit.Name, StringComparer.Ordinal);
             var declarations = tree?.GetRoot().DescendantNodes()
                 .OfType<MemberDeclarationSyntax>()
@@ -272,6 +266,15 @@ internal sealed class DeterministicVerification
             string? unusable = tree is null ? Uncovered
                 : file!.Scan.Directives.Any(directive => !IsHarmless(directive.Text)) ? "The file has a directive such as #if, which can change the code."
                 : tree.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error) ? "The file does not parse."
+                : null;
+            // What is compared with Windows is read as the selected build sees it, unless every build sees the same.
+            SyntaxTree? selected = file is { Indexable: true } &&
+                entries.Any(entry => entry.Scope == Win32 || entry.Scope == Win32Constant && unusable is not null)
+                ? project?.TreeFor(file.Source.RelativePath) : null;
+            var selectedUnits = selected is not null &&
+                !selected.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+                ? CSharpAssuranceScanner.Units(selected, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Reviewed)
+                    .ToLookup(unit => unit.Unit.Name, StringComparer.Ordinal)
                 : null;
             string? sourceFingerprint = file is null ? null : Fingerprint(Encoding.UTF8.GetBytes(file.Source.Text));
 
@@ -291,39 +294,51 @@ internal sealed class DeterministicVerification
                 foreach (Entry entry in targets)
                 {
                     string? severalEntries = targets.Count() > 1 ? $"{catalog} has several entries for this declaration." : null;
-                    if (entry.Scope == Win32)
+                    if (entry.Scope is Win32 or Win32Constant)
                     {
-                        var methods = win32Methods?[targets.Key!].Take(2).ToArray() ?? [];
+                        // Every build sees a constant in a file without #if, so no build has to be selected.
+                        bool isImport = entry.Scope == Win32, usesBuild = isImport || unusable is not null;
+                        ScannedDeclaration[] declared = usesBuild && selectedUnits is not null ? [.. selectedUnits[targets.Key!].Where(IsKind).Take(2)] : [];
                         // The scan numbers equal names, but a build may contain only one of them.
-                        if (methods.Length == 0 && unit is not null && win32Methods is not null)
-                            methods = [.. win32Methods.SelectMany(named => named).Where(method => method.Unit.DeclarationLine == unit.Line - 1 &&
-                                method.Unit.DeclarationColumn == unit.Candidate.Unit.DeclarationColumn)];
-                        string? several = severalEntries ?? (methods.Length > 1 ? SeveralDeclarations : null);
+                        if (declared.Length == 0 && usesBuild && unit is not null && selectedUnits is not null)
+                            declared = [.. selectedUnits.SelectMany(named => named).Where(IsKind).Where(other => other.Unit.DeclarationLine == unit.Line - 1 &&
+                                other.Unit.DeclarationColumn == unit.Candidate.Unit.DeclarationColumn)];
+                        MemberDeclarationSyntax? declaration = usesBuild ? declared.SingleOrDefault()?.Declaration : actual;
+                        string? several = severalEntries ?? ((usesBuild ? declared.Length : matches.Length) > 1 ? SeveralDeclarations : null);
+                        string missing = !usesBuild ? NoDeclaration
+                            : file is not { Indexable: true } || project is null ? Uncovered
+                            : selected is null ? $"{project.Path} does not compile this file in the selected build."
+                            : selectedUnits is null ? "The file does not parse."
+                            : $"The file has no {(isImport ? "method" : "declaration")} with this name in the selected build.";
+                        NamedValue? value = isImport ? null : declaration is null ? NamedValue.Missing(missing) : NamedValue.Read(declaration);
                         Win32PInvoke.Evidence? details = several is not null ? null
-                            : win32.Check(methods.SingleOrDefault()?.Declaration as MethodDeclarationSyntax, entry.Win32!, project,
-                                file is not { Indexable: true } || project is null ? Uncovered
-                                : win32Tree is null ? $"{project.Path} does not compile this file in the selected build."
-                                : win32Methods is null ? "The file does not parse."
-                                : "The file has no method with this name in the selected build.");
+                            : value is null ? win32.Check(declaration as MethodDeclarationSyntax, entry.Win32!, project, missing)
+                            : win32.CheckConstant(value, entry.Win32!, project);
+                        // With another type, a person has to see whether the value still means the same where it is used,
+                        // and with a value for one processor, whether the component runs on others.
+                        bool counts = !usesBuild && value is { IsUnmistakable: true } && details is { Result: "passed", DependsOnProcessor: false } && CanCount(unit) &&
+                            details.Properties.Any(property => property.Name == "type" && property.Expected == property.Actual);
+                        if (counts)
+                            credits.Add((Results.Count, unit!));
                         Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
-                            sourceFingerprint, details?.Result ?? "ambiguous", true,
-                            methods is [var compared] ? compared.Unit.DeclarationLine + 1 : unit?.Line, several, Win32: details));
+                            sourceFingerprint, details?.Result ?? "ambiguous", !counts,
+                            declared is [var compared] ? compared.Unit.DeclarationLine + 1 : unit?.Line, several, Win32: details));
                         continue;
+
+                        bool IsKind(ScannedDeclaration other) => !isImport || other.Declaration is MethodDeclarationSyntax;
                     }
 
                     DeclarationFacts expected = DeclarationFacts.Read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), entry.Scope == Native, statedOnly: true);
                     DeclarationFacts found = DeclarationFacts.Read(actual, entry.Scope == Native, statedOnly: false,
                         entry.Scope == Native ? project?.MarshallingDoubt : null);
                     string? ambiguous = severalEntries ?? (matches.Length > 1 ? SeveralDeclarations : null);
-                    string? problem = ambiguous ?? unusable ?? (unit is null ? "The file has no declaration with this name." : found.Problem) ??
+                    string? problem = ambiguous ?? unusable ?? (unit is null ? NoDeclaration : found.Problem) ??
                         (expected.Problem is { } wrong ? "The declaration in the catalog cannot be used. " + wrong : null);
                     var properties = problem is not null ? null : DeclarationFacts.Compare(expected, found);
                     string result = ambiguous is not null ? "ambiguous" : properties is null ? "incomplete" : Win32PInvoke.Overall(properties);
                     if (properties is not null && result == "incomplete")
                         problem = found.Doubt ?? "HAIRS cannot judge every difference.";
-                    bool credit = result == "passed" && entry.Scope == Constant && found.IsUnmistakable && unit is { State: AssuranceUnitState.HumanPending } &&
-                        unit.Annotation?.Field("Security") is "None" or "Low" &&
-                        unit.Annotation?.Field("IP") is "None" or "Low";
+                    bool credit = result == "passed" && entry.Scope == Constant && found.IsUnmistakable && CanCount(unit);
 
                     if (credit)
                         credits.Add((Results.Count, unit!));
@@ -353,6 +368,11 @@ internal sealed class DeterministicVerification
         }
     }
 
+    /// <summary>Whether a match can count for the release of a unit. A person has to judge a risk above Low.</summary>
+    private static bool CanCount(AssuranceCorpusUnit? unit) => unit is { State: AssuranceUnitState.HumanPending } &&
+        unit.Annotation?.Field("Security") is "None" or "Low" && unit.Annotation?.Field("IP") is "None" or "Low";
+
+    private const string NoDeclaration = "The file has no declaration with this name.";
     private const string Uncovered = "The file is not covered or cannot be read.";
     private const string SeveralDeclarations = "Several declarations have this name.";
 
@@ -364,9 +384,12 @@ internal sealed class DeterministicVerification
         foreach (AssurancePlannedFile file in plan.Files.Where(file => file.Indexable))
         {
             SyntaxTree tree = CSharpSyntaxTree.ParseText(file.Source.Text, options);
-            foreach (var (declaration, unit, _) in CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Reviewed))
+            foreach (var (declaration, unit, _) in CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Watched))
             {
-                if (DeclarationFacts.KindOf(declaration) is { } kind &&
+                // A GUID or a handle made of literals is a constant in all but name.
+                string? listedAs = DeclarationFacts.KindOf(declaration) ??
+                    (declaration is FieldDeclarationSyntax && unit.Exemption == AssuranceVocabulary.NamedValue ? "constant" : null);
+                if (listedAs is { } kind &&
                     !listed.Contains((file.Source.RelativePath, file.Source.Assembly, unit.Name)))
                     WithoutReference.Add(new(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1));
             }
@@ -384,7 +407,8 @@ internal sealed class DeterministicVerification
         (entry.Scope switch
         {
             Constant or Native => !string.IsNullOrWhiteSpace(entry.Declaration) && entry.Win32 is null,
-            Win32 => entry.Declaration is null && entry.Win32 is not null,
+            Win32 => entry.Declaration is null && entry.Win32 is { Member: null, Members: null },
+            Win32Constant => entry.Declaration is null && entry.Win32 is { EntryPoint: null, Documentation: null },
             _ => false,
         });
 
