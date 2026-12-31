@@ -337,6 +337,7 @@ lineage when multiple references appear to agree.
 
 1. Add `"verificationPolicy": "verification.json"` to `hairs.config.json`.
 2. Create a versioned reference catalog from a reviewed upstream source. For
+   constants from Windows, HAIRS can [draft it](#draft-the-entries). For
    example, a hypothetical specification that defines a limit of 42 could
    use this catalog in `references.json`:
 
@@ -532,8 +533,10 @@ imports. Documentation is not needed here.
 - **Enum members** are found by their names. They can leave out the name of the
   enum and the words that all its Windows members share, so `On` fits
   `ToggleState_On`. Name the others in `members`, for example
-  `"members": { "All": "DEVICE_STATEMASK_ALL" }`. Members that only Windows has
-  are not reported, and `None = 0` needs no counterpart if Windows has no zero.
+  `"members": { "All": "DEVICE_STATEMASK_ALL" }`. As in this case, the Windows name
+  can be a constant beside the enum, in the `Apis` class of its namespace. Members
+  that only Windows has are not reported, and `None = 0` needs no counterpart if
+  Windows has no zero.
 - **Processors** can differ. A few enums have other values on ARM64 than on x64.
   Select one with `--platform`. The metadata describes 64-bit Windows. A few
   constants, such as `MEMORY_ALLOCATION_ALIGNMENT`, have another value on x86, and
@@ -551,6 +554,44 @@ these is true:
 
 Enums, GUIDs and handles always need a signature. The ID on a COM interface itself
 is [not compared yet](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata).
+
+##### Draft the entries
+
+Nobody has to write these entries by hand. `draft-catalog` writes one for each
+constant, enum, GUID and handle that no catalog mentions:
+
+```powershell
+hairs assurance draft-catalog --root . --catalog references/windows.json --metadata references/Windows.Win32.winmd --metadata-version 71.0.60-preview --path src/Interop
+```
+
+It finds the place in the metadata by the name and never by the value. A wrong
+value therefore contradicts its place, instead of leading to another constant that
+happens to have it. Use `--path` to select the code for Windows, because other code
+can have the same names. For example, `POLLIN` has another value on Linux.
+
+The output starts with what needs a decision:
+
+- **Contradictions.** Correct the code. If the name means something else here,
+  remove the entry and add its `subject` to `unrelated`, a list next to `entries`.
+  Then the next draft leaves it out as well.
+- **Results that HAIRS cannot judge.** For example, name the missing members of an
+  enum in `members`.
+- **Names that Windows has for different values.** Add an entry for the one that is
+  meant.
+- **Names that Windows does not have.** The declaration can still mean a Windows
+  constant with another name. Then add an entry by hand.
+
+Then go through the other entries. Their names fit, and in most cases their values
+match as well, so look for constants that only happen to have a name from Windows.
+Nothing counts until you have pinned the file in the policy.
+
+Run the command again when there are new constants. It then adds entries to the
+file, takes the metadata from it, and leaves the rest as it is. `--dry-run` only
+prints the result.
+
+A drafted catalog names the metadata once, in `metadata` next to `entries`, and an
+entry only names its own if it differs. Imports are not drafted, because their
+entries also need facts from the documentation.
 
 #### Pin Windows SDK metadata and documentation
 
@@ -1157,6 +1198,7 @@ Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-valida
 | `hairs assurance list` | `--root`, `--files`, `--strict`, `--all-units`, `--json` |
 | `hairs assurance insert` | `--root`, `--assessments`, `--dry-run`, `--json` |
 | `hairs assurance generate` | `--root`, `--dry-run`, `--adopt` |
+| `hairs assurance draft-catalog` | `--root`, `--catalog`, `--metadata`, `--metadata-version`, `--path`, `--dry-run`, `--configuration`, `--platform`, `--target-framework` |
 | `hairs assurance check` | `--root`, `--config`, `--release`, `--sources-only`, `--configuration`, `--platform`, `--target-framework`, `--annotation-prefix`, `--annotation-limit`, `--json` |
 | `hairs assurance status` | `--root`, `--config`, `--configuration`, `--platform`, `--target-framework` |
 | `hairs assurance prune` | `--root`, `--dry-run`, `--json` |
