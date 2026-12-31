@@ -257,6 +257,8 @@ internal sealed partial class Win32PInvoke
     {
         MethodSignature<Abi> signature = native.DecodeSignature(new NativeTypes(image), null);
         var directions = native.GetParameters().Select(image.Reader.GetParameter).ToDictionary(parameter => parameter.SequenceNumber, parameter => parameter.Attributes);
+        var wanted = signature.ParameterTypes.Select((type, index) => (Type: type, Direction: directions.GetValueOrDefault(index + 1))).ToList();
+        Abi result = signature.ReturnType;
         Abi returned = managed.ReturnsByRef || managed.ReturnsByRefReadonly ? new AbiUnknown("ref", "HAIRS does not know how .NET gets a reference from Windows.")
             : ManagedType(managed.ReturnType, managed.GetReturnTypeAttributes(), marshalling);
         var parameters = managed.Parameters.Select(parameter => ParameterOf(parameter, marshalling)).ToList();
@@ -272,14 +274,17 @@ internal sealed partial class Win32PInvoke
         if (InteropAttribute(managed.GetAttributes(), "LCIDConversionAttribute")?.ConstructorArguments is [var position] && NumberOf(position) is { } language && language >= 0 && language <= parameters.Count)
             parameters.Insert(language, (new AbiNumber("uint", "u4"), null, null));
 
-        Add(name + ".return", signature.ReturnType, returned, isInput: false);
-        // For a method of an object, C has another way to return a struct than to return a number.
-        if (properties[^1] is { Result: not "failed" } last && signature.ReturnType is AbiStruct != returned is AbiStruct)
-            properties[^1] = last with { Result = "incomplete", Reason = $"Only one of {signature.ReturnType.Name} and {returned.Name} is a struct, and a method returns that in another way." };
-        if (signature.ParameterTypes.Length != parameters.Count)
+        // A method of Windows writes a struct that it returns to a pointer in front of the parameters. C# can declare it there.
+        if (result is AbiStruct && returned is not AbiStruct && parameters.Count == wanted.Count + 1)
         {
-            properties.Add(new(name + ".parameterCount", "failed", signature.ParameterTypes.Length.ToString(CultureInfo.InvariantCulture),
-                parameters.Count.ToString(CultureInfo.InvariantCulture)));
+            wanted.Insert(0, (new AbiPointer(result), ParameterAttributes.Out));
+            result = returned is AbiNumber { Code: "void" } ? returned : wanted[0].Type;
+        }
+
+        Add(name + ".return", result, returned, CompareResult(image, result, returned, pointerSize, marshalling.IsBuiltIn));
+        if (wanted.Count != parameters.Count)
+        {
+            properties.Add(new(name + ".parameterCount", "failed", wanted.Count.ToString(CultureInfo.InvariantCulture), parameters.Count.ToString(CultureInfo.InvariantCulture)));
             return;
         }
 
@@ -287,8 +292,8 @@ internal sealed partial class Win32PInvoke
         {
             string parameter = FormattableString.Invariant($"{name}.parameter[{index}]");
             var (type, isRead, isWritten) = parameters[index];
-            ParameterAttributes direction = directions.GetValueOrDefault(index + 1);
-            Add(parameter, signature.ParameterTypes[index], type, isInput: !direction.HasFlag(ParameterAttributes.Out) && isWritten != true);
+            var (expected, direction) = wanted[index];
+            Add(parameter, expected, type, Compare(image, expected, type, pointerSize, isInput: !direction.HasFlag(ParameterAttributes.Out) && isWritten != true));
             bool reads = direction.HasFlag(ParameterAttributes.In), writes = direction.HasFlag(ParameterAttributes.Out);
             if (reads && isRead == false || writes && isWritten == false)
             {
@@ -297,16 +302,25 @@ internal sealed partial class Win32PInvoke
             }
         }
 
-        void Add(string part, Abi expected, Abi actual, bool isInput)
+        void Add(string part, Abi expected, Abi actual, Comparison comparison)
         {
-            Comparison result = Compare(image, expected, actual, pointerSize, isInput);
-            properties.Add(new(part, result.Result, expected.Name, actual.Name, result.Reason));
-            if (result.Structs is var (wanted, found))
-                properties.Add(CompareLayouts(part + ".layout", wanted, found, pointerSize));
+            properties.Add(new(part, comparison.Result, expected.Name, actual.Name, comparison.Reason));
+            if (comparison.Structs is var (one, other))
+                properties.Add(CompareLayouts(part + ".layout", one, other, pointerSize));
         }
 
         static string Direction(bool reads, bool writes) => reads && writes ? "in and out" : writes ? "out" : "in";
     }
+
+    // A method of an object returns a struct through a pointer, and a number of the same size without one. Generated code does so
+    // as well. But for ComImport, .NET calls a method like any other function, and gets a small struct like a number.
+    private Comparison CompareResult(MetadataImage image, Abi native, Abi managed, int pointerSize, bool isBuiltIn) => (native, managed) switch
+    {
+        (AbiStruct, AbiStruct) when isBuiltIn => Undecided("With ComImport, .NET does not get a struct that a method returns. Declare it as the first parameter, with out."),
+        (AbiStruct, not (AbiStruct or AbiUnknown)) => new("failed", "Windows returns a struct through a pointer. Declare it as the first parameter, with out."),
+        (not (AbiStruct or AbiUnknown), AbiStruct) when !isBuiltIn => new("failed", $"Generated code gets {managed.Name} through a pointer, because it is a struct. Windows returns {native.Name} without one."),
+        _ => Compare(image, native, managed, pointerSize, isInput: false),
+    };
 
     // What a parameter becomes, and whether C# hands a value over and takes one back. Null if a plain pointer leaves that open.
     private static (Abi Type, bool? IsRead, bool? IsWritten) ParameterOf(IParameterSymbol parameter, Marshalling marshalling)

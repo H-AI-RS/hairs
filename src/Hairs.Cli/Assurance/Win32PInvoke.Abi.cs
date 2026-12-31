@@ -211,12 +211,18 @@ internal sealed partial class Win32PInvoke
                     : form is null or Form.Struct ? new AbiStruct(name, static _ => GuidStorage) : Open();
             case { TypeKind: TypeKind.Struct } when form is null && type.ToDisplayString() == InteropName + "Marshalling.ComVariant":
                 return BuiltIn("VARIANT");
+            // This is how generated code gets an HRESULT that is a struct in C#.
+            case { TypeKind: TypeKind.Struct } when form is Form.Error && !isBuiltIn && Layout(type, 8) is { Size: 4 }:
+                return new AbiNumber(name, "i4");
             case { TypeKind: TypeKind.Struct } when form is null or Form.Struct && (isBuiltIn || InteropAttribute(type.GetAttributes(), "Marshalling.NativeMarshallingAttribute") is null):
                 return new AbiStruct(name, size => Layout(type, size));
             case { TypeKind: TypeKind.Class } when form is null && IsDerivedFrom(type, InteropName + "SafeHandle"):
                 return new AbiNumber(name, "intptr");
             case { TypeKind: TypeKind.Class } when form is null or Form.LPWStr && isBuiltIn && type.ToDisplayString() == "System.Text.StringBuilder":
                 return new AbiText("PWSTR");
+            // The runtime hands over a class with a layout as a pointer to its fields.
+            case { TypeKind: TypeKind.Class } when form is null or Form.LPStruct && isBuiltIn && InteropAttribute(type.GetAttributes(), "StructLayoutAttribute") is not null:
+                return new AbiPointer(new AbiStruct(name, size => Layout(type, size)));
             default:
                 return Open();
         }
@@ -426,8 +432,10 @@ internal sealed partial class Win32PInvoke
             return code is "intptr" or "uintptr" ? PointerStorage(pointerSize) : NumberStorage(code);
         if (type.ToDisplayString() == GuidName)
             return GuidStorage;
-        // A struct of the framework comes without its private fields, and the fields of one in several parts have no order.
-        if (depth >= DeepestLayout || type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, IsGenericType: false, IsRefLikeType: false } ||
+        // A struct of the framework comes without its private fields, and the fields of one in several parts have no order. A
+        // class only counts by itself, because as a field, it is a reference.
+        if (depth >= DeepestLayout || type is not INamedTypeSymbol { TypeKind: TypeKind.Struct or TypeKind.Class, IsGenericType: false, IsRefLikeType: false } ||
+            type.TypeKind is TypeKind.Class && (depth != 0 || type.BaseType?.SpecialType is not SpecialType.System_Object) ||
             type.DeclaringSyntaxReferences.Length != 1 ||
             type.GetMembers().OfType<IEventSymbol>().Any(member => !member.IsStatic) ||
             type.GetAttributes().Any(attribute => attribute.AttributeClass?.Name is "InlineArrayAttribute" or "UnsafeValueTypeAttribute"))
@@ -435,7 +443,7 @@ internal sealed partial class Win32PInvoke
 
         const int sequential = 0, explicitly = 2;
         AttributeData? layout = InteropAttribute(type.GetAttributes(), "StructLayoutAttribute");
-        int? kind = layout is null ? sequential : layout.ConstructorArguments is [var value] ? NumberOf(value) : null;
+        int? kind = layout is null && type.TypeKind is TypeKind.Struct ? sequential : layout is null ? null : layout.ConstructorArguments is [var value] ? NumberOf(value) : null;
         if (kind is not (sequential or explicitly))
             return null;
 

@@ -44,6 +44,7 @@ public sealed class Win32ComInterfaceTests
             public struct POINT { public int x; public int y; }
             public struct TOKEN { public long value; }
             public struct SCALE { public float value; }
+            public unsafe struct HOLDER { public void* value; }
             public unsafe struct PROPVARIANT { public ushort vt; public fixed ushort reserved[3]; public void* value; }
             public struct TWO { public long first; public int second; public int third; }
             public unsafe struct MIXED { public byte kind; public UNION content; public uint tail; }
@@ -83,6 +84,11 @@ public sealed class Win32ComInterfaceTests
         public struct Short { public long First; public int Second; }
         public struct Key { public Guid Id; public uint Number; }
         public struct Handle { public IntPtr Value; }
+        public struct Code { public int Value; }
+        [StructLayout(LayoutKind.Sequential)] public class Pair { public int X; public int Y; }
+        [StructLayout(LayoutKind.Sequential)] public class Derived : Pair { }
+        public struct Around { public Pair Both; }
+        public class Free { public int X; public int Y; }
         [NativeMarshalling(typeof(Kind))] public struct Special { public int X; public int Y; }
         [GeneratedComInterface, Guid("00000005-0000-0000-0000-000000000000")] public partial interface IOther { void Nothing(); }
         [GeneratedComInterface, Guid("00000005-0000-0000-0000-000000000000")] public partial interface IOwnName { void Nothing(); }
@@ -189,11 +195,21 @@ public sealed class Win32ComInterfaceTests
     [InlineData("void M()", "void M()", "failed", "return", "void", "HRESULT")]
     [InlineData("void M()", "[PreserveSig] int M()", "failed", "return", "void", "int")]
     [InlineData("BOOL M()", "[PreserveSig] [return: MarshalAs(UnmanagedType.Bool)] bool M()", "passed")]
-    // A method of an object returns a struct in another way than a number of the same size.
-    [InlineData("POINT M()", "[PreserveSig] Point M()", "passed")]
-    [InlineData("POINT M()", "[PreserveSig] long M()", "incomplete", "return", "POINT", "long", "Only one of POINT and long is a struct, and a method returns that in another way.")]
-    [InlineData("HWND M()", "[PreserveSig] Handle M()", "incomplete", "return", "HWND", "Handle", "Only one of HWND and Handle is a struct, and a method returns that in another way.")]
-    [InlineData("POINT M()", "[PreserveSig] int M()", "failed", "return", "POINT", "int")]
+    // A method of an object returns a struct through a pointer in front of the parameters, and a number without one.
+    [InlineData("POINT M([In] int a)", "[PreserveSig] Point M(int a)", "passed")]
+    [InlineData("POINT M([In] int a)", "[PreserveSig] void M(out Point p, int a)", "passed")]
+    [InlineData("POINT M([In] int a)", "[PreserveSig] Point* M(Point* p, int a)", "passed")]
+    [InlineData("POINT M([In] int a)", "[PreserveSig] void M(in Point p, int a)", "incomplete", "parameter[0].direction", "out", "in")]
+    [InlineData("POINT M([In] int a)", "[PreserveSig] void M(int a, out Point p)", "failed", "parameter[0]", "POINT*", "int")]
+    [InlineData("POINT M()", "void M(out Point p)", "failed", "return", "POINT*", "HRESULT")]
+    [InlineData("POINT M()", "[PreserveSig] void M()", "failed", "return", "POINT", "void", "Windows returns a struct through a pointer. Declare it as the first parameter, with out.")]
+    [InlineData("POINT M()", "[PreserveSig] long M()", "failed", "return", "POINT", "long", "Windows returns a struct through a pointer. Declare it as the first parameter, with out.")]
+    [InlineData("HWND M()", "[PreserveSig] Handle M()", "failed", "return", "HWND", "Handle", "Generated code gets Handle through a pointer, because it is a struct. Windows returns HWND without one.")]
+    [InlineData("HRESULT M()", "[PreserveSig] Code M()", "failed", "return", "HRESULT", "Code", "Generated code gets Code through a pointer, because it is a struct. Windows returns HRESULT without one.")]
+    [InlineData("HRESULT M()", "[PreserveSig] [return: MarshalAs(UnmanagedType.Error)] Code M()", "passed")]
+    [InlineData("HRESULT M([In] HRESULT a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Error)] Code a)", "passed")]
+    [InlineData("HRESULT M()", "[PreserveSig] [return: MarshalAs(UnmanagedType.Error)] Point M()", "incomplete", "return", "HRESULT", "Point", "HAIRS cannot tell yet what Windows gets for this Point.")]
+    [InlineData("POINT M()", "[PreserveSig] Missing M()", "incomplete", "return", "POINT", "Missing")]
     [InlineData("IOther M()", "[PreserveSig] IOther M()", "passed")]
     [InlineData("IOther M()", "[PreserveSig] IDerived M()", "incomplete", "return", "IOther*", "IDerived*", "Windows returns an object with IOther. It may not have IDerived.")]
     [InlineData("uint* M()", "[PreserveSig] ref uint M()", "incomplete", "return", "uint*", "ref")]
@@ -209,6 +225,19 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Bool)] bool a)", Generated, "incomplete", "uint", "BOOL", "Windows has uint here, and a bool says only whether it is zero.")]
     [InlineData("HRESULT M([Out] BOOL* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Bool)] out bool a)", Generated, "passed")]
     [InlineData("HRESULT M([Out] BOOL* a)", "[PreserveSig] int M(bool* a)", Generated, "failed", "BOOL*", "bool*")]
+    // The runtime hands over a class with a layout as a pointer to its fields.
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Pair a)", Old, "passed")]
+    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(Pair a)", Old, "failed", "sequential(pack=8, size=0)[i8, i4, i4]", "sequential(pack=8, size=0)[i4, i4]", null, "parameter[0].layout")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Pair a)", Generated, "incomplete", "POINT*", "Pair", "HAIRS cannot tell yet what Windows gets for this Pair.")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Derived a)", Old, "incomplete", "sequential(pack=8, size=0)[i4, i4]", null, null, "parameter[0].layout")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Around a)", Old, "incomplete", "sequential(pack=8, size=0)[i4, i4]", null, null, "parameter[0].layout")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Free a)", Old, "incomplete", "POINT*", "Free", "HAIRS cannot tell yet what Windows gets for this Free.")]
+    // With ComImport, .NET gets a small struct like a number, but no struct that Windows returns.
+    [InlineData("HRESULT M()", "[PreserveSig] Code M()", Old, "passed")]
+    [InlineData("HWND M()", "[PreserveSig] Handle M()", Old, "passed")]
+    [InlineData("POINT M()", "[PreserveSig] void M(out Point a)", Old, "passed")]
+    [InlineData("POINT M()", "[PreserveSig] Point M()", Old, "incomplete", "POINT", "Point", "With ComImport, .NET does not get a struct that a method returns. Declare it as the first parameter, with out.", "return")]
+    [InlineData("POINT M()", "[PreserveSig] long M()", Old, "failed", "POINT", "long", "Windows returns a struct through a pointer. Declare it as the first parameter, with out.", "return")]
     // Without an attribute, ComImport has rules of its own, and they differ from those for DllImport.
     [InlineData("HRESULT M([In] VARIANT_BOOL a)", "[PreserveSig] int M(bool a)", Old, "passed")]
     [InlineData("HRESULT M([In] BOOL a)", "[PreserveSig] int M(bool a)", Old, "failed", "BOOL", "VARIANT_BOOL")]
@@ -245,8 +274,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M(string a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)", "failed", "BSTR", "PWSTR")]
     [InlineData("HRESULT M([In] ushort a)", "[PreserveSig] int M(char a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)", "passed")]
     public void What_Windows_gets_depends_on_who_converts_a_type(string native, string managed, string form, string result,
-        string? expected = null, string? actual = null, string? reason = null) =>
-        Compare(native, managed, result, expected is null ? null : ".NET hands over a VARIANT here." == reason ? "parameter[0].layout" : "parameter[0]", expected, actual, reason, form);
+        string? expected = null, string? actual = null, string? reason = null, string? property = null) =>
+        Compare(native, managed, result, expected is null ? null : property ?? (".NET hands over a VARIANT here." == reason ? "parameter[0].layout" : "parameter[0]"), expected, actual, reason, form);
 
     // The table that the source generator of the SDK has made is the one that counts. It becomes metadata, and HAIRS has to
     // read the same from the code.
@@ -319,6 +348,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.IUnknown)] object a)", "incomplete", "IOther*", "IUnknown*", "Windows needs IOther, and the code only says IUnknown.")]
     [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Interface)] object a)", "incomplete", "IOther*", "object*", "The code does not say that the object has IOther.")]
     [InlineData("HRESULT M([In] IUnknown a)", "[PreserveSig] int M(IStranger a)", "passed")]
+    [InlineData("HRESULT M([In] IUnknown a)", "[PreserveSig] int M(IMine a)", "passed")]
     [InlineData("HRESULT M([In] IUnknown a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.IUnknown)] object a)", "passed")]
     [InlineData("HRESULT M([In] INoId a)", "[PreserveSig] int M(IOther a)", "incomplete", "INoId*", "IOther*", "The metadata has no ID for INoId.")]
     [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M(IPlain a)", "incomplete", "IOther*", "IPlain", "HAIRS cannot tell yet what Windows gets for this IPlain.")]
@@ -357,6 +387,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(int a)", "failed", "parameter[0]", "TOKEN", "int")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(void* a)", "incomplete", "parameter[0]", "TOKEN", "void*", "void* can have the size of TOKEN, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(in long a)", "incomplete", "parameter[0]", "TOKEN", "long*", "long* can have the size of TOKEN, but only one of them is a struct.")]
+    [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IntPtr a)", "passed")]
+    [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IOther a)", "incomplete", "parameter[0]", "HOLDER", "IOther*", "IOther* can have the size of HOLDER, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] SCALE a)", "[PreserveSig] int M(int a)", "incomplete", "parameter[0]", "SCALE", "int", "int can have the size of SCALE, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Triple a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0)[i4, i4]", "sequential(pack=8, size=0)[i4, i4, i4]")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "Only one of POINT and int is a struct.")]
