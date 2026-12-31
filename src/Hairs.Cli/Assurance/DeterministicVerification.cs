@@ -355,12 +355,7 @@ internal sealed partial class DeterministicVerification
                             declared is [var compared] ? compared.Unit.DeclarationLine + 1 : unit?.Line, several, Win32: details));
                         continue;
 
-                        bool IsKind(ScannedDeclaration other) => entry.Scope switch
-                        {
-                            Win32 => other.Declaration is MethodDeclarationSyntax,
-                            Win32Interface => other.Declaration is InterfaceDeclarationSyntax,
-                            _ => true,
-                        };
+                        bool IsKind(ScannedDeclaration other) => entry.Scope != Win32 || other.Declaration is MethodDeclarationSyntax;
                     }
 
                     DeclarationFacts expected = DeclarationFacts.Read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), entry.Scope == Native, statedOnly: true);

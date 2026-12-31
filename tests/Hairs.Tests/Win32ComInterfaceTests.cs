@@ -680,6 +680,17 @@ public sealed class Win32ComInterfaceTests
     }
 
     [Fact(Timeout = 600000)]
+    public void A_method_can_match_although_the_interface_does_not()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Interface("void Notify([MarshalAs(UnmanagedType.BStr)] string name, uint count); void Finish();").Replace(Widget, "00000001-0002-0003-0405-060708090a0c"), Entry(project), tier: 2);
+        Assert.Equal(0, Wizard(project, "--prepare").Exit);
+        string[] questions = Wizard(project, "--review", "d\nPilotReviewer\n\nd\n\nd\n\nd\n\n").Output.Split("Reference check: ");
+        Assert.Equal(["failed (Test specification 1, IWidget)", "passed (Test specification 1, IWidget, slot 3)", "passed (Test specification 1, IWidget, slot 4)"],
+            questions[1..].Select(question => question.ReplaceLineEndings("\n").Split('\n')[0]));
+    }
+
+    [Fact(Timeout = 600000)]
     public void Interfaces_without_a_reference_are_listed()
     {
         using var project = new TemporaryComponent();

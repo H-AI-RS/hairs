@@ -1517,6 +1517,21 @@ public sealed class Win32PInvokeTests
         Assert.Equal((outcome, entryPoint), (result.Result, Assert.Single(result.Properties, item => item.Name == "entryPoint").Result));
     }
 
+    // The SDK adds these usings to every file. Without a selected framework, HAIRS has only a part of what they name.
+    [Theory(Timeout = 600000)]
+    [InlineData(true, "passed")]
+    [InlineData(false, "incomplete")]
+    public void A_struct_can_rely_on_the_usings_of_the_SDK(bool hasUsings, string result)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject("SecurityAttributes*", "nint", "public class Other { public List<int> Items; public Guid Id; }");
+        project.ResolveReferences = () => new(null, [], true) { HasImplicitUsings = hasUsings };
+        var evidence = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
+        Assert.Equal(result, Assert.Single(evidence.Properties, item => item.Name == "layout.parameter[3]").Result);
+        Assert.Equal(!hasUsings, evidence.Problem?.Contains("CS0246") == true);
+    }
+
     [Theory(Timeout = 600000)]
     [InlineData("SecurityAttributes*", "nint", "layout.parameter[3]")]
     [InlineData("nint", "FileHandle", "ownership.release")]
