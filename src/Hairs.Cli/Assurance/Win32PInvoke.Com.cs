@@ -31,8 +31,7 @@ internal sealed partial class Win32PInvoke
 
     /// <param name="Methods">The methods that the interface declares itself.</param>
     /// <param name="End">The slot after the last method.</param>
-    private sealed record ManagedInterface(Guid? Id, IReadOnlyList<INamedTypeSymbol> Bases, IReadOnlyList<(int Slot, IMethodSymbol Method)> Methods,
-        int End, Marshalling Marshalling);
+    private sealed record ManagedInterface(IReadOnlyList<(int Slot, IMethodSymbol Method)> Methods, int End, Marshalling Marshalling);
 
     /// <summary>The slot of a method in the table of its interface.</summary>
     /// <param name="Subject">The name under which HAIRS reviews the method.</param>
@@ -68,20 +67,23 @@ internal sealed partial class Win32PInvoke
             inputs = CaptureLayoutInputs(project, ReferencesFor(project.References.Build.TargetFramework).Pack);
             if (compiled?.Compilation.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration) is not { } symbol)
                 return Incomplete(problem ?? missing);
-            if (ReadInterface(symbol, declaration, out problem) is not { } managed)
-                return Incomplete(problem!);
-            if (DoubtAbout(project, managed) is { } doubt)
-                return Incomplete(doubt);
+            if (IsGenerated(symbol) == symbol.IsComImport)
+                return Incomplete("Only an interface with either GeneratedComInterface or ComImport can be compared.");
 
-            properties.Add(new("id", native.Id is null || managed.Id is null ? "incomplete" : native.Id == managed.Id ? "passed" : "failed",
-                native.Id?.ToString(), managed.Id?.ToString(), native.Id is null ? $"The metadata has no ID for {native.Name}." : null));
-            foreach (INamedTypeSymbol parent in managed.Bases)
+            Guid? id = IdOf(symbol);
+            properties.Add(new("id", native.Id is null || id is null ? "incomplete" : native.Id == id ? "passed" : "failed", native.Id?.ToString(), id?.ToString(),
+                native.Id is null ? $"The metadata has no ID for {native.Name}." : id is null ? "The interface has no Guid attribute." : null));
+            foreach (INamedTypeSymbol parent in symbol.Interfaces.Where(IsComInterface))
             {
-                bool isBase = native.Bases.Any(other => other.Id is { } id && id == IdOf(parent));
+                bool isBase = native.Bases.Any(other => other.Id is not null && other.Id == IdOf(parent));
                 properties.Add(new("base", isBase ? "passed" : IdOf(parent) is null || native.Bases.Any(other => other.Id is null) ? "incomplete" : "failed",
                     native.Bases.FirstOrDefault()?.Name, parent.Name));
             }
 
+            if (ReadInterface(symbol, declaration, out problem) is not { } managed)
+                return Incomplete(problem!);
+            if (DoubtAbout(project, symbol, managed) is { } doubt)
+                return Incomplete(doubt);
             CompareMethods(image, native, managed, reference, PointerSize(project), properties);
             CompareLength(native, managed, compiled.Compilation, symbol, properties);
             return new Evidence(Overall(properties), reference, properties, null, inputs)
@@ -98,7 +100,8 @@ internal sealed partial class Win32PInvoke
             return Incomplete(exception.Message);
         }
 
-        Evidence Incomplete(string problem) => new("incomplete", reference, properties, problem, inputs);
+        // A wrong ID contradicts Windows, whatever the methods are.
+        Evidence Incomplete(string problem) => new(Overall(properties) == "failed" ? "failed" : "incomplete", reference, properties, problem, inputs);
     }
 
     // Null if the metadata lacks the interface or one of its bases, because then the slots are open.
@@ -132,9 +135,6 @@ internal sealed partial class Win32PInvoke
     private static ManagedInterface? ReadInterface(INamedTypeSymbol symbol, InterfaceDeclarationSyntax declaration, out string? problem)
     {
         bool isGenerated = IsGenerated(symbol);
-        if (isGenerated == symbol.IsComImport)
-            return Unsupported("Only an interface with either GeneratedComInterface or ComImport can be compared.", out problem);
-
         // The numbers of System.Runtime.InteropServices.ComInterfaceType.
         const int dual = 0, unknown = 1;
         AttributeData? type = InteropAttribute(symbol.GetAttributes(), "InterfaceTypeAttribute");
@@ -143,7 +143,6 @@ internal sealed partial class Win32PInvoke
             return Unsupported("HAIRS compares only the methods of InterfaceIsIUnknown and InterfaceIsDual.", out problem);
 
         // The source generator puts the methods of the base in front. With ComImport, an interface has to repeat them.
-        INamedTypeSymbol[] bases = [.. symbol.Interfaces.Where(IsComInterface)];
         int slot = isGenerated ? FirstSlot(symbol) : kind == dual ? DispatchSlots : UnknownSlots;
         if (slot < 0)
             return Unsupported("The interface is derived from several others.", out problem);
@@ -164,8 +163,7 @@ internal sealed partial class Win32PInvoke
 
         problem = null;
         AttributeData? generated = InteropAttribute(symbol.GetAttributes(), "Marshalling.GeneratedComInterfaceAttribute");
-        return new(IdOf(symbol), bases, methods, slot,
-            new(!isGenerated ? "BSTR" : NumberOf(generated, "StringMarshalling") switch { 1 => "PSTR", 2 => "PWSTR", _ => null }, IsBuiltIn: !isGenerated));
+        return new(methods, slot, new(!isGenerated ? "BSTR" : NumberOf(generated, "StringMarshalling") switch { 1 => "PSTR", 2 => "PWSTR", _ => null }, IsBuiltIn: !isGenerated));
 
         static ManagedInterface? Unsupported(string reason, out string? problem)
         {
@@ -192,10 +190,10 @@ internal sealed partial class Win32PInvoke
     private static readonly Regex Gap = new("^_VtblGap[0-9]*(?:_([0-9]{1,4}))?$", RegexOptions.CultureInvariant);
 
     // Why another build can see other types in the signatures than the selected one, or null.
-    private static string? DoubtAbout(LayoutProject project, ManagedInterface managed)
+    private static string? DoubtAbout(LayoutProject project, INamedTypeSymbol symbol, ManagedInterface managed)
     {
         INamedTypeSymbol[] types = [.. managed.Methods.SelectMany(method => method.Method.Parameters.Select(parameter => parameter.Type).Prepend(method.Method.ReturnType))
-            .Select(TargetOf).OfType<INamedTypeSymbol>().Concat(managed.Bases).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)];
+            .Select(TargetOf).OfType<INamedTypeSymbol>().Concat(symbol.Interfaces).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)];
         return types.Where(type => type.TypeKind is not TypeKind.Struct).Select(project.DoubtAbout).FirstOrDefault(doubt => doubt is not null) ??
             // The framework is the same for every build.
             (types.Any(type => type.TypeKind is TypeKind.Struct && type.DeclaringSyntaxReferences.Length != 0) ? project.LayoutDoubt : null);

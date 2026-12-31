@@ -493,17 +493,20 @@ public sealed class Win32ComInterfaceTests
     [InlineData(Generated, "", "void Own();", "public partial interface IBase { void Nothing(); }", "failed", "slot[3]", "Nothing", "Own", "Windows has Own in slot 4.")]
     [InlineData(Old, " : IBase", "new void Nothing(); void Own();", "public interface IBase { void Nothing(); }", "passed")]
     [InlineData(Old, " : IBase", "void Own();", "public interface IBase { void Nothing(); }", "failed", "slot[3]", "Nothing", "Own", "Windows has Own in slot 4.")]
-    [InlineData(Generated, " : IBase, IStranger", "void Own();", "public partial interface IBase { void Nothing(); }", "incomplete")]
+    [InlineData(Generated, " : IBase, IStranger", "void Own();", "public partial interface IBase { void Nothing(); }", "failed")]
     public void The_methods_of_a_base_come_first(string form, string bases, string managed, string parent, string result,
         string? property = null, string? expected = null, string? actual = null, string? reason = null)
     {
         Win32PInvoke.Evidence evidence = Check("IWidget : IOther { HRESULT Own();", managed, form, bases,
             $"[{form}, Guid(\"00000005-0000-0000-0000-000000000000\")] {parent}");
         Assert.Equal(result, evidence.Result);
-        Assert.Equal(result == "incomplete" ? "The interface is derived from several others." : null, evidence.Problem);
-        if (property is not null)
+        bool isFromSeveral = bases.Contains("IStranger");
+        Assert.Equal(isFromSeveral ? "The interface is derived from several others." : null, evidence.Problem);
+        if (isFromSeveral)
+            Assert.Equal(["IBase passed", "IStranger failed"], evidence.Properties.Where(found => found.Name == "base").Select(found => $"{found.Actual} {found.Result}"));
+        else if (property is not null)
             AssertProperty(evidence, property, expected, actual, reason, result);
-        else if (bases.Length != 0 && result == "passed")
+        else if (bases.Length != 0)
             AssertProperty(evidence, "base", "IOther", "IBase", null, "passed");
     }
 
@@ -545,6 +548,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("[GeneratedComInterface, Guid(\"{" + Widget + "}\")] public partial interface IWidget { void Own(); }", "passed", null)]
     [InlineData("[GeneratedComInterface, Guid(\"00000001-0002-0003-0405-060708090a0c\")] public partial interface IWidget { void Own(); }", "failed", null)]
     [InlineData("[GeneratedComInterface] public partial interface IWidget { void Own(); }", "incomplete", null)]
+    // The ID counts, even if the methods cannot be compared.
+    [InlineData("[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIDispatch), Guid(\"" + Widget + "\")] public interface IWidget { void Own(); }", "incomplete", "HAIRS compares only the methods of InterfaceIsIUnknown and InterfaceIsDual.")]
+    [InlineData("[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIDispatch), Guid(\"00000001-0002-0003-0405-060708090a0c\")] public interface IWidget { void Own(); }", "failed", "HAIRS compares only the methods of InterfaceIsIUnknown and InterfaceIsDual.")]
     [InlineData("[ComImport, GeneratedComInterface, Guid(\"" + Widget + "\")] public partial interface IWidget { void Own(); }", "incomplete", "Only an interface with either GeneratedComInterface or ComImport can be compared.")]
     [InlineData("[Guid(\"" + Widget + "\")] public interface IWidget { void Own(); }", "incomplete", "Only an interface with either GeneratedComInterface or ComImport can be compared.")]
     [InlineData("[GeneratedComInterface, Guid(\"" + Widget + "\")] public partial interface IWidget { void Own(); } public partial interface IWidget { void Else(); }", "incomplete", "The methods are in several parts of the interface, so their order is open.")]
@@ -553,8 +559,8 @@ public sealed class Win32ComInterfaceTests
     {
         Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT Own();", declaration, form: null);
         Assert.Equal((result, problem), (evidence.Result, evidence.Problem));
-        if (problem is null)
-            Assert.Equal(result, evidence.Properties.Single(property => property.Name == "id").Result);
+        if (problem?.StartsWith("Only an interface", StringComparison.Ordinal) != true)
+            Assert.Equal(result == "incomplete" && problem is not null ? "passed" : result, evidence.Properties.Single(property => property.Name == "id").Result);
     }
 
     [Theory(Timeout = 600000)]
