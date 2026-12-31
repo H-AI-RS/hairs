@@ -50,7 +50,7 @@ The wizard changes source files on a reviewer's behalf, so it follows these rule
 
 Deterministic checks add evidence without widening what automation may decide:
 - A human approves the rules, the reference catalogs and the verifier by pinning their fingerprints. A change to any of them fails the check until a human approves it again.
-- Only a constant assessed `None` or `Low` for security and IP can satisfy the release gate. Every P/Invoke result still needs a human review.
+- Only a constant assessed `None` or `Low` for security and IP can satisfy the release gate. Enums, GUIDs, handles and every P/Invoke result still need a human review.
 - Apart from the installed .NET reference assemblies, the verifier reads only files inside the component root. It does not download anything, run the component's build, or load its assemblies.
 - Whatever it cannot evaluate or judge is reported as incomplete, not as passed or failed.
 - A contradiction fails the check even if a human has signed the declaration. Correct the code, or approve a corrected reference.
