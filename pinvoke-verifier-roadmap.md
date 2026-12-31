@@ -14,6 +14,7 @@ The items under "Next" were inferred in December 2026 from those limits and from
 - **Installed SDK comparison added.** Controlled fixtures compare Compile items, output-bearing project references, effective build properties, compiler defines, and nearest compatible framework selection. HAIRS selects and propagates the nearest supported plain .NET framework, legacy .NET Core target, or .NET Standard fallback and surfaces unsupported selections or conflicting reference builds as incomplete.
 
 - **Equal declarations no longer fail.** The checks compare what is stored where: an integer may have the other sign, `nint` can stand for a pointer, `kernel32` for `kernel32.dll`, and a struct may leave out an alternative of a union, as `NativeOverlapped` does. A type that HAIRS cannot judge, such as one that the code defines itself, is incomplete. In a test, 9 of 12 correct ways to write the same import used to fail. That matters more now, because a contradiction stops the check ([step 1](deterministic-verification-roadmap.md#1-make-every-result-count)).
+- **Conditional code follows the project.** Without `--target-framework`, HAIRS reads `#if` for the framework that the project names. If a declaration depends on a symbol that HAIRS cannot know, it is incomplete, and the report says what to select. Before, it could be compared with code that the project never compiles. [Which symbols are known](workflow.md#symbols-and-project-files)
 - **Every incomplete result has a reason.** The report names the attribute, option or spelling that HAIRS cannot read, and shows the first compiler errors if a project does not compile for a layout check.
 
 ## Next
@@ -28,7 +29,7 @@ A policy pins the fingerprint of the verifier, but that value depends on where t
 
 ### 2. Run the pinned validation automatically
 
-The 16 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
+The 31 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
 
 - [ ] Download the snapshots in CI, check their hashes, and run the skipped cases.
 - [ ] Run `validate-pinned-winmd.ps1` for all three platforms. The script also works on Linux with PowerShell 7.6.

@@ -225,7 +225,9 @@ internal sealed partial class Win32PInvoke
             ProjectInputs? inputs = ReadProjectInputs(document, root, full, build, symbolImports, project.Paths, checkFramework, out string? inputProblem);
             if (inputs is null)
             {
-                symbolProblem = inputProblem ?? $"The supported preprocessor properties in '{project.Path}' could not be evaluated.";
+                symbolProblem = inputProblem ?? $"The supported preprocessor properties in '{project.Path}' could not be evaluated." +
+                    (build is { Configuration: not null, Platform: not null, TargetFramework: not null } ? ""
+                        : " Its conditions may need --configuration, --platform or --target-framework.");
                 return Result(false);
             }
 

@@ -454,11 +454,12 @@ public sealed class Win32ConstantTests
     {
         using var project = new TemporaryComponent();
         Verify(project, Constants($"public const uint WM_CLOSE = 16;\n#if FAST\n#endif"), Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
-        project.Write("Probe.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><DefineConstants>$([System.Environment]::GetEnvironmentVariable('FLAVOR'))</DefineConstants></PropertyGroup></Project>");
+        project.Write("Probe.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><DefineConstants Condition=\"'$(Configuration)' == 'Debug'\">FAST</DefineConstants></PropertyGroup></Project>");
         string output = project.Run("check", "--root", project.Root).Output;
         Assert.Contains("Probe.Constants.WM_CLOSE [win32-constant] incomplete", output);
-        Assert.DoesNotContain("does not compile this file in the selected build", output);
-        Assert.Contains("    The supported preprocessor properties in 'Probe.csproj' could not be evaluated.", output);
+        Assert.Contains("    The supported preprocessor properties in 'Probe.csproj' could not be evaluated. " +
+            "Its conditions may need --configuration, --platform or --target-framework.", output);
+        Assert.Contains("[win32-constant] passed", project.Run("check", "--root", project.Root, "--configuration", "Release").Output);
     }
 
     // Whoever writes a property that is not compared must not believe that it is.

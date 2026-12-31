@@ -9,7 +9,7 @@ Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of it
 | Checked today | Compared with | A match counts for a release |
 |---|---|---|
 | Constants | A C# declaration that a person approved | Yes, if rated `None` or `Low` for security and IP |
-| Constants, enums, GUIDs and handles | Pinned Windows metadata | Constants of the same type, with the same limit |
+| Constants, enums, GUIDs and handles | Pinned Windows metadata | Constants with the same name and type, with the same limit |
 | `DllImport` methods as a whole | A C# declaration that a person approved | No |
 | `DllImport` methods, property by property | Pinned Windows metadata and documentation | No |
 | The structs `SECURITY_ATTRIBUTES` and `OVERLAPPED` behind an import | Pinned Windows metadata | No |

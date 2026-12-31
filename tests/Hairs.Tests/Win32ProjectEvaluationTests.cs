@@ -100,6 +100,8 @@ public sealed class Win32ProjectEvaluationTests
     {
         using var component = new TemporaryComponent();
         WriteSdkProject(component, "Probe.csproj", $"<TargetFramework>{framework}</TargetFramework><EnableWindowsTargeting>true</EnableWindowsTargeting>");
+        // This comes too late for the SDK.
+        component.Write("Directory.Build.targets", "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>");
         var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject>
         {
             ["Probe.csproj"] = new("Probe.csproj", [])

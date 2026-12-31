@@ -133,8 +133,11 @@ internal sealed partial class Win32PInvoke
                 properties.ApplySdkDefaults();
                 implicitStart = properties.CompileItemGroupCount;
             }
-            return properties.Read(project, projectFile) &&
-                (!dotnetSdk || properties.ImportDirectoryFile("Directory.Build.targets"));
+            if (!properties.Read(project, projectFile))
+                return false;
+            // The SDK looks at the framework here. Directory.Build.targets comes too late to change it.
+            properties.OnlyFramework = properties.ReadOnlyFramework();
+            return !dotnetSdk || properties.ImportDirectoryFile("Directory.Build.targets");
         }
     }
 
@@ -280,7 +283,9 @@ internal sealed partial class Win32PInvoke
         /// The framework that a project names if it names only one, and what TargetFramework is when MSBuild starts to
         /// read the project: nothing, or the only entry of TargetFrameworks.
         /// </summary>
-        internal (string? Name, string? Start) OnlyFramework => this["TargetFramework"] switch
+        internal (string? Name, string? Start) OnlyFramework { get; set; }
+
+        internal (string? Name, string? Start) ReadOnlyFramework() => this["TargetFramework"] switch
         {
             { Length: > 0 } single => (single, ""),
             "" when SplitAssignments(this["TargetFrameworks"]) is [var only] => (only, only),

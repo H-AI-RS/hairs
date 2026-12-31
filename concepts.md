@@ -41,7 +41,7 @@ Some facts need no judgement. Whether a file has changed, or whether a constant 
 | Generated headers, reports and the manifest are current | What `generate` would write | `assurance check` fails |
 | An excluded file has not changed | Its hash in the manifest | `assurance check` fails until `generate` runs |
 | A constant is correct | A C# declaration that a person approved | A contradiction fails `assurance check`. A match can satisfy the release gate. |
-| A constant, an enum or a GUID has the value that Windows uses | Pinned Windows metadata | A contradiction fails `assurance check`. A matching constant can satisfy the release gate. |
+| A constant, an enum or a GUID has the value that Windows uses | Pinned Windows metadata | A contradiction fails `assurance check`. A constant with the same name and type can satisfy the release gate. |
 | A `DllImport` declaration is correct, and so are two of the structs behind it | Pinned Windows metadata and documentation, or a C# declaration that a person approved | A contradiction fails `assurance check`. A match does not replace a signature. |
 
 The first four are always on. The others need a [verification policy](workflow.md#deterministic-verification), in which a person approves the rules, the references and the verifier once. Even then, a match counts for a release only for a constant assessed `None` or `Low` for both security and IP.
