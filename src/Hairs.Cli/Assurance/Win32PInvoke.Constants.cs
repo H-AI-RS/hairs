@@ -131,7 +131,7 @@ internal sealed partial class Win32PInvoke
             // Neither the name in C#, alone or with the class around it, nor the one in Windows can stand for another value.
             isExact = type == value.Type && (Plain(name) == Plain(value.Name) || value.Whole is { } whole && Plain(name) == Plain(whole)) &&
                 new[] { name, value.Name, value.Whole }.OfType<string>().All(other => Namesake(image, other, expected!, candidates, reference.MetadataType!, everywhere: true) is null) &&
-                (Plain(name) != Plain(value.Name) || !LongerNames(image, value, [new(reference.MetadataType!, name, expected!, type)]).Any());
+                (Plain(name) != Plain(value.Name) || !LongerNames(image, value.Name, [new(reference.MetadataType!, name, expected!, type)]).Any());
         }
 
         return doubt;

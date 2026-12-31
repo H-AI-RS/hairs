@@ -43,7 +43,7 @@ internal sealed partial class Win32PInvoke
         // The class completes a single word, so VK.DELETE is not DELETE. Several words can be complete without it, as in
         // Key.MOD_SHIFT or Key.ModShift, although Windows also has a KEYMOD_SHIFT.
         Place[] places = IsComplete(image, value.Name) ? [.. whole[true], .. alone[true]] : whole[true].Any() ? [.. whole[true]]
-            : [.. alone[true], .. LongerNames(image, value, [.. alone[true]])];
+            : [.. alone[true], .. LongerNames(image, value.Name, [.. alone[true]])];
         return places.Length != 0 ? Choose(metadata, places, value)
             : whole[false].Concat(alone[false]).FirstOrDefault() is { } unfit ? new(null, [], unfit.Name) : Nowhere;
 
@@ -76,13 +76,6 @@ internal sealed partial class Win32PInvoke
     /// for VK_XBUTTON1, or FileNotFound for ERROR_FILE_NOT_FOUND. Two words, as in WmClose or WM_CLOSE, are complete.
     /// </summary>
     /// <param name="places">The places that have exactly this word.</param>
-    private static IEnumerable<Place> LongerNames(MetadataImage image, NamedValue value, Place[] places)
-    {
-        // The word for an ID says what is meant, in CLSID_HomeGroup as well as in CLSID.HomeGroup.
-        bool isId = places.Any(place => place.Value is Guid);
-        return isId && (value.IsForInterface is not null || WithoutIdWords(value.Name).Any()) ? [] : LongerNames(image, value.Name, places);
-    }
-
     private static IEnumerable<Place> LongerNames(MetadataImage image, string name, Place[] places) =>
         places.Length == 0 || IsComplete(image, name) ? []
             : image.ConstantsEndingWith(Plain(name)).Select(found => PlaceOf(image, found.Type, found.Field)).OfType<Place>()
