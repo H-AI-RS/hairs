@@ -32,6 +32,15 @@ internal sealed class NamedValue
 
     internal string Name { get; }
 
+    /// <summary>The type around the declaration. Its name can complete the one of a constant, as WM does for CLOSE.</summary>
+    internal string? Enclosing { get; private set; }
+
+    /// <summary>What the name says about an ID, or the one of the class around it: IID is for an interface, CLSID for a class.</summary>
+    internal bool? IsForInterface => Win32PInvoke.IsForInterface(Name) ?? (Whole is { } whole ? Win32PInvoke.IsForInterface(whole) : null);
+
+    /// <summary>The name with that of the type around it.</summary>
+    internal string? Whole => Enclosing is null ? null : Enclosing + Name;
+
     /// <summary>The type as a C# keyword. For an enum, the type of its members. Null for a GUID, which has only one.</summary>
     internal string? Type { get; }
 
@@ -50,7 +59,14 @@ internal sealed class NamedValue
     /// <summary>A declaration that does not exist, and why.</summary>
     internal static NamedValue Missing(string problem) => new(problem);
 
-    internal static NamedValue Read(MemberDeclarationSyntax node) => node switch
+    internal static NamedValue Read(MemberDeclarationSyntax node)
+    {
+        NamedValue value = ReadAlone(node);
+        value.Enclosing = (node.Parent as BaseTypeDeclarationSyntax)?.Identifier.ValueText;
+        return value;
+    }
+
+    private static NamedValue ReadAlone(MemberDeclarationSyntax node) => node switch
     {
         _ when node.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error) => new("The declaration does not parse."),
         FieldDeclarationSyntax field when field.Modifiers.Any(SyntaxKind.ConstKeyword) => ReadConstant(field),
@@ -65,6 +81,10 @@ internal sealed class NamedValue
         EnumDeclarationSyntax declaration => ReadEnum(declaration),
         _ => new(Supported),
     };
+
+    /// <summary>Whether a static field has the type of a GUID or a handle, whatever its value is.</summary>
+    internal static bool HoldsIdOrHandle(FieldDeclarationSyntax field) => field.Modifiers.Any(SyntaxKind.StaticKeyword) &&
+        SystemType(field.Declaration.Type) is "Guid" or "IntPtr" or "UIntPtr" or "nint" or "nuint";
 
     private static NamedValue NoLiterals(ExpressionSyntax value) => new($"{DeclarationFacts.Quote(value)} is no GUID or handle made of literals.");
 

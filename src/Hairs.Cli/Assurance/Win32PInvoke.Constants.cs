@@ -31,8 +31,14 @@ internal sealed partial class Win32PInvoke
     private sealed record Definition(int Processors, Guid? Id, bool IsInterface, string? Storage, IReadOnlyDictionary<string, FieldDefinition> Constants)
     {
         /// <summary>The words at the start of a name that all constants share. An enum can leave them out in C#.</summary>
-        internal string Shared => shared ??= SharedWords([.. Constants.Keys]);
+        private string Shared => shared ??= SharedWords([.. Constants.Keys]);
         private string? shared;
+
+        /// <summary>The constants by each name that a member can have in C#: the whole one, or without some of the shared words.</summary>
+        internal ILookup<string, string> ByName => byName ??= Constants.Keys
+            .SelectMany(key => Enumerable.Range(0, Shared.Length + 1).Where(start => IsWordStart(key, start)).Select(start => (Name: Plain(key[start..]), Key: key)))
+            .Distinct().ToLookup(pair => pair.Name, pair => pair.Key, StringComparer.Ordinal);
+        private ILookup<string, string>? byName;
     }
 
     /// <summary>
@@ -59,7 +65,7 @@ internal sealed partial class Win32PInvoke
 
             bool isExact = false;
             string? doubt = value.Members is { } members
-                ? CompareMembers(image, members, value.Type!, reference, candidates, properties)
+                ? CompareMembers(image, value, members, reference, candidates, properties)
                 : CompareValue(image, value, reference, candidates, properties, out isExact);
             string result = Overall(properties);
             if (result == "incomplete" || properties.Count == 0)
@@ -111,8 +117,9 @@ internal sealed partial class Win32PInvoke
             expected = parsed;
 
         // The name of an ID can say that it is for a class or for an interface.
-        bool canMeanTheSame = expected is not Guid || CanMeanTheSame(IsForInterface(value.Name), reference.Member is null ? candidates[0].IsInterface : IsForInterface(name));
-        string? doubt = canMeanTheSame ? NameDoubt(image, value.Name, name, expected!, candidates, reference.MetadataType!, everywhere: true) : OtherName(value.Name, name);
+        bool canMeanTheSame = expected is not Guid || CanMeanTheSame(value.IsForInterface, reference.Member is null ? candidates[0].IsInterface : IsForInterface(name));
+        string? doubt = canMeanTheSame ? NameDoubt(image, value.Name, value.Enclosing, name, expected!, candidates, reference.MetadataType!, everywhere: true)
+            : OtherName(value.Name, name);
         properties.Add(new Property("name", doubt is null ? "passed" : "incomplete", name, value.Name));
         properties.Add(new Property("value", CompareValues(expected!, actual), Shown(expected), Shown(actual)));
         if (expected is not Guid)
@@ -121,7 +128,7 @@ internal sealed partial class Win32PInvoke
             // A #define has no type, so any integer can hold it.
             bool sameKind = type == value.Type || NamedValue.IsInteger(expected!) && actual is not null && NamedValue.IsInteger(actual);
             properties.Add(new Property("type", sameKind ? "passed" : "incomplete", type, value.Type));
-            isExact = type == value.Type && Plain(name) == Plain(value.Name) &&
+            isExact = type == value.Type && doubt is null && (Plain(name) == Plain(value.Name) || value.Whole is { } whole && Plain(name) == Plain(whole)) &&
                 Namesake(image, name, expected!, candidates, reference.MetadataType!, everywhere: true) is null;
         }
 
@@ -129,9 +136,10 @@ internal sealed partial class Win32PInvoke
     }
 
     // Adds the storage and every member, and returns what a person has to look at.
-    private string? CompareMembers(MetadataImage image, IReadOnlyList<(string Name, object? Value)> members, string storage,
+    private string? CompareMembers(MetadataImage image, NamedValue declaration, IReadOnlyList<(string Name, object? Value)> members,
         Reference reference, Definition[] candidates, List<Property> properties)
     {
+        string storage = declaration.Type!;
         if (reference.Member is not null)
             return "The entry names one constant, but an enum is compared as a whole. Leave member out.";
 
@@ -163,17 +171,16 @@ internal sealed partial class Win32PInvoke
                 continue;
             }
 
-            // Windows has some members beside the enum, as DEVICE_STATEMASK_ALL for DEVICE_STATE. Only an entry can name them.
             var (place, definitions) = (reference.MetadataType!, candidates);
-            if (named is not null && !candidates.Any(candidate => candidate.Constants.ContainsKey(named)) && Beside(image, place, named) is { } beside)
-                (place, definitions) = beside;
+            if (named is not null)
+                (place, target, definitions) = PlaceOf(image, place, named, candidates);
             string? problem = Find(reader, definitions, place, target, out object? native)
                 ?? (value is null ? $"The value of {name} uses something outside the enum." : null);
             string result = problem is not null ? "incomplete" : CompareValues(native!, value);
             // The members have the storage of their enum, where a sign is only another way to read the same bits.
             if (result == "incomplete" && problem is null && sameSize && NamedValue.IsSameNumber(native, value))
                 result = "passed";
-            if (result == "passed" && named is not null && NameDoubt(image, name, named, native!, definitions, place, everywhere: false) is { } other)
+            if (result == "passed" && named is not null && NameDoubt(image, name, declaration.Name, target, native!, definitions, place, everywhere: false) is { } other)
                 (result, problem) = ("incomplete", other);
             doubt ??= problem;
             properties.Add(new Property("member." + name, result, native is null ? null : $"{Shown(native)} ({target})", shown));
@@ -188,20 +195,35 @@ internal sealed partial class Win32PInvoke
         static bool IsZero(object? value) => value is not null && NamedValue.IsInteger(value) && Whole(value) == 0;
     }
 
-    // The class with the constants of the same namespace, if it has this one.
-    private (string Place, Definition[] Definitions)? Beside(MetadataImage image, string type, string member)
+    // Where an entry finds a member: in the type that it names, in another one if the name says which, or beside the enum in the
+    // class with the constants of its namespace, as DEVICE_STATEMASK_ALL for DEVICE_STATE.
+    private (string Place, string Member, Definition[] Definitions) PlaceOf(MetadataImage image, string type, string named, Definition[] candidates)
     {
-        string place = type[..(type.LastIndexOf('.') + 1)] + "Apis";
-        Definition[] definitions = DefinitionsOf(image, place);
-        return definitions.Any(definition => definition.Constants.ContainsKey(member)) ? (place, definitions) : null;
+        if (named.LastIndexOf('.') is > 0 and var dot)
+            return (named[..dot], named[(dot + 1)..], DefinitionsOf(image, named[..dot]));
+        string beside = type[..(type.LastIndexOf('.') + 1)] + "Apis";
+        return candidates.Any(candidate => candidate.Constants.ContainsKey(named)) || !DefinitionsOf(image, beside).Any(definition => definition.Constants.ContainsKey(named))
+            ? (type, named, candidates) : (beside, named, DefinitionsOf(image, beside));
     }
 
     /// <summary>Returns why a C# name may mean something else than the Windows constant that the entry names, or null.</summary>
+    /// <param name="enclosing">The type around the declaration. It can complete the name, as WM does for CLOSE.</param>
     /// <param name="everywhere">Whether the name must not be that of any other constant. The members of an enum are named for
     /// their enum, so only that one counts.</param>
-    private static string? NameDoubt(MetadataImage image, string managed, string native, object expected,
+    private static string? NameDoubt(MetadataImage image, string managed, string? enclosing, string native, object expected,
         Definition[] candidates, string type, bool everywhere)
     {
+        if (enclosing is not null)
+        {
+            // With the type, it is the whole name. Then the rest alone can be that of something else.
+            string whole = enclosing + managed;
+            if (Plain(whole) == Plain(native))
+                return IsSpelled(native, managed, enclosing) ? null : Report(Namesake(image, whole, expected, candidates, type, everywhere));
+            // VK.DELETE is not DELETE, if there is a VK_DELETE.
+            if (Report(Namesake(image, whole, expected, candidates, type, everywhere: true)) is { } other)
+                return other;
+        }
+
         if (managed == native)
             return null;
 
@@ -209,15 +231,19 @@ internal sealed partial class Win32PInvoke
         int start = StartOf(native, managed);
         if (start < 0 && expected is Guid)
         {
-            fitting = WithoutIdWords(managed).FirstOrDefault(rest => StartOf(native, rest) >= 0);
+            fitting = WithoutIdWords(managed).Concat(enclosing is null ? [] : WithoutIdWords(enclosing + managed)).FirstOrDefault(rest => StartOf(native, rest) >= 0);
             start = fitting is null ? -1 : StartOf(native, fitting);
         }
 
-        if (start < 0 || LeavesNegationOut(native[..start]))
-            return OtherName(managed, native);
-        return Namesake(image, fitting!, expected, candidates, type, everywhere) is { } other
-            ? $"Windows also has {other}, with another value. Check which one is meant." : null;
+        return start < 0 || LeavesNegationOut(native[..start]) ? OtherName(managed, native)
+            : Report(Namesake(image, fitting!, expected, candidates, type, everywhere));
+
+        static string? Report(string? namesake) => namesake is null ? null : $"Windows also has {namesake}, with another value. Check which one is meant.";
     }
+
+    // Whether a Windows name is written exactly as in C#, alone or after the type around it: WM.CLOSE for WM_CLOSE.
+    private static bool IsSpelled(string native, string managed, string? enclosing) =>
+        native == managed || enclosing is not null && (native == enclosing + managed || native == enclosing + "_" + managed);
 
     private static string OtherName(string managed, string native) => $"The names {managed} and {native} differ. Check that both mean the same.";
 
@@ -263,6 +289,8 @@ internal sealed partial class Win32PInvoke
             return wanted.TrimEnd('\0').Equals(found.TrimEnd('\0'), StringComparison.OrdinalIgnoreCase) ||
                 Guid.TryParse(wanted, out Guid one) && Guid.TryParse(found, out Guid other) && one == other ? "incomplete" : "failed";
         }
+        if (expected is Guid && actual is string mistyped)
+            return LooksLikeId(mistyped) ? "failed" : "incomplete";
         if (expected is Guid || expected.GetType() == actual.GetType())
             return expected.Equals(actual) ? "passed" : expected is Guid && actual is not Guid ? "incomplete" : "failed";
         if (NamedValue.IsInteger(expected) && NamedValue.IsInteger(actual) && Whole(expected) == Whole(actual))
@@ -272,6 +300,13 @@ internal sealed partial class Win32PInvoke
             return "incomplete";
         // Windows has no bool, so its 1 can be a true.
         return expected is bool || actual is bool || NamedValue.IsSameNumber(expected, actual) ? "incomplete" : "failed";
+    }
+
+    // An ID with a digit too many or too few is no other text, but a mistake.
+    private static bool LooksLikeId(string text)
+    {
+        const int digits = 24;
+        return text.Count(char.IsAsciiHexDigit) >= digits && text.All(character => char.IsAsciiHexDigit(character) || character is '-' or '{' or '}' or '(' or ')');
     }
 
     private static decimal Whole(object value) => Convert.ToDecimal(value is char character ? (int)character : value, CultureInfo.InvariantCulture);
@@ -380,9 +415,8 @@ internal sealed partial class Win32PInvoke
         if (candidate.Storage is null)
             return [];
 
-        string wanted = Plain(name), whole = Plain(SimpleName(type)) + wanted;
-        return candidate.Constants.Keys.Where(key => Plain(key) == whole ||
-            Enumerable.Range(0, candidate.Shared.Length + 1).Any(start => IsWordStart(key, start) && Plain(key[start..]) == wanted));
+        string wanted = Plain(name);
+        return candidate.ByName[wanted].Concat(candidate.ByName[Plain(SimpleName(type)) + wanted].Where(key => Plain(key) == Plain(SimpleName(type)) + wanted)).Distinct();
     }
 
     /// <summary>
@@ -393,10 +427,13 @@ internal sealed partial class Win32PInvoke
     private static int StartOf(string native, string managed)
     {
         string wanted = Plain(managed);
+        return wanted.Length == 0 ? -1 : StartsOf(native).Where(start => Plain(native[start..]) == wanted).FirstOrDefault(-1);
+    }
+
+    private static IEnumerable<int> StartsOf(string native)
+    {
         bool underscores = native.Contains('_');
-        return wanted.Length == 0 ? -1 : Enumerable.Range(0, native.Length).Where(start =>
-            (start == 0 || (underscores ? native[start - 1] == '_' : IsWordStart(native, start))) && Plain(native[start..]) == wanted)
-            .FirstOrDefault(-1);
+        return Enumerable.Range(0, native.Length).Where(start => start == 0 || (underscores ? native[start - 1] == '_' : IsWordStart(native, start)));
     }
 
     private static IEnumerable<string> Words(string name)
@@ -429,7 +466,7 @@ internal sealed partial class Win32PInvoke
     }
 
     // What the name of an ID says about it: IID is for an interface, and CLSID for a class. Null if it does not say.
-    private static bool? IsForInterface(string name)
+    internal static bool? IsForInterface(string name)
     {
         string plain = Plain(name);
         return Has("IID") || Has("INTERFACEID") ? true : Has("CLSID") || Has("CLASSID") ? false : null;

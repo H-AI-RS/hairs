@@ -29,98 +29,96 @@ internal sealed partial class Win32PInvoke
         internal string Name => Member is null ? Type : Type + "." + Member;
     }
 
-    /// <param name="enclosing">The name of the type that contains the declaration. WM.CLOSE stands for WM_CLOSE.</param>
-    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value, string? enclosing)
+    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value)
     {
         MetadataImage image = Open(metadata);
         if (value.Problem is not null)
             return Nowhere;
         if (value.Members is { } members)
-            return FindEnum(image, metadata, value.Name, members);
+            return FindEnum(image, metadata, value.Name, [.. members.Select(member => member.Name)]);
 
-        Place[] places = [];
-        foreach (string name in NamesOf(value, enclosing))
+        // A class can complete the name, as WM does for CLOSE. That name comes first, because the rest can mean something else.
+        string[] names = value.Whole is { } whole ? [whole, value.Name] : [value.Name];
+        foreach (string name in names)
         {
-            places = [.. PlacesNamed(image, name, value)];
+            Place[] places = [.. PlacesNamed(image, name, value)];
             if (places.Length != 0)
-                break;
+                return Choose(metadata, places, value);
         }
 
+        return names.SelectMany(name => image.ConstantsByName[Plain(name)]).Select(place => $"{place.Type}.{image.Reader.GetString(place.Field.Name)}")
+            .FirstOrDefault() is { } other ? new(null, [], other) : Nowhere;
+    }
+
+    private static NamedPlace Choose(Snapshot metadata, Place[] places, NamedValue value)
+    {
         // The exact name decides within a type. It decides everywhere if it has an underscore, because then it is copied from
         // Windows. Without one, ErrorResourceNotFound can be C# for ERROR_RESOURCE_NOT_FOUND, although an enum has the same.
-        string[] exact = [.. places.Where(place => place.Member == value.Name).Select(place => place.Type)];
-        if (exact.Length != 0)
-            places = [.. places.Where(place => place.Member == value.Name || !value.Name.Contains('_') && !exact.Contains(place.Type))];
-        if (places.Length == 0)
-        {
-            return image.ConstantsByName[Plain(value.Name)].Select(place => $"{place.Type}.{image.Reader.GetString(place.Field.Name)}")
-                .Order(StringComparer.Ordinal).FirstOrDefault() is { } other ? new(null, [], other) : Nowhere;
-        }
+        Place[] exact = [.. places.Where(place => place.Member is { } member && IsSpelled(member, value.Name, value.Enclosing))];
+        if (exact.Any(place => place.Member!.Contains('_')))
+            places = exact;
+        else
+            places = [.. places.Where(place => exact.Contains(place) || exact.All(other => other.Type != place.Type))];
 
-        if (places.Any(place => CompareValues(places[0].Value, place.Value) != "passed"))
-            return new(null, [.. places.Select(place => place.Name).Distinct().Order(StringComparer.Ordinal)]);
+        // One place can have a value for each processor. Between those, --platform decides.
+        string[] names = [.. places.Select(place => place.Name).Distinct().Order(StringComparer.Ordinal)];
+        if (names.Length > 1 && places.Any(place => CompareValues(places[0].Value, place.Value) != "passed"))
+            return new(null, names);
 
         // Only a place with the same type can count for a release.
         Place chosen = places.OrderBy(place => place.Declared == value.Type ? 0 : 1).ThenBy(place => place.Name, StringComparer.Ordinal).First();
         return new(new(metadata, chosen.Type, null, null, chosen.Member), []);
     }
 
-    /// <summary>Whether the metadata has a constant, an enum or an ID with one of these names, whatever it is.</summary>
-    internal bool HasName(Snapshot metadata, IEnumerable<string> names) =>
-        Open(metadata) is var image && names.Select(Plain).Any(name => image.ConstantsByName.Contains(name) || image.TypesByName.Contains(name));
-
-    // The names to look for, the best one first.
-    private static IEnumerable<string> NamesOf(NamedValue value, string? enclosing)
+    /// <summary>Whether the metadata has a constant, an enum or an ID with the name of a declaration, whatever it is.</summary>
+    internal bool HasName(Snapshot metadata, string name, string? enclosing)
     {
-        yield return value.Name;
-        if (IsId(value.Value))
-        {
-            foreach (string rest in WithoutIdWords(value.Name).Where(rest => rest.Length != 0))
-            {
-                yield return rest;
-                foreach (string word in IdWords)
-                    yield return word + rest;
-            }
-        }
-
-        if (enclosing is not null)
-            yield return enclosing + value.Name;
+        MetadataImage image = Open(metadata);
+        return new[] { enclosing + name, name }.SelectMany(IdNames).Any(plain => image.ConstantsByName.Contains(plain) || image.TypesByName.Contains(plain));
     }
 
     private IEnumerable<Place> PlacesNamed(MetadataImage image, string name, NamedValue value)
     {
         MetadataReader reader = image.Reader;
-        bool isId = IsId(value.Value);
-        bool? forInterface = isId ? IsForInterface(value.Name) : null;
-        foreach (var (type, field) in image.ConstantsByName[Plain(name)])
+        bool isId = MeansId(value);
+        bool? forInterface = isId ? value.IsForInterface : null;
+        foreach (string plain in isId ? IdNames(name) : [Plain(name)])
         {
-            string member = reader.GetString(field.Name);
-            // A number is no text, and neither is an ID. More than that, the search does not know about the value.
-            if (ReadValue(reader, field) is { } native && value.Value is not null &&
-                (isId && IsId(native) ? CanMeanTheSame(forInterface, IsForInterface(member))
-                    : native is string == value.Value is string && native is Guid == value.Value is Guid))
-                yield return new(type, member, native is string text && Guid.TryParse(text, out Guid id) ? id : native, DeclaredType(image, field));
-        }
-
-        if (!isId)
-            yield break;
-        foreach (string type in image.TypesByName[Plain(name)])
-        {
-            foreach (Definition definition in DefinitionsOf(image, type))
+            foreach (var (type, field) in image.ConstantsByName[plain])
             {
-                if (definition.Id is { } id && CanMeanTheSame(forInterface, definition.IsInterface))
-                    yield return new(type, null, id, null);
+                string member = reader.GetString(field.Name);
+                // A number is no text, and neither is an ID. More than that, the search does not know about the value.
+                if (ReadValue(reader, field) is { } native && value.Value is not null &&
+                    (isId && IsId(native) ? CanMeanTheSame(forInterface, IsForInterface(member))
+                        : native is string == value.Value is string && native is Guid == value.Value is Guid))
+                    yield return new(type, member, native is string text && Guid.TryParse(text, out Guid id) ? id : native, DeclaredType(image, field));
+            }
+
+            foreach (string type in isId ? image.TypesByName[plain] : [])
+            {
+                foreach (Definition definition in DefinitionsOf(image, type))
+                {
+                    if (definition.Id is { } id && CanMeanTheSame(forInterface, definition.IsInterface))
+                        yield return new(type, null, id, null);
+                }
             }
         }
     }
 
+    // The names that Windows can have for an ID: with another word for it, or without one.
+    private static IEnumerable<string> IdNames(string name) => new[] { Plain(name) }
+        .Concat(WithoutIdWords(name).Where(rest => rest.Length != 0).SelectMany(rest => IdWords.Select(word => word + rest).Prepend(rest))).Distinct();
+
     private static bool IsId(object? value) => value is Guid || Guid.TryParse(value as string, out _);
 
-    private NamedPlace FindEnum(MetadataImage image, Snapshot metadata, string name, IReadOnlyList<(string Name, object? Value)> members)
+    // Text can be a mistyped ID. Then its name says so.
+    private static bool MeansId(NamedValue value) => IsId(value.Value) ||
+        value.Value is string && (value.IsForInterface is not null || Plain(value.Name).StartsWith("GUID", StringComparison.Ordinal));
+
+    private NamedPlace FindEnum(MetadataImage image, Snapshot metadata, string name, string[] members)
     {
-        string[] names = [.. members.Select(member => member.Name)];
         var enums = image.TypesByName[Plain(name)].Where(type => DefinitionsOf(image, type).Any(definition => definition.Storage is not null))
-            .Select(type => (Type: type, Found: NameMembers(image, type, names, out var named), Named: named)).ToArray();
+            .Select(type => (Type: type, Found: NameMembers(image, type, members, out var named), Named: named)).ToArray();
         // Windows has thousands of enums, so a name can be the same by accident. Then no member has a counterpart.
         if (enums.All(candidate => candidate.Found == 0))
             return FindConstantsOf(image, metadata, name, members);
@@ -134,10 +132,11 @@ internal sealed partial class Win32PInvoke
     private int NameMembers(MetadataImage image, string type, string[] members, out SortedDictionary<string, string> named)
     {
         Definition[] definitions = DefinitionsOf(image, type);
-        string[] constants = [.. definitions.SelectMany(definition => definition.Constants.Keys).Distinct(StringComparer.Ordinal)];
+        ILookup<string, (string Name, int Start)> endings = definitions.SelectMany(definition => definition.Constants.Keys).Distinct(StringComparer.Ordinal)
+            .SelectMany(native => StartsOf(native).Where(start => !LeavesNegationOut(native[..start])).Select(start => (Name: native, Start: start)))
+            .ToLookup(native => Plain(native.Name[native.Start..]), StringComparer.Ordinal);
         var fitting = members.Where(member => MatchOf(image.Reader, definitions, type, member) is null)
-            .Select(member => (Member: member, Natives: constants.Select(native => (Name: native, Start: StartOf(native, member)))
-                .Where(native => native.Start >= 0 && !LeavesNegationOut(native.Name[..native.Start])).ToArray())).ToArray();
+            .Select(member => (Member: member, Natives: endings[Plain(member)].DistinctBy(native => native.Name).ToArray())).ToArray();
         // Cs fits WHvX64RegisterCs and WHvX64RegisterSysenterCs. Then the start counts that most other members leave out.
         string? usual = fitting.Where(member => member.Natives.Length == 1).GroupBy(member => member.Natives[0].Name[..member.Natives[0].Start])
             .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal).FirstOrDefault()?.Key;
@@ -151,28 +150,36 @@ internal sealed partial class Win32PInvoke
         return members.Length - fitting.Count(member => member.Natives.Length == 0);
     }
 
-    // Windows has many groups of constants that are an enum only in C#, such as WM with a member CLOSE for WM_CLOSE. The type
-    // has to have all of them.
-    private NamedPlace FindConstantsOf(MetadataImage image, Snapshot metadata, string name, IReadOnlyList<(string Name, object? Value)> members)
+    // Windows has many groups of constants that are an enum only in C#, such as WM with a member CLOSE for WM_CLOSE. A group can
+    // be in several places, so an entry names the place of each member that is not where most of them are.
+    private NamedPlace FindConstantsOf(MetadataImage image, Snapshot metadata, string name, string[] members)
     {
-        MetadataReader reader = image.Reader;
-        var found = members.Where(member => !member.Name.Equals("None", StringComparison.OrdinalIgnoreCase)).Select(member => (member.Name,
-            Places: new[] { name + member.Name, member.Name }.Select(wanted => image.ConstantsByName[Plain(wanted)]
-                    .Where(place => ReadValue(reader, place.Field) is { } native and not Guid and not string)
-                    .Select(place => (place.Type, Native: reader.GetString(place.Field.Name))).Distinct().ToArray())
-                .FirstOrDefault(places => places.Length != 0) ?? [])).ToArray();
-        // A single name can be the same by accident.
-        if (found.Length < 2)
+        var found = members.Where(member => !member.Equals("None", StringComparison.OrdinalIgnoreCase))
+            .Select(member => (Member: member, Places: NumbersNamed(name + member).ToArray() is { Length: > 0 } whole ? whole
+                // Without the name of the enum, one word is too little.
+                : [.. NumbersNamed(member).Where(place => place.Member!.Contains('_'))])).ToArray();
+        // A few names can be the same by accident.
+        int known = found.Count(member => member.Places.Length != 0);
+        if (known < 2 || known * 2 <= found.Length)
             return Nowhere;
 
-        string[] types = [.. found.Select(member => member.Places.Select(place => place.Type)).Aggregate((left, right) => left.Intersect(right)).Order(StringComparer.Ordinal)];
-        return types switch
+        string main = found.SelectMany(member => member.Places.Select(place => place.Type).Distinct()).GroupBy(type => type)
+            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal).First().Key;
+        var named = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (member, everywhere) in found)
         {
-            [] => Nowhere,
-            [var type] => new(new(metadata, type, null, null, null, new SortedDictionary<string, string>(found.ToDictionary(member => member.Name,
-                member => member.Places.Where(place => place.Type == type).Select(place => place.Native).OrderBy(native => native == member.Name ? 0 : 1).First()),
-                StringComparer.Ordinal)), []),
-            _ => new(null, types),
-        };
+            Place[] places = everywhere.Any(place => place.Type == main) ? [.. everywhere.Where(place => place.Type == main)] : everywhere;
+            if (places.Any(place => IsSpelled(place.Member!, member, name)))
+                places = [.. places.Where(place => IsSpelled(place.Member!, member, name))];
+            // With several values, a person has to name the right one.
+            if (places.Length != 0 && places.All(place => CompareValues(places[0].Value, place.Value) == "passed"))
+                named.Add(member, places[0].Type == main ? places[0].Member! : places[0].Name);
+        }
+
+        return new(new(metadata, main, null, null, null, named), []);
+
+        IEnumerable<Place> NumbersNamed(string wanted) => image.ConstantsByName[Plain(wanted)]
+            .Select(place => new Place(place.Type, image.Reader.GetString(place.Field.Name), ReadValue(image.Reader, place.Field)!, null))
+            .Where(place => place.Value is not (null or Guid or string)).OrderBy(place => place.Name, StringComparer.Ordinal);
     }
 }

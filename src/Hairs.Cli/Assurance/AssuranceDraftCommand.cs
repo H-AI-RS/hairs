@@ -41,7 +41,7 @@ internal static partial class AssuranceCommand
             {
                 string full = DeterministicVerification.CatalogPath(root, path);
                 Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                File.WriteAllBytes(full, draft.Content);
+                AssuranceSourceText.WriteAtomically(full, draft.Content, draft.Before);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -62,12 +62,14 @@ internal static partial class AssuranceCommand
     private static void WriteDraft(DeterministicVerification.Draft draft, TextWriter output)
     {
         ILookup<string, DeterministicVerification.Evidence> results = draft.Comparison.Results.ToLookup(evidence => evidence.Result);
-        Write("The code contradicts Windows. Correct it. If the name means something else here, move it from the entries to \"unrelated\":", results["failed"]);
+        Write("The code contradicts Windows. Correct it. If the name means something else here, move the entry to the list \"unrelated\":", results["failed"]);
         Write("HAIRS cannot judge these. Complete the entry, or check the declaration yourself:", results["incomplete"].Concat(results["ambiguous"]));
 
         List("No entry, because Windows has the name for different values. Add the one that is meant:", draft.Choices);
         List("No entry, although Windows has the name:", draft.Unfit);
         List("No entry, because Windows does not have the name:", draft.Unknown.Select(declaration => (declaration, "")));
+        if (draft.Unrelated != 0)
+            WriteLine(output, $"Left out, because a catalog lists them as unrelated: {Plural(draft.Unrelated, "declaration")}");
         if (draft.Added != 0)
             WriteLine(output, $"Results of the new entries: {ResultCounts(draft.Comparison)}");
 

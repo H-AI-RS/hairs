@@ -47,9 +47,10 @@ internal sealed partial class DeterministicVerification
     internal sealed record Source(string File, string? Reference, string? Version, int Tier, string Fingerprint);
 
     /// <param name="Metadata">The metadata for all entries that do not name their own.</param>
-    /// <param name="Unrelated">Declarations that only have the name of something in the source. A draft leaves them out.</param>
+    /// <param name="Unrelated">Declarations that only have the name of something in the source, so that a draft leaves them
+    /// out. Only the file, the assembly and the subject count here, but a whole entry can be moved to this list.</param>
     internal sealed record Catalog(int Schema, string? Reference, string? Version, int Tier, Entry[]? Entries,
-        Win32PInvoke.Snapshot? Metadata = null, string[]? Unrelated = null);
+        Win32PInvoke.Snapshot? Metadata = null, Entry[]? Unrelated = null);
 
     internal sealed record Entry(string? File, string? Assembly, string? Subject, string? Scope,
         string? Locator, string? Declaration, Win32PInvoke.Reference? Win32);
@@ -225,6 +226,8 @@ internal sealed partial class DeterministicVerification
             return $"{path} has tier {catalog.Tier}. Only a primary source (tier 1) or an official one derived from it (tier 2) can be used.";
         if (catalog.Entries is not { Length: > 0 } entries)
             return $"{path} has no entries.";
+        if (catalog.Unrelated?.Any(static entry => string.IsNullOrWhiteSpace(entry?.File) || string.IsNullOrWhiteSpace(entry.Assembly) || string.IsNullOrWhiteSpace(entry.Subject)) == true)
+            return $"One of the unrelated declarations in {path} has no file, assembly or subject.";
         int invalid = Array.FindIndex(entries, static entry => !Valid(entry));
         return invalid < 0 ? null : FormattableString.Invariant($"Entry {invalid + 1} of {path} is incomplete or has an unknown scope.");
     }
@@ -400,11 +403,14 @@ internal sealed partial class DeterministicVerification
     {
         var listed = entries.Select(entry => (entry.File, entry.Assembly, entry.Subject)).ToHashSet();
         WithoutReference.AddRange(NamedDeclarations(plan, symbols)
-            .Where(found => found.Kind != "enum" && !listed.Contains((found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name)))
+            .Where(found => found.Kind is "import" or "constant" && !listed.Contains((found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name)))
             .Select(found => new Unreferenced(found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name, found.Kind, found.Unit.DeclarationLine + 1)));
     }
 
-    /// <summary>The imports, constants and enums of a component, whether a catalog mentions them or not.</summary>
+    /// <summary>
+    /// The imports, constants and enums of a component, whether a catalog mentions them or not, and the GUIDs and handles
+    /// that HAIRS cannot read.
+    /// </summary>
     private static IEnumerable<(AssurancePlannedFile File, MemberDeclarationSyntax Declaration, AssuranceScannedUnit Unit, string Kind)> NamedDeclarations(
         AssurancePlan plan, IReadOnlyList<string>? symbols)
     {
@@ -415,8 +421,9 @@ internal sealed partial class DeterministicVerification
             foreach (var (declaration, unit, _) in CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Watched))
             {
                 // A GUID or a handle made of literals is a constant in all but name. Some of them are not exempt.
-                string? kind = declaration is EnumDeclarationSyntax ? "enum" : DeclarationFacts.KindOf(declaration) ?? (declaration is FieldDeclarationSyntax &&
-                    (unit.Exemption == AssuranceVocabulary.NamedValue || NamedValue.Read(declaration).Problem is null) ? "constant" : null);
+                string? kind = declaration is EnumDeclarationSyntax ? "enum" : DeclarationFacts.KindOf(declaration) ?? (declaration is not FieldDeclarationSyntax field ? null
+                    : unit.Exemption == AssuranceVocabulary.NamedValue || NamedValue.Read(field).Problem is null ? "constant"
+                    : NamedValue.HoldsIdOrHandle(field) ? "unreadable" : null);
                 if (kind is not null)
                     yield return (file, declaration, unit, kind);
             }

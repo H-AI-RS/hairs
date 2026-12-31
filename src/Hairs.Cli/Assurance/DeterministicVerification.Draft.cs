@@ -30,9 +30,11 @@ internal sealed partial class DeterministicVerification
     /// <param name="Choices">The declarations whose name has different values in Windows, with the places of those.</param>
     /// <param name="Unfit">The declarations whose name Windows has, although an entry would not make sense, and why.</param>
     /// <param name="Unknown">The declarations whose name Windows does not have.</param>
+    /// <param name="Unrelated">How many declarations are left out because a person has decided so.</param>
+    /// <param name="Before">The content that the file had, or null if it does not exist yet.</param>
     internal sealed record Draft(byte[] Content, int Kept, int Added, DeterministicVerification Comparison,
         IReadOnlyList<(Unreferenced Declaration, string Places)> Choices,
-        IReadOnlyList<(Unreferenced Declaration, string Reason)> Unfit, IReadOnlyList<Unreferenced> Unknown);
+        IReadOnlyList<(Unreferenced Declaration, string Reason)> Unfit, IReadOnlyList<Unreferenced> Unknown, int Unrelated, byte[]? Before);
 
     /// <param name="path">The catalog, relative to the root. It is extended if it exists.</param>
     /// <param name="metadata">The file and the version of the metadata. Only a new catalog needs them.</param>
@@ -47,8 +49,10 @@ internal sealed partial class DeterministicVerification
             byte[]? before = File.Exists(CatalogPath(root, path)) ? ReadInput(root, path) : null;
             Catalog? existing = before is null ? null : Complete(Read<Catalog>(path, before));
             Win32PInvoke.Snapshot source = existing is null ? NewSource(root, path, metadata) : SourceOf(root, path, existing, metadata);
-            var listed = (existing?.Entries ?? []).Concat(EntriesOf(root, policyPath, path))
-                .Select(entry => (entry.File, entry.Assembly, entry.Subject)).ToHashSet();
+            Catalog[] catalogs = [.. existing is null ? [] : new[] { existing }, .. OtherCatalogs(root, policyPath, path)];
+            var listed = Subjects(catalog => catalog.Entries);
+            var unrelated = Subjects(catalog => catalog.Unrelated);
+            int leftOut = 0;
 
             var added = new List<Entry>();
             var choices = new List<(Unreferenced, string)>();
@@ -58,13 +62,16 @@ internal sealed partial class DeterministicVerification
             foreach (var (file, declaration, unit, kind) in NamedDeclarations(plan, symbols))
             {
                 var found = new Unreferenced(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1);
-                if (kind == "import" || !selects(found.File) || listed.Contains((found.File, found.Assembly, found.Subject)) ||
-                    existing?.Unrelated?.Contains(found.Subject) == true)
+                if (kind == "import" || !selects(found.File) || listed.Contains((found.File, found.Assembly, found.Subject)))
                     continue;
+                if (unrelated.Contains((found.File, found.Assembly, found.Subject)))
+                {
+                    leftOut++;
+                    continue;
+                }
 
                 NamedValue value = NamedValue.Read(declaration);
-                Win32PInvoke.NamedPlace place = value.Problem is null
-                    ? win32.FindPlace(source, value, (declaration.Parent as BaseTypeDeclarationSyntax)?.Identifier.ValueText) : new(null, []);
+                Win32PInvoke.NamedPlace place = win32.FindPlace(source, value);
                 if (place.Reference is { } reference)
                 {
                     added.Add(new(found.File, found.Assembly, found.Subject, Win32Constant,
@@ -75,7 +82,7 @@ internal sealed partial class DeterministicVerification
                     choices.Add((found, string.Join(", ", place.Choices.Take(few)) +
                         (place.Choices.Count > few ? FormattableString.Invariant($" and {place.Choices.Count - few} more") : "")));
                 }
-                else if (value.Problem is { } reason && win32.HasName(source, NamesIn(declaration)))
+                else if (value.Problem is { } reason && NamesIn(declaration).Any(name => win32.HasName(source, name, value.Enclosing)))
                 {
                     unfit.Add((found, reason));
                 }
@@ -83,7 +90,7 @@ internal sealed partial class DeterministicVerification
                 {
                     unfit.Add((found, $"{other} has another kind of value."));
                 }
-                else
+                else if (kind != "unreadable")
                 {
                     unknown.Add(found);
                 }
@@ -97,7 +104,10 @@ internal sealed partial class DeterministicVerification
 
             var comparison = new DeterministicVerification(path);
             comparison.Compare(root, plan, sources, [(path, result with { Entries = [.. added] })], build, win32);
-            return new(content, kept, added.Count, comparison, choices, unfit, unknown);
+            return new(content, kept, added.Count, comparison, choices, unfit, unknown, leftOut, before);
+
+            HashSet<(string?, string?, string?)> Subjects(Func<Catalog, Entry[]?> entries) =>
+                [.. catalogs.SelectMany(catalog => entries(catalog) ?? []).OfType<Entry>().Select(entry => (entry.File, entry.Assembly, entry.Subject))];
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException or BadImageFormatException)
         {
@@ -151,8 +161,8 @@ internal sealed partial class DeterministicVerification
             $"'{file}' differs from what {path} pins. Its fingerprint is {fingerprints[0]}, and the pin is {source.Fingerprint}.");
     }
 
-    // What the catalogs of the policy mention, whether they are approved or not. The check says what is wrong with them.
-    private static IEnumerable<Entry> EntriesOf(string root, string? policyPath, string except)
+    // The catalogs of the policy, whether they are approved or not. The check says what is wrong with them.
+    private static IEnumerable<Catalog> OtherCatalogs(string root, string? policyPath, string except)
     {
         if (policyPath is null || !File.Exists(CatalogPath(root, policyPath)))
             return [];
@@ -160,7 +170,7 @@ internal sealed partial class DeterministicVerification
         Policy policy = Read<Policy>(policyPath, ReadInput(root, policyPath));
         return [.. (policy.References ?? []).Select(pin => pin?.File).Append(policy.ReferenceFile)
             .Where(file => !string.IsNullOrWhiteSpace(file) && file != except && File.Exists(CatalogPath(root, file))).Distinct()
-            .SelectMany(file => Read<Catalog>(file!, ReadInput(root, file)).Entries ?? []).OfType<Entry>()];
+            .Select(file => Read<Catalog>(file!, ReadInput(root, file)))];
     }
 
     private static byte[] NewCatalog(Win32PInvoke.Snapshot source, IReadOnlyCollection<Entry> entries) => Encoding.UTF8.GetBytes(

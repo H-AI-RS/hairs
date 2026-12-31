@@ -26,6 +26,14 @@ public sealed class CatalogDraftTests
     // A shorter name says too little, unless the enclosing type completes it.
     [InlineData("public const uint CLOSE = 16;", null)]
     [InlineData("public static class WM { public const uint CLOSE = 16; }", "Apis.WM_CLOSE")]
+    // That name comes first, because Windows can have the rest for something else. The value is still not asked.
+    [InlineData("public static class VK { public const uint DELETE = 46; }", "VIRTUAL_KEY.VK_DELETE")]
+    [InlineData("public static class VK { public const uint DELETE = 65536; }", "VIRTUAL_KEY.VK_DELETE")]
+    [InlineData("public static class Rights { public const uint DELETE = 46; }", "FILE_ACCESS_RIGHTS.DELETE")]
+    [InlineData("public static class MCI { public const uint SETAUDIO = 0x800; }", "Apis.MCI_SETAUDIO")]
+    [InlineData("public static class Mci { public const uint SetAudio = 0x800; }", "?Apis.MCI_SETAUDIO, Apis.MCI_SET_AUDIO")]
+    // One place with a value for each processor is still one place.
+    [InlineData("public const int REGISTER_PENDING = 1;", "REGISTER_NAME.REGISTER_PENDING")]
     // A number is no text.
     [InlineData("public const string WM_CLOSE = \"16\";", "!Windows.Win32.UI.Apis.WM_CLOSE has another kind of value.")]
     [InlineData("public const int WC_BUTTONW = 1;", "!Windows.Win32.UI.Apis.WC_BUTTONW has another kind of value.")]
@@ -51,7 +59,20 @@ public sealed class CatalogDraftTests
     [InlineData("public static readonly Guid IWiaTransferCallbackId = Guid.Empty;", "IWiaTransferCallback")]
     [InlineData("public static readonly Guid IidWiaTransferCallback = Guid.Empty;", "IWiaTransferCallback")]
     [InlineData("public const string IID_IWiaTransferCallback = \"" + Audio + "\";", "IWiaTransferCallback")]
-    [InlineData("public const string IID_IWiaTransferCallback = \"text\";", null)]
+    [InlineData("public const string IID_IWiaTransferCallback = \"73647561-0000-0010-8000-00aa00389b7\";", "IWiaTransferCallback")]
+    [InlineData("public const string WiaTransferCallback = \"text\";", null)]
+    [InlineData("public static readonly Guid IID_IWiaTransferCallback = new(\"" + Audio + "0\");", "!'new(\"" + Audio + "0\")' is no GUID or handle made of literals.")]
+    [InlineData("public static readonly Guid IID_IWiaTransferCallback = typeof(Constants).GUID;", "!'typeof(Constants).GUID' is no GUID or handle made of literals.")]
+    [InlineData("public static Guid IID_IWiaTransferCallback = new(\"" + Audio + "\");", "!Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public static readonly Guid Fresh = Guid.NewGuid();", "-")]
+    // The word for an ID can also be the name of the class around it.
+    [InlineData("public static class IID { public const string ShellItem = \"" + Audio + "\"; }", "IShellItem")]
+    [InlineData("public static class CLSID { public const string ShellItem = \"" + Audio + "\"; }", "ShellItem")]
+    [InlineData("public static class CLSID { public static readonly Guid IShellItem = Guid.Empty; }", null)]
+    [InlineData("public static readonly Guid ShellItem = Guid.Empty;", "ShellItem")]
+    // Two interfaces fit, with and without the letter that this name leaves out.
+    [InlineData("public static readonly Guid IidContextMenu = Guid.Empty;", "?IContextMenu, Mmc.ContextMenu")]
+    [InlineData("public static readonly Guid IidIContextMenu = Guid.Empty;", "IContextMenu")]
     [InlineData("public static readonly Guid MMDeviceEnumeratorClassId = Guid.Empty;", "MMDeviceEnumerator")]
     [InlineData("public static readonly Guid MFMediaType_Audio = Guid.Empty;", "Apis.MFMediaType_Audio")]
     [InlineData("public static readonly Guid StrId = Guid.Empty;", "Apis.STR_ID")]
@@ -78,12 +99,21 @@ public sealed class CatalogDraftTests
     // Constants that are an enum only in C#.
     [InlineData("public enum WM : uint { NONE = 0, CLOSE = 1, QUIT = 2 }", "Apis {CLOSE=WM_CLOSE, QUIT=WM_QUIT}")]
     [InlineData("public enum Message : uint { WM_CLOSE = 1, WM_QUIT = 2 }", "Apis {WM_CLOSE=WM_CLOSE, WM_QUIT=WM_QUIT}")]
+    // They can be in several places, but most of them have to be there. The exact name decides between two spellings.
+    [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MOUSELEAVE = 3 }", "Apis {CLOSE=WM_CLOSE, MOUSELEAVE=Windows.Win32.UI.Controls.Apis.WM_MOUSELEAVE, QUIT=WM_QUIT}")]
+    [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MISSING = 3 }", "Apis {CLOSE=WM_CLOSE, QUIT=WM_QUIT}")]
+    [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MISSING = 3, OTHER = 4 }", null)]
+    [InlineData("public enum MCI { OPEN, SETAUDIO, SET_AUDIO }", "Apis {OPEN=MCI_OPEN, SETAUDIO=MCI_SETAUDIO, SET_AUDIO=MCI_SET_AUDIO}")]
+    [InlineData("public enum Mci { Open, SetAudio }", "Apis {Open=MCI_OPEN}")]
+    [InlineData("public enum VK { DELETE, RETURN }", "VIRTUAL_KEY {DELETE=VK_DELETE, RETURN=VK_RETURN}")]
+    [InlineData("public enum Numbers { One, Two, Many }", null)]
     [InlineData("public enum WM : uint { CLOSE = 16, MISSING = 2 }", null)]
     [InlineData("public enum WM : uint { CLOSE = 16 }", null)]
     // These have no name in Windows, or HAIRS cannot read them.
     [InlineData("public const int MaxItems = 42;", null)]
     [InlineData("public const uint WM_CLOSE = Other + 1; private const uint Other = 15;", "!The value uses 'Other'. Only literals, operators and built-in types can be compared.")]
     [InlineData("public const uint WM_CLOSE = 16, WM_QUIT = 18;", "!Only a field that declares one constant can be compared.")]
+    [InlineData("public static class WM { public const uint CLOSE = Constants.Base + 1; }", "!The value uses 'Constants.Base'. Only literals, operators and built-in types can be compared.")]
     [InlineData("public const int MaxItems = Other + 1; private const int Other = 41;", null)]
     public void A_place_is_found_by_the_name(string declaration, string? place)
     {
@@ -93,6 +123,9 @@ public sealed class CatalogDraftTests
 
         // With a leading question mark, a person has to choose. With an exclamation mark, an entry would not make sense.
         string name = MemberOf(declaration), first = $"Probe.Constants.{name}";
+        // With a hyphen, the output does not mention it at all.
+        if (place == "-")
+            Assert.DoesNotContain(first, result.Output);
         Assert.Equal(place is null, Section(result.Output, "No entry, because Windows does not have the name:").Any(line => line.EndsWith(": " + first, StringComparison.Ordinal)));
         Assert.Equal(place?.StartsWith('?') == true ? [Full(place[1..])] : [], Section(result.Output, "No entry, because Windows has the name for different values.").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
         Assert.Equal(place?.StartsWith('!') == true ? [place[1..]] : [], Section(result.Output, "No entry, although Windows has the name:").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
@@ -100,9 +133,10 @@ public sealed class CatalogDraftTests
         result = Draft(project, null);
         JsonNode? entry = File.Exists(project.PathOf("references/windows.json"))
             ? JsonNode.Parse(project.Read("references/windows.json"))!["entries"]!.AsArray().SingleOrDefault(item => item!["subject"]!.GetValue<string>() == first) : null;
-        Assert.Equal(place is null or ['?' or '!', ..] ? null : Full(place), entry is null ? null : Shown(entry));
+        Assert.Equal(place is null or ['?' or '!' or '-', ..] ? null : Full(place), entry is null ? null : Shown(entry));
 
-        static string Full(string places) => string.Join(", ", places.Split(", ").Select(part => part.Contains('=') && !part.Contains('{') ? part : "Windows.Win32.UI." + part));
+        static string Full(string places) => places.IndexOf('{') is > 0 and var members ? "Windows.Win32.UI." + places
+            : string.Join(", ", places.Split(", ").Select(part => "Windows.Win32.UI." + part));
         static string Shown(JsonNode entry)
         {
             JsonNode win32 = entry["win32"]!;
@@ -141,7 +175,7 @@ public sealed class CatalogDraftTests
         var result = Draft(project, SampleSource);
         Assert.Equal((0, ""), (result.Exit, result.Error));
         string[] lines = result.Output.ReplaceLineEndings("\n").TrimEnd().Split('\n');
-        Assert.Equal("The code contradicts Windows. Correct it. If the name means something else here, move it from the entries to \"unrelated\":", lines[0]);
+        Assert.Equal("The code contradicts Windows. Correct it. If the name means something else here, move the entry to the list \"unrelated\":", lines[0]);
         Assert.Matches(@"^  Constants\.cs\(\d+\): Probe\.Constants\.UiaItemStatusPropertyId, compared with Windows\.Win32\.UI\.UIA_PROPERTY_ID\.UIA_ItemStatusPropertyId$", lines[1]);
         Assert.Equal("    value: failed (expected 30026, found 30028)", lines[2]);
         Assert.Matches(@"WAVE_FORMAT_G726ADPCM$", lines[3]);
@@ -274,13 +308,38 @@ public sealed class CatalogDraftTests
         Draft(project, SampleSource);
         JsonObject catalog = JsonNode.Parse(project.Read("references/windows.json"))!.AsObject();
         JsonArray entries = catalog["entries"]!.AsArray();
-        entries.Remove(entries.Single(entry => entry!["subject"]!.GetValue<string>() == "Probe.Constants.WAVE_FORMAT_G726ADPCM"));
+        JsonNode moved = entries.Single(entry => entry!["subject"]!.GetValue<string>() == "Probe.Constants.WAVE_FORMAT_G726ADPCM")!;
+        entries.Remove(moved);
         project.Write("references/windows.json", catalog.ToJsonString());
         Assert.Contains("Wrote 1 entry to references/windows.json, after the 4 that it had.", Run(project, "--catalog", "references/windows.json").Output);
 
-        catalog["unrelated"] = new JsonArray("Probe.Constants.WAVE_FORMAT_G726ADPCM");
+        // The whole entry can move there. The output says that something is left out.
+        catalog["unrelated"] = new JsonArray(moved);
         project.Write("references/windows.json", catalog.ToJsonString());
-        Assert.Equal("Nothing to add to references/windows.json.", Run(project, "--catalog", "references/windows.json").Output.TrimEnd().Split('\n')[^1]);
+        string[] lines = Run(project, "--catalog", "references/windows.json").Output.ReplaceLineEndings("\n").TrimEnd().Split('\n');
+        Assert.Equal(["Left out, because a catalog lists them as unrelated: 1 declaration", "Nothing to add to references/windows.json."], lines[^2..]);
+
+        // It also counts for another catalog of the policy, but not for a declaration of the same name somewhere else.
+        project.Write("verification.json", "{\"schema\":1,\"references\":[{\"file\":\"references/windows.json\"}]}");
+        Assert.Contains("Left out, because a catalog lists them as unrelated: 1 declaration", Run(project, "--catalog", "other.json", "--metadata", "Windows.Win32.winmd", "--metadata-version", "71").Output);
+        moved["file"] = "Other.cs";
+        project.Write("references/windows.json", catalog.ToJsonString());
+        Assert.Contains("Wrote 1 entry to references/windows.json, after the 4 that it had.", Run(project, "--catalog", "references/windows.json").Output);
+        moved["file"] = null;
+        project.Write("references/windows.json", catalog.ToJsonString());
+        Assert.Contains("One of the unrelated declarations in references/windows.json has no file, assembly or subject.", Run(project, "--catalog", "references/windows.json").Error);
+    }
+
+    // The file is written next to the old one and then moved, so a full disk cannot leave half of it.
+    [Fact(Timeout = 600000)]
+    public void Nothing_else_is_left_in_the_directory()
+    {
+        using var project = new TemporaryComponent();
+        Draft(project, SampleSource);
+        Assert.Equal(["windows.json"], Directory.EnumerateFileSystemEntries(project.PathOf("references")).Select(path => Path.GetFileName(path)!));
+        project.Write("Constants.cs", SampleSource.Replace("MaxItems", "WM_QUIT"));
+        Assert.Contains("Wrote 1 entry", Run(project, "--catalog", "references/windows.json").Output);
+        Assert.Equal(["windows.json"], Directory.EnumerateFileSystemEntries(project.PathOf("references")).Select(path => Path.GetFileName(path)!));
     }
 
     [Theory(Timeout = 600000)]
