@@ -164,6 +164,7 @@ public sealed class CatalogDraftTests
     // The place with most of the members counts, wherever the first one is.
     [InlineData("public enum Group { One, Two, Three }", "Apis {One=Windows.Win32.UI.ALL_GROUPS.GROUP_ONE, Three=GROUP_THREE, Two=GROUP_TWO}")]
     // Some members of a Windows enum are single constants.
+    [InlineData("public enum PrfMonitor { None, All }", "PRF_MONITOR")]
     [InlineData("public enum Code { Busy, Late, Twice }", "CODE {Late=Windows.Win32.UI.Apis.CODE_LATE}")]
     // MCI_OPEN is also somewhere else, with another value. The other members show which one is meant.
     [InlineData("public enum MCI { OPEN, SETAUDIO, SET_AUDIO }", "Apis {OPEN=MCI_OPEN, SETAUDIO=MCI_SETAUDIO, SET_AUDIO=MCI_SET_AUDIO}")]

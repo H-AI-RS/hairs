@@ -134,9 +134,12 @@ internal sealed partial class Win32PInvoke
     private static bool AreOfOneKind(object one, object other) => one is string == other is string && one is Guid == other is Guid;
 
     /// <summary>What a Windows enum has for the members of a C# enum.</summary>
-    /// <param name="Found">How many members have at least one counterpart.</param>
-    /// <param name="Names">The counterparts by member, wherever one of them is clear.</param>
-    private sealed record Counterparts(string Type, int Found, SortedDictionary<string, string> Names);
+    /// <param name="Names">The counterparts by member.</param>
+    /// <param name="Unclear">The members with several counterparts, of which none is clear.</param>
+    private sealed record Counterparts(string Type, SortedDictionary<string, string> Names, IReadOnlyCollection<string> Unclear)
+    {
+        internal int Found => Names.Count + Unclear.Count;
+    }
 
     /// <param name="members">The names of the members, or null if HAIRS cannot read them.</param>
     private NamedPlace FindEnum(MetadataImage image, Snapshot metadata, string name, string[]? members)
@@ -163,7 +166,7 @@ internal sealed partial class Win32PInvoke
         if (best is not [var only])
             return new(null, [.. best.Select(type => type.Type)]);
         // Windows can have some members beside its enum, as SECPKG_ATTR_CIPHER_INFO for SECPKG_ATTR.
-        foreach (string member in members.Where(member => !only.Names.ContainsKey(member)))
+        foreach (string member in members.Where(member => !only.Names.ContainsKey(member) && !only.Unclear.Contains(member)))
         {
             Place[] beside = [.. NumbersNamed(image, name + member)];
             if (beside.Length != 0 && beside.All(place => CompareValues(beside[0].Value, place.Value) == "passed"))
@@ -208,14 +211,13 @@ internal sealed partial class Win32PInvoke
         // Cs fits WHvX64RegisterCs and WHvX64RegisterSysenterCs. Then the start counts that most other members leave out.
         string? usual = fitting.Where(member => member.Natives.Length == 1).GroupBy(member => member.Natives[0].Name[..member.Natives[0].Start])
             .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal).FirstOrDefault()?.Key;
-        int found = names.Count + fitting.Count;
         foreach (var (member, natives) in fitting)
         {
             if ((natives.Length == 1 ? natives : [.. natives.Where(native => native.Name[..native.Start] == usual)]) is [var native])
                 names.Add(member, native.Name);
         }
 
-        return new(type, found, names);
+        return new(type, names, [.. fitting.Select(member => member.Member).Where(member => !names.ContainsKey(member))]);
     }
 
     // Windows has many groups of constants that are an enum only in C#, such as WM with a member CLOSE for WM_CLOSE. The place
@@ -251,7 +253,7 @@ internal sealed partial class Win32PInvoke
                 names.Add(member, isHere ? places[0].Member! : places[0].Name);
         }
 
-        return Entry(image, metadata, new(main, known, names));
+        return Entry(image, metadata, new(main, names, []));
 
         // The same rules as for a single constant. Alone, one word has to be written exactly as in Windows, in capitals.
         Place[] PlacesOf(string member)

@@ -105,6 +105,7 @@ public sealed class Win32ConstantTests
                 public enum OLD_TOGGLE_STATE { OLD_TOGGLE_STATE_OFF = 5 }
                 public enum NEW_TOGGLE_STATE { NEW_TOGGLE_STATE_OFF, NEW_TOGGLE_STATE_ON }
                 public enum LEVEL { Low = 1 }
+                public enum PRF_MONITOR { PRF_NONE = 0, PRF_ALL = 7, PRF_MONITOR_ALL = 3 }
                 public enum LEVEL_FLAGS { LEVEL_LOW = 4 }
                 public enum STATUS { FileNotFound = 10, Idle = 3, Link = 6, ALONE = 7 }
                 public enum CODE { CODE_NO_ERROR, CODE_BUSY }
