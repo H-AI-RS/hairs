@@ -55,6 +55,9 @@ public sealed class Win32ConstantTests
                     public const uint HTCLIENT = 1;
                     public const uint HTCAPTION = 2;
                     public const uint CODE_LATE = 9;
+                    public const uint CODE_TWICE = 1;
+                    public const uint GROUP_TWO = 2;
+                    public const uint GROUP_THREE = 3;
                     [Guid(26, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public static readonly Guid FOLDERID_HomeGroup;
                     public const uint DEVICE_STATEMASK_ALL = 15;
                     public const int ERROR_BUSY = 170;
@@ -96,6 +99,13 @@ public sealed class Win32ConstantTests
                 [Guid(11, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IImagingFactory { }
                 public enum WIN32_ERROR : uint { ERROR_BUSY = 170, ERROR_FILE_NOT_FOUND = 2, ERROR_NO_LINK = 5 }
                 public enum ENCODER { ENCODER_FRAME_TIME = 2, ENCODER_WM_CLOSE = 17, ENCODER_IDLE = 3 }
+                public enum ALL_GROUPS { GROUP_ONE = 1 }
+                public enum SAME_ONES { SAME_ONE = 1, SAME_TWO = 2 }
+                public enum SAME_TWOS { SAME_ONE = 1, SAME_TWO = 2 }
+                public enum OLD_TOGGLE_STATE { OLD_TOGGLE_STATE_OFF = 5 }
+                public enum NEW_TOGGLE_STATE { NEW_TOGGLE_STATE_OFF, NEW_TOGGLE_STATE_ON }
+                public enum LEVEL { Low = 1 }
+                public enum LEVEL_FLAGS { LEVEL_LOW = 4 }
                 public enum STATUS { FileNotFound = 10, Idle = 3, Link = 6, ALONE = 7 }
                 public enum CODE { CODE_NO_ERROR, CODE_BUSY }
                 public enum VIRTUAL_KEY : ushort { VK_RETURN = 13, VK_DELETE = 46, VK_XBUTTON1 = 5, VK_XBUTTON2 = 6 }
@@ -113,7 +123,7 @@ public sealed class Win32ConstantTests
                 [Guid(23, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IContextMenu { }
                 [Guid(25, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IMapMIMEToCLSID { }
                 namespace Mmc { [Guid(24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface ContextMenu { } }
-                namespace Controls { public static class Apis { public const uint WM_MOUSELEAVE = 675; public const uint MCI_OPEN = 1; } }
+                namespace Controls { public static class Apis { public const uint WM_MOUSELEAVE = 675; public const uint MCI_OPEN = 1; public const uint CODE_TWICE = 2; } }
                 public enum REGISTER_SET { X64RegisterRax, X64RegisterRbx, X64RegisterCs, X64RegisterSysenterCs, X64RegisterTsc, RegisterReferenceTsc }
                 public enum SHARED_NAME { One, Both }
                 namespace Other { public enum SHARED_NAME { Two, Both } }

@@ -68,6 +68,8 @@ public sealed class CatalogDraftTests
     [InlineData("public const int FileNotFound = 10;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
     [InlineData("public const int FILENOTFOUND = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
     [InlineData("public const int HTCAPTION = 3;", "Apis.HTCAPTION")]
+    [InlineData("public const int _FileNotFound = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
+    [InlineData("public const int Low = 1;", "?LEVEL.Low, LEVEL_FLAGS.LEVEL_LOW")]
     [InlineData("public const uint Idle = 1;", "STATUS.Idle")]
     [InlineData("public const int Link = 5;", "STATUS.Link")]
     [InlineData("public const int Alone = 5;", "STATUS.ALONE")]
@@ -98,6 +100,7 @@ public sealed class CatalogDraftTests
     [InlineData("private static Guid handle = Guid.NewGuid();", "-")]
     [InlineData("public const int Handle = Constants.Base + 1;", null)]
     [InlineData("public const string IID_IShellItem = Constants.Base + \"1\";", "!The value uses 'Constants.Base'. Only literals, operators and built-in types can be compared.")]
+    [InlineData("public const string GUID_ShellItem = Constants.Base + \"1\";", "!The value uses 'Constants.Base'. Only literals, operators and built-in types can be compared.")]
     [InlineData("public const string ShellItem = Constants.Base + \"1\";", null)]
     [InlineData("public enum ToggleState : Missing { Off, On }", "!The type 'Missing' is not a built-in one.")]
     [InlineData("public enum Handle : Missing { Off, On }", null)]
@@ -149,6 +152,7 @@ public sealed class CatalogDraftTests
     // The members can also be whole names. One word has to be written exactly as in Windows then.
     [InlineData("public enum HitTest { HTCLIENT = 1, HTCAPTION = 3 }", "Apis {HTCAPTION=HTCAPTION, HTCLIENT=HTCLIENT}")]
     [InlineData("public enum HitTest { Htclient = 1, Htcaption = 3 }", null)]
+    [InlineData("public enum HitTest { HTCLIENT = 1, HTCAPTION = 3, XBUTTON1 = 5 }", "Apis {HTCAPTION=HTCAPTION, HTCLIENT=HTCLIENT}")]
     [InlineData("public enum Icons { ICONERROR, ICONQUESTION }", null)]
     [InlineData("public enum Key : uint { MOD_ALT, MOD_SHIFT }", "HOT_KEY_MODIFIERS")]
     // Two places can have all members, also under longer names. Then a person has to choose.
@@ -156,8 +160,11 @@ public sealed class CatalogDraftTests
     [InlineData("public enum Buttons { XBUTTON1, XBUTTON2 }", "?MOUSE_DATA, VIRTUAL_KEY")]
     [InlineData("public enum TcpState { Closed, Listen }", "?TCPSTATE, MIB_TCP_STATE")]
     [InlineData("public enum TCPSTATE { Closed, Listen }", "TCPSTATE")]
+    [InlineData("public enum Same { One, Two }", "SAME_ONES")]
+    // The place with most of the members counts, wherever the first one is.
+    [InlineData("public enum Group { One, Two, Three }", "Apis {One=Windows.Win32.UI.ALL_GROUPS.GROUP_ONE, Three=GROUP_THREE, Two=GROUP_TWO}")]
     // Some members of a Windows enum are single constants.
-    [InlineData("public enum Code { Busy, Late, Missing }", "CODE {Late=Windows.Win32.UI.Apis.CODE_LATE}")]
+    [InlineData("public enum Code { Busy, Late, Twice }", "CODE {Late=Windows.Win32.UI.Apis.CODE_LATE}")]
     // MCI_OPEN is also somewhere else, with another value. The other members show which one is meant.
     [InlineData("public enum MCI { OPEN, SETAUDIO, SET_AUDIO }", "Apis {OPEN=MCI_OPEN, SETAUDIO=MCI_SETAUDIO, SET_AUDIO=MCI_SET_AUDIO}")]
     [InlineData("public enum Mci { Open, SetAudio }", "Apis {Open=MCI_OPEN}")]
