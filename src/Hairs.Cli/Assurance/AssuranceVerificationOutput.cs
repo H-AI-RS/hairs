@@ -72,8 +72,8 @@ internal static partial class AssuranceCommand
     /// <summary>What was compared for one declaration, so that the reviewer knows what is left to look up.</summary>
     private static void WriteReferenceChecks(AssuranceCorpusUnit unit, DeterministicVerification verification, TextWriter output)
     {
-        foreach (DeterministicVerification.Evidence evidence in verification.Results.Where(evidence =>
-            evidence.File == unit.File && evidence.Assembly == unit.Assembly && evidence.Subject == unit.Name))
+        foreach (DeterministicVerification.Evidence evidence in verification.Results.Where(evidence => evidence.File == unit.File && evidence.Assembly == unit.Assembly)
+            .Select(evidence => evidence.Subject == unit.Name ? evidence : ForMethod(evidence, unit.Name)).OfType<DeterministicVerification.Evidence>())
         {
             DeterministicVerification.Source source = verification.References.Single(source => source.File == evidence.Catalog);
             WriteLine(output, $"Reference check: {evidence.Result} ({source.Reference} {source.Version}, {evidence.Locator})" +
@@ -85,19 +85,40 @@ internal static partial class AssuranceCommand
                 .SelectMany(group => group.All(Matches) ? [group.Key] : group.Where(Matches).Select(property => property.Name))];
             if (matches.Length != 0)
                 WriteLine(output, $"  Matches: {string.Join(", ", matches)}");
-            string[] projected = [.. PropertiesOf(evidence).Where(property => Matches(property) &&
-                DeterministicVerification.IsStorage(property) && property.Expected != property.Actual)
+            string[] projected = [.. PropertiesOf(evidence).Where(property => Matches(property) && property.Expected != property.Actual &&
+                (DeterministicVerification.IsStorage(property) && !property.Name.StartsWith("slot[", StringComparison.Ordinal) || Win32PInvoke.HasOtherName(property)))
                 .Select(property => $"{property.Name} ({property.Actual} for {property.Expected})")];
             if (projected.Length != 0)
                 WriteLine(output, $"  Other type, same storage: {string.Join(", ", projected)}");
             if (PropertiesOf(evidence).FirstOrDefault(property => property.Name is "type" or "storage" && Matches(property) && property.Expected != property.Actual) is { } type)
                 WriteLine(output, $"  Other type: {type.Actual} for {type.Expected}");
+            if (PropertiesOf(evidence).FirstOrDefault(property => property.Name == Win32PInvoke.MethodCount && Matches(property) && property.Expected != property.Actual) is { } count)
+                WriteLine(output, $"  Only the first {count.Actual} of {count.Expected} methods are declared. That is fine as long as no C# class implements the interface.");
             WriteDetails(evidence, "  ", output);
         }
 
         if (verification.WithoutReference.FirstOrDefault(declaration =>
             declaration.File == unit.File && declaration.Assembly == unit.Assembly && declaration.Subject == unit.Name) is { } missing)
             WriteLine(output, $"Reference check: none, because no catalog has an entry for this {missing.Kind}.");
+    }
+
+    /// <summary>
+    /// The part of the result for an interface that is about one of its methods, because a person reviews each method on its own.
+    /// Null if there is none.
+    /// </summary>
+    private static DeterministicVerification.Evidence? ForMethod(DeterministicVerification.Evidence evidence, string subject)
+    {
+        int[] slots = [.. (evidence.Win32?.Slots ?? []).Where(method => method.Subject == subject).Select(method => method.Slot)];
+        if (slots.Length == 0)
+            return null;
+        Win32PInvoke.Property[] properties = [.. evidence.Win32!.Properties.Where(property =>
+            slots.Any(slot => property.Name.StartsWith(Invariant($"slot[{slot}]"), StringComparison.Ordinal)))];
+        string result = Win32PInvoke.Overall(properties);
+        return evidence with
+        {
+            Result = result, Line = null, Locator = Invariant($"{evidence.Locator}, slot {string.Join(" and ", slots)}"),
+            Win32 = evidence.Win32 with { Result = result, Properties = properties },
+        };
     }
 
     private static void WriteDetails(DeterministicVerification.Evidence evidence, string indent, TextWriter output)
@@ -107,8 +128,10 @@ internal static partial class AssuranceCommand
         Win32PInvoke.Property[] differences = [.. PropertiesOf(evidence).Where(property => !Matches(property))];
         foreach (Win32PInvoke.Property property in differences.Take(DeterministicVerification.Listed))
         {
-            WriteLine(output, $"{indent}{property.Name}: {property.Result} " +
-                $"(expected {Shown(property.Expected)}, found {Shown(property.Actual)})");
+            // One of two declarations can leave something out. Metadata can also have something that HAIRS does not know.
+            string missing = evidence.Win32 is null ? "nothing" : "unknown";
+            var (expected, actual) = DeterministicVerification.Parts(property.Expected ?? missing, property.Actual ?? missing);
+            WriteLine(output, $"{indent}{property.Name}: {property.Result} (expected {expected}, found {actual})" + (property.Reason is { } reason ? ". " + DeterministicVerification.Visible(reason) : ""));
         }
 
         if (differences.Length > DeterministicVerification.Listed)
@@ -116,10 +139,6 @@ internal static partial class AssuranceCommand
 
         if (evidence.Win32?.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
             WriteLine(output, $"{indent}This result depends on file times, which differ between machines: {string.Join(", ", files)}");
-
-        // One of two declarations can leave something out. Metadata can also have something that HAIRS does not know.
-        string Shown(string? value) => value is not null ? DeterministicVerification.Visible(value)
-            : evidence.Win32 is null ? "nothing" : "unknown";
     }
 
     // Names, values and messages come from files. A line break in them must not start a line of its own,
@@ -133,8 +152,9 @@ internal static partial class AssuranceCommand
 
     private static string MissingReferences(DeterministicVerification verification)
     {
-        int imports = verification.WithoutReference.Count(declaration => declaration.Kind == "import");
-        return $"{Plural(imports, "import")} and {Plural(verification.WithoutReference.Count - imports, "constant")}";
+        ILookup<string, DeterministicVerification.Unreferenced> kinds = verification.WithoutReference.ToLookup(declaration => declaration.Kind);
+        string interfaces = kinds["interface"].Any() ? $", {Plural(kinds["interface"].Count(), "COM interface")}" : "";
+        return $"{Plural(kinds["import"].Count(), "import")}{interfaces} and {Plural(kinds["constant"].Count(), "constant")}";
     }
 
     private static IReadOnlyList<Win32PInvoke.Property> PropertiesOf(DeterministicVerification.Evidence evidence) =>

@@ -16,7 +16,7 @@ internal sealed partial class Win32PInvoke
 {
     private sealed record ProjectInputs(IReadOnlyList<string> Symbols, IReadOnlySet<string>? CompileFiles,
         string? CompileProblem, IReadOnlyList<LayoutReference>? ProjectReferences, string? ReferenceProblem, BuildSelection EffectiveBuild,
-        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling, IReadOnlyList<OtherBuild> OtherBuilds, UnknownSymbols? UnknownSymbols);
+        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling, bool HasImplicitUsings, IReadOnlyList<OtherBuild> OtherBuilds, UnknownSymbols? UnknownSymbols);
 
     /// <summary>Another build that the options and the project leave possible.</summary>
     /// <param name="Reason">What makes the difference, and which option helps.</param>
@@ -135,7 +135,8 @@ internal sealed partial class Win32PInvoke
         return new ProjectInputs(With(0, 0), compileFiles, compileProblem,
             evaluator.SelectProjectReferences(), evaluator.ReferenceProblem, effective, evaluator.FileTimes,
             // The SDK turns this property into an attribute. A value that cannot be read may be true.
-            DisablesMarshalling: !evaluator.TrySwitch("DisableRuntimeMarshalling", out bool disabled) || disabled, others, unknown);
+            DisablesMarshalling: !evaluator.TrySwitch("DisableRuntimeMarshalling", out bool disabled) || disabled,
+            HasImplicitUsings: dotnetSdk && evaluator["ImplicitUsings"]?.ToUpperInvariant() is "ENABLE" or "TRUE", others, unknown);
 
         string[] With(int configuration, int framework) =>
             [.. symbols.Union(configurations[configuration]).Union(frameworks[framework]).Order(StringComparer.Ordinal)];

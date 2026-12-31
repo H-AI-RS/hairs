@@ -8,6 +8,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -35,7 +36,7 @@ internal sealed partial class Win32PInvoke
         if (!frameworkReferences.TryGetValue(key, out FrameworkReferences? references))
         {
             references = framework is null
-                ? new([MetadataReference.CreateFromFile(typeof(object).Assembly.Location)], null, null)
+                ? new([.. new[] { typeof(object), typeof(GeneratedComInterfaceAttribute) }.Select(type => MetadataReference.CreateFromFile(type.Assembly.Location))], null, null)
                 : LoadFrameworkReferences(framework);
             frameworkReferences.Add(key, references);
         }

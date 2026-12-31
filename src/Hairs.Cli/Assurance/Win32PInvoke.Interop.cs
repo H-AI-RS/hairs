@@ -140,7 +140,7 @@ internal sealed partial class Win32PInvoke
     {
         problem = project?.References.Problem;
         if (project is null || project.TreeFor(type.SyntaxTree.FilePath) != type.SyntaxTree ||
-            CompileLayout(project, new HashSet<string>(StringComparer.OrdinalIgnoreCase), out problem) is not { } layout)
+            Compile(project, emits: true, out problem) is not { } layout)
             return null;
 
         problem = $"The class {type.WithoutTrivia()} cannot be compared. It has to be sealed, derive from SafeHandleMinusOneIsInvalid, " +

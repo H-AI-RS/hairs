@@ -159,6 +159,12 @@ public sealed class Win32PInvokeTests
     [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
     [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
     [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
+    // A name for the padding, or a field that is left out, moves nothing. But a number is not read together with its padding.
+    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "LayoutKind.Sequential)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;\n    public int Inherit;",
+        "LayoutKind.Sequential, Size = 24)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "failed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]
@@ -1525,8 +1531,8 @@ public sealed class Win32PInvokeTests
             Assert.Equal("incomplete", result.Result);
             Assert.Equal("incomplete", Assert.Single(result.Properties, item => item.Name == property).Result);
             Assert.NotNull(result.LayoutInputs);
-            Assert.StartsWith("HAIRS cannot compile Probe.csproj. It uses only the source files of the project, without packages, " +
-                "source generators and implicit usings. 2 errors: Other.cs(1,29): CS0246 The type or namespace name 'List<>'", result.Problem);
+            Assert.StartsWith("HAIRS cannot compile Probe.csproj. It uses only the source files of the project, without packages " +
+                "and source generators. 2 errors: Other.cs(1,29): CS0246 The type or namespace name 'List<>'", result.Problem);
             Assert.Contains("; Other.cs(1,53): CS0246 The type or namespace name 'Absent'", result.Problem);
         }
         finally

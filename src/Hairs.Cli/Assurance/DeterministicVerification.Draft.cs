@@ -10,6 +10,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Hairs.Assurance;
 using Hairs.Language.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Hairs.Cli.Assurance;
 
@@ -70,10 +71,11 @@ internal sealed partial class DeterministicVerification
                 }
 
                 NamedValue value = NamedValue.Read(declaration);
-                Win32PInvoke.NamedPlace place = win32.FindPlace(source, value);
+                var type = kind == "interface" ? (InterfaceDeclarationSyntax)declaration : null;
+                Win32PInvoke.NamedPlace place = type is null ? win32.FindPlace(source, value) : win32.FindInterface(source, type);
                 if (place.Reference is { } reference)
                 {
-                    added.Add(new(found.File, found.Assembly, found.Subject, Win32Constant,
+                    added.Add(new(found.File, found.Assembly, found.Subject, type is null ? Win32Constant : Win32Interface,
                         reference.Member is null ? reference.MetadataType : $"{reference.MetadataType}.{reference.Member}", null, reference));
                 }
                 else if (place.Choices.Count != 0)
