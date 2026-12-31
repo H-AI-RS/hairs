@@ -47,6 +47,10 @@ public sealed class Win32ComInterfaceTests
             public unsafe struct HOLDER { public void* value; }
             public unsafe struct PROPVARIANT { public ushort vt; public fixed ushort reserved[3]; public void* value; }
             public struct TWO { public long first; public int second; public int third; }
+            public unsafe struct LINK { public void* next; public int value; }
+            public struct WIDE { public uint kind; public uint reserved; public WIDEUNION content; }
+            public unsafe struct POINTERS { public void* first; public void* second; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct WIDEUNION { [System.Runtime.InteropServices.FieldOffset(0)] public long number; [System.Runtime.InteropServices.FieldOffset(0)] public POINTERS pointers; }
             public unsafe struct MIXED { public byte kind; public UNION content; public uint tail; }
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public unsafe struct UNION { [System.Runtime.InteropServices.FieldOffset(0)] public long number; [System.Runtime.InteropServices.FieldOffset(0)] public int part; }
             public struct PROPERTYKEY { public Guid fmtid; public uint pid; }
@@ -82,6 +86,9 @@ public sealed class Win32ComInterfaceTests
         public struct Triple { public int A; public int B; public int C; }
         public struct Loose { public bool A; public bool B; }
         public struct Short { public long First; public int Second; }
+        public struct Link { public int Next; public int Value; }
+        public struct Narrow { public uint Kind; public uint Reserved; public IntPtr First; public IntPtr Second; }
+        [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct Packed { public uint Kind; public uint Reserved; public IntPtr First; public IntPtr Second; }
         public struct Key { public Guid Id; public uint Number; }
         public struct Handle { public IntPtr Value; }
         public struct Code { public int Value; }
@@ -230,10 +237,10 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out] BOOL* a)", "[PreserveSig] int M(bool* a)", Generated, "failed", "BOOL*", "bool*")]
     // The runtime hands over a class with a layout as a pointer to its fields.
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Pair a)", Old, "passed")]
-    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(Pair a)", Old, "failed", "sequential(pack=8, size=0)[i8, i4, i4]", "sequential(pack=8, size=0)[i4, i4]", null, "parameter[0].layout")]
+    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(Pair a)", Old, "failed", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4, 12:i4]", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, "parameter[0].layout")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Pair a)", Generated, "incomplete", "POINT*", "Pair", "HAIRS cannot tell yet what Windows gets for this Pair.")]
-    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Derived a)", Old, "incomplete", "sequential(pack=8, size=0)[i4, i4]", null, null, "parameter[0].layout")]
-    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Around a)", Old, "incomplete", "sequential(pack=8, size=0)[i4, i4]", null, null, "parameter[0].layout")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Derived a)", Old, "incomplete", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, null, "parameter[0].layout")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Around a)", Old, "incomplete", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, null, "parameter[0].layout")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Free a)", Old, "incomplete", "POINT*", "Free", "HAIRS cannot tell yet what Windows gets for this Free.")]
     // With ComImport, .NET gets a small struct like a number, but no struct that Windows returns.
     [InlineData("HRESULT M()", "[PreserveSig] Code M()", Old, "passed")]
@@ -393,18 +400,25 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IntPtr a)", "passed")]
     [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IOther a)", "incomplete", "parameter[0]", "HOLDER", "IOther*", "IOther* can have the size of HOLDER, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] SCALE a)", "[PreserveSig] int M(int a)", "incomplete", "parameter[0]", "SCALE", "int", "int can have the size of SCALE, but only one of them is a struct.")]
-    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Triple a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0)[i4, i4]", "sequential(pack=8, size=0)[i4, i4, i4]")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Triple a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", "sequential(pack=8, size=0, bytes=12, align=4)[0:i4, 4:i4, 8:i4]")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "Only one of POINT and int is a struct.")]
-    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0)[i4, i4]", null, "HAIRS cannot tell the layout of Loose. It reads only structs of the project whose fields are numbers, pointers or such structs.")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, "HAIRS cannot tell the layout of Loose. It reads only structs of the project whose fields are numbers, pointers or such structs.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Special a)", "incomplete", "parameter[0]", "POINT", "Special", "HAIRS cannot tell yet what Windows gets for this Special.")]
+    // On x86, only the long needs an address that eight divides. Without that alternative of the union, nothing moves.
+    [InlineData("HRESULT M([In] WIDE* a)", "[PreserveSig] int M(in Narrow a)", "passed")]
+    [InlineData("HRESULT M([In] WIDE* a)", "[PreserveSig] int M(in Packed a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:u4, 4:u4, 8:explicit(pack=8, size=0, bytes=8, align=8)[0:i8, 0:sequential(pack=8, size=0, bytes=8, align=4)[0:pointer-sized, 4:pointer-sized]]]",
+        "sequential(pack=1, size=0, bytes=16, align=1)[0:u4, 4:u4, 8:pointer-sized, 12:pointer-sized]", "Packed has the fields of WIDE, but its Pack allows other addresses.")]
+    // The sizes of pointers can have different results.
+    [InlineData("HRESULT M([In] LINK* a)", "[PreserveSig] int M(in Link a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:pointer-sized, 8:i4]", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]",
+        "This is so for pointers of eight bytes. If the code is not for them, select a platform with --platform.")]
     // The padding at the end hides that a field is missing.
-    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(in Short a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0)[i8, i4, i4]", "sequential(pack=8, size=0)[i8, i4]", "Short has the size of TWO, but not the same fields.")]
+    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(in Short a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4, 12:i4]", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4]", "Short has the size of TWO, but not the same fields.")]
     [InlineData("HRESULT M([In] PROPERTYKEY* a)", "[PreserveSig] int M(in Key a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(in Guid a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(Guid a)", "failed", "parameter[0]", "Guid*", "Guid")]
     [InlineData("HRESULT M([In] Guid a)", "[PreserveSig] int M(Guid a)", "passed")]
     [InlineData("HRESULT M([In] LIST* a)", "[PreserveSig] int M(in Items a)", "passed")]
-    [InlineData("HRESULT M([In] LIST* a)", "[PreserveSig] int M(in Point a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0)[i4, i4, u2, u1, pointer-sized, pointer-sized]", "sequential(pack=8, size=0)[i4, i4]")]
+    [InlineData("HRESULT M([In] LIST* a)", "[PreserveSig] int M(in Point a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=20, align=4)[0:i4, 4:i4, 8:u2, 10:u1, 12:pointer-sized, 16:pointer-sized]", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]")]
     public void A_struct_needs_the_same_bytes(string native, string managed, string result, string? property = null,
         string? expected = null, string? actual = null, string? reason = null) =>
         Compare(native, managed, result, property, expected, actual, reason, types: "public struct Items { public int Count; public Kind Kind; public ushort Letter; public byte Flag; public IntPtr Owner; public IntPtr Callback; }");

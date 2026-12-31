@@ -412,15 +412,26 @@ internal sealed partial class Win32PInvoke
             return new(name, same ? "passed" : "incomplete", native.Name, managed.Name, same ? null : $".NET hands over a {managed.Name} here.");
         }
 
-        LayoutStorage? expected = native.Layout(pointerSize), actual = managed.Layout(pointerSize);
-        string[] results = [.. PointerSizes(pointerSize).Select(size => CompareStorage(native.Layout(size), managed.Layout(size)))];
-        string result = results.Contains("failed") ? "failed" : results.Contains("incomplete") ? "incomplete" : "passed";
-        bool isShorter = expected is not null && actual is not null && expected.Fields.Any(field => !actual.Fields.Any(other => other.Offset < field.Offset + field.Size && field.Offset < other.Offset + other.Size));
-        return new(name, result, expected?.Description, actual?.Description, result == "failed" ? null
-            : result == "passed" ? isShorter ? $"{managed.Name} does not name every field of {native.Name}." : null
-            : actual is null ? $"HAIRS cannot tell the layout of {managed.Name}. It reads only structs of the project whose fields are numbers, pointers or such structs."
-            : expected is null ? $"HAIRS cannot read the layout of {native.Name} in the metadata yet."
-            : $"{managed.Name} has the size of {native.Name}, but not the same fields.");
+        var results = PointerSizes(pointerSize).Select(size => (Size: size, Result: CompareStorage(native.Layout(size), managed.Layout(size)))).ToArray();
+        string result = new[] { "failed", "incomplete", "passed" }.First(result => results.Any(item => item.Result == result));
+        int shown = results.First(item => item.Result == result).Size;
+        LayoutStorage? expected = native.Layout(shown), actual = managed.Layout(shown);
+        // The two sizes of pointers can have different results.
+        string? only = results.All(item => item.Result == result) ? null
+            : $"This is so for pointers of {(shown == 4 ? "four" : "eight")} bytes. If the code is not for them, select a platform with --platform.";
+        return new(name, result, expected?.Description, actual?.Description, result == "failed" ? only : Reason() is { } reason && only is not null ? $"{reason} {only}" : Reason());
+
+        string? Reason()
+        {
+            if (actual is null)
+                return $"HAIRS cannot tell the layout of {managed.Name}. It reads only structs of the project whose fields are numbers, pointers or such structs.";
+            if (expected is null)
+                return $"HAIRS cannot read the layout of {native.Name} in the metadata yet.";
+            bool isShorter = expected.Fields.Any(field => !actual.Fields.Any(other => other.Offset < field.Offset + field.Size && field.Offset < other.Offset + other.Size));
+            return result == "passed" ? isShorter ? $"{managed.Name} does not name every field of {native.Name}." : null
+                : isShorter || !actual.Fields.All(expected.Fields.Contains) ? $"{managed.Name} has the size of {native.Name}, but not the same fields."
+                : $"{managed.Name} has the fields of {native.Name}, but its Pack allows other addresses.";
+        }
     }
 
     /// <summary>The layout of a C# type, or null if HAIRS cannot tell it, or if .NET converts it.</summary>

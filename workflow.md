@@ -825,6 +825,7 @@ the result is incomplete. So is a struct that names the padding, and one with an
 inline array or a fixed buffer. A field that covers only a part of a number is a
 contradiction. A struct can leave out a field if it states its size or its offsets
 with `StructLayout`. Any other one is incomplete, even if it has the right size.
+If only `Pack` gives the struct another alignment, that is incomplete as well.
 Names of fields are not compared either, so check their order yourself.
 With `--platform x86`, `x64`, or `ARM64`, it computes
 byte sizes, alignment, and sequential offsets using the importing project's

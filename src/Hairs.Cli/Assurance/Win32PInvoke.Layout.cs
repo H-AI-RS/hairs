@@ -436,10 +436,12 @@ internal sealed partial class Win32PInvoke
             return "incomplete";
         HashSet<long> native = Bytes(expected.Fields), managed = Bytes(actual.Fields);
         // A field contradicts Windows if it covers only a part of a number, or more than that.
-        if (expected.Size != actual.Size || expected.Alignment != actual.Alignment || actual.Fields.Except(expected.Fields).Any(IsCut))
+        if (expected.Size != actual.Size || actual.Fields.Except(expected.Fields).Any(IsCut))
             return "failed";
         // A structure may leave a field out if it states its size or its offsets. Otherwise, somebody may have forgotten it.
-        return actual.Fields.All(expected.Fields.Contains) && (native.SetEquals(managed) || actual.IsPartial) ? "passed" : "incomplete";
+        // Without the widest alternative of a union, the alignment can be another one, and that moves nothing. Pack can.
+        return actual.Fields.All(expected.Fields.Contains) && (native.SetEquals(managed) || actual.IsPartial) &&
+            (expected.Alignment == actual.Alignment || !actual.IsPacked) ? "passed" : "incomplete";
 
         bool IsCut(LayoutField field)
         {
@@ -578,6 +580,9 @@ internal sealed partial class Win32PInvoke
     {
         /// <summary>Whether it states its size or its offsets, so that nobody expects it to name every field.</summary>
         internal bool IsPartial { get; init; }
+
+        /// <summary>Whether Pack puts a field closer to the one before it than the type of the field needs.</summary>
+        internal bool IsPacked { get; init; }
     }
 
     private enum LayoutKind { Integer, Pointer, Float }
@@ -658,7 +663,11 @@ internal sealed partial class Win32PInvoke
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
-        return new LayoutStorage(description, size, alignment, storages) { IsPartial = isExplicit || declaredSize != 0 || fields.Any(field => field.Storage.IsPartial) };
+        return new LayoutStorage(description, size, alignment, storages)
+        {
+            IsPartial = isExplicit || declaredSize != 0 || fields.Any(field => field.Storage.IsPartial),
+            IsPacked = fields.Any(field => field.Storage.Alignment > pack || field.Storage.IsPacked),
+        };
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;
