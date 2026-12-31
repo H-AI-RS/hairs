@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices.Marshalling;
 using System.Text.Json.Nodes;
 using Hairs.Cli.Assurance;
 using Microsoft.CodeAnalysis;
@@ -246,6 +247,39 @@ public sealed class Win32ComInterfaceTests
     public void What_Windows_gets_depends_on_who_converts_a_type(string native, string managed, string form, string result,
         string? expected = null, string? actual = null, string? reason = null) =>
         Compare(native, managed, result, expected is null ? null : ".NET hands over a VARIANT here." == reason ? "parameter[0].layout" : "parameter[0]", expected, actual, reason, form);
+
+    // The table that the source generator of the SDK has made is the one that counts. It becomes metadata, and HAIRS has to
+    // read the same from the code.
+    [Fact(Timeout = 600000)]
+    public void The_source_generator_reads_a_signature_like_HAIRS()
+    {
+        var functions = typeof(ISample).Assembly.GetTypes().Where(type => type.Name.EndsWith("InterfaceImplementationVtable", StringComparison.Ordinal))
+            .Select(type => type.GetFields()).Single(fields => fields.Any(field => field.Name.StartsWith("Numbers_", StringComparison.Ordinal)));
+        string[] methods = [.. functions.Skip(3).Select((field, index) =>
+        {
+            string name = field.Name[..field.Name.LastIndexOf('_')];
+            Assert.Equal($"{name}_{index + 3}", field.Name);
+            var method = (typeof(ISample).GetMethod(name) ?? typeof(ISampleBase).GetMethod(name))!;
+            bool isTruth(int parameter) => parameter < method.GetParameters().Length
+                ? method.GetParameters()[parameter].ParameterType is var type && (type == typeof(bool) || type.IsByRef && type.GetElementType() == typeof(bool)) : method.ReturnType == typeof(bool);
+            // The first parameter is the object. HAIRS knows the result as an HRESULT if .NET checks it.
+            var parameters = field.FieldType.GetFunctionPointerParameterTypes().Skip(1).Select((type, parameter) => $"{Written(type, isTruth(parameter))} p{parameter}");
+            string returned = method.MethodImplementationFlags.HasFlag(System.Reflection.MethodImplAttributes.PreserveSig) ? Written(field.FieldType.GetFunctionPointerReturnType(), false) : "HRESULT";
+            return $"{returned} {name}({string.Join(", ", parameters)});";
+        })];
+        Assert.Equal(23, methods.Length);
+        using var stream = typeof(ISample).Assembly.GetManifestResourceStream("GeneratedComSample.cs")!;
+        using var reader = new StreamReader(stream);
+        string native = $"IBase : IUnknown {{ {string.Join(" ", methods[..2])} }} public enum SampleKind {{ }} public enum SampleSmall : ushort {{ }} public struct SamplePoint {{ public double X; public double Y; }} " +
+            $"[Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)] public unsafe interface IWidget : IBase {{ {string.Join(" ", methods[2..])}";
+        Win32PInvoke.Evidence evidence = Check(native, "using System;\n" + reader.ReadToEnd(), form: null, name: "ISample");
+        Assert.True(evidence.Result == "passed", string.Join(Environment.NewLine, evidence.Properties.Where(property => property.Result != "passed").Select(property => property.ToString()).Prepend(evidence.Problem ?? "")));
+        Assert.Equal(methods.Length - 2, evidence.Slots!.Count);
+
+        static string Written(Type type, bool isTruth) => type.IsPointer ? Written(type.GetElementType()!, isTruth) + "*" : isTruth
+            ? type == typeof(int) ? "BOOL" : type == typeof(short) ? "VARIANT_BOOL" : "BOOLEAN"
+            : type.IsFunctionPointer || type == typeof(void) ? "void" + (type.IsFunctionPointer ? "*" : "") : type == typeof(bool) ? "byte" : type == typeof(ComVariant) ? "VARIANT" : type.Namespace == "System" ? "System." + type.Name : type.Name;
+    }
 
     [Theory(Timeout = 600000)]
     [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.BStr)] string a)", "passed")]
@@ -761,17 +795,17 @@ public sealed class Win32ComInterfaceTests
     /// <param name="native">The interface in the metadata, without the last brace.</param>
     /// <param name="managed">The methods of the C# interface, or the whole declaration without a <paramref name="form"/>.</param>
     private static Win32PInvoke.Evidence Check(string native, string managed, string? form = Generated, string bases = "", string types = "", string? platform = null,
-        Dictionary<string, string>? members = null, string metadataType = "Windows.Win32.Com.IWidget", byte[]? metadata = null)
+        Dictionary<string, string>? members = null, string metadataType = "Windows.Win32.Com.IWidget", byte[]? metadata = null, string name = "IWidget")
     {
         metadata ??= MetadataWith(native);
         using var component = new TemporaryComponent();
         component.WriteBytes("Windows.Win32.winmd", metadata);
-        string source = Usings + "namespace Probe;\n" + Types + types + "\n" + (form is null ? managed
+        string source = name != "IWidget" ? managed : Usings + "namespace Probe;\n" + Types + types + "\n" + (form is null ? managed
             : $"[{form}, Guid(\"{Widget}\")]\npublic unsafe {(form.StartsWith(Generated, StringComparison.Ordinal) ? "partial " : "")}interface IWidget{bases} {{ {managed} }}");
         var project = new Win32PInvoke.LayoutProject("Probe.csproj", [("Widget.cs", source, true)]) { ResolveReferences = () => new(null, [], true, new("Release", platform, null)) };
         var reference = new Win32PInvoke.Reference(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata)), metadataType, null, null, null, members);
         using var verifier = new Win32PInvoke(component.Root);
-        return verifier.CheckInterface(project.TreeFor("Widget.cs")!.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().First(type => type.Identifier.ValueText == "IWidget"),
+        return verifier.CheckInterface(project.TreeFor("Widget.cs")!.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().First(type => type.Identifier.ValueText == name),
             reference, project, "missing");
     }
 

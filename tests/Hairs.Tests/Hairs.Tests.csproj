@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsTestProject>true</IsTestProject>
     <OutputType>Exe</OutputType>
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
@@ -27,6 +28,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="GeneratedComSample.cs" LogicalName="GeneratedComSample.cs" />
     <EmbeddedResource Include="../fixtures/pinned-winmd/Native.cs" LogicalName="PinnedWinMd.Native.cs" />
     <EmbeddedResource Include="../fixtures/pinned-winmd/Layouts/Overlapped.cs" LogicalName="PinnedWinMd.Overlapped.cs" />
     <EmbeddedResource Include="../fixtures/pinned-winmd/Layouts/SecurityAttributes.cs" LogicalName="PinnedWinMd.SecurityAttributes.cs" />
