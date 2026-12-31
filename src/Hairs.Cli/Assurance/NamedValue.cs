@@ -32,11 +32,17 @@ internal sealed class NamedValue
 
     internal string Name { get; }
 
+    /// <summary>Every name that the declaration gives, also if HAIRS cannot read what it stands for.</summary>
+    internal IReadOnlyList<string> Names { get; private set; } = [];
+
+    /// <summary>What the names stand for, also if HAIRS cannot read it: <c>enum</c>, <c>Guid</c> or the type of a constant.</summary>
+    internal string? Holds { get; private set; }
+
     /// <summary>The type around the declaration. Its name can complete the one of a constant, as WM does for CLOSE.</summary>
     internal string? Enclosing { get; private set; }
 
-    /// <summary>What the name says about an ID, or the one of the class around it: IID is for an interface, CLSID for a class.</summary>
-    internal bool? IsForInterface => Win32PInvoke.IsForInterface(Name) ?? (Whole is { } whole ? Win32PInvoke.IsForInterface(whole) : null);
+    /// <summary>What the class around an ID says about it, or its own name: IID is for an interface, CLSID for a class.</summary>
+    internal bool? IsForInterface => Win32PInvoke.IsForInterface(Whole ?? Name) ?? Win32PInvoke.IsForInterface(Name);
 
     /// <summary>The name with that of the type around it.</summary>
     internal string? Whole => Enclosing is null ? null : Enclosing + Name;
@@ -63,6 +69,10 @@ internal sealed class NamedValue
     {
         NamedValue value = ReadAlone(node);
         value.Enclosing = (node.Parent as BaseTypeDeclarationSyntax)?.Identifier.ValueText;
+        if (node is EnumDeclarationSyntax type)
+            (value.Names, value.Holds) = (new[] { type.Identifier.ValueText }, "enum");
+        else if (node is FieldDeclarationSyntax { Declaration: { } field })
+            (value.Names, value.Holds) = (field.Variables.Select(variable => variable.Identifier.ValueText).ToArray(), SystemType(field.Type));
         return value;
     }
 

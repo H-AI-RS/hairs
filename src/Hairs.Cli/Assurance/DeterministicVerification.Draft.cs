@@ -10,7 +10,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Hairs.Assurance;
 using Hairs.Language.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Hairs.Cli.Assurance;
 
@@ -82,13 +81,9 @@ internal sealed partial class DeterministicVerification
                     choices.Add((found, string.Join(", ", place.Choices.Take(few)) +
                         (place.Choices.Count > few ? FormattableString.Invariant($" and {place.Choices.Count - few} more") : "")));
                 }
-                else if (value.Problem is { } reason && NamesIn(declaration).Any(name => win32.HasName(source, name, value.Enclosing)))
+                else if (place.Unfit is { } other)
                 {
-                    unfit.Add((found, reason));
-                }
-                else if (place.OtherKind is { } other)
-                {
-                    unfit.Add((found, $"{other} has another kind of value."));
+                    unfit.Add((found, value.Problem ?? $"{other} is of another kind."));
                 }
                 else if (kind != "unreadable")
                 {
@@ -114,13 +109,6 @@ internal sealed partial class DeterministicVerification
             throw new AssuranceInputException(exception.Message);
         }
     }
-
-    private static IEnumerable<string> NamesIn(MemberDeclarationSyntax declaration) => declaration switch
-    {
-        BaseFieldDeclarationSyntax field => field.Declaration.Variables.Select(variable => variable.Identifier.ValueText),
-        BaseTypeDeclarationSyntax type => [type.Identifier.ValueText],
-        _ => [],
-    };
 
     /// <summary>The full path of a catalog, which may not exist yet. The same paths are allowed as for every other input.</summary>
     internal static string CatalogPath(string root, string path)

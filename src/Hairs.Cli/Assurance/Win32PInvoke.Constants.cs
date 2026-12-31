@@ -128,7 +128,7 @@ internal sealed partial class Win32PInvoke
             // A #define has no type, so any integer can hold it.
             bool sameKind = type == value.Type || NamedValue.IsInteger(expected!) && actual is not null && NamedValue.IsInteger(actual);
             properties.Add(new Property("type", sameKind ? "passed" : "incomplete", type, value.Type));
-            isExact = type == value.Type && doubt is null && (Plain(name) == Plain(value.Name) || value.Whole is { } whole && Plain(name) == Plain(whole)) &&
+            isExact = type == value.Type && (Plain(name) == Plain(value.Name) || value.Whole is { } whole && Plain(name) == Plain(whole)) &&
                 Namesake(image, name, expected!, candidates, reference.MetadataType!, everywhere: true) is null;
         }
 

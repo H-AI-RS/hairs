@@ -17,8 +17,9 @@ internal sealed partial class Win32PInvoke
     /// <summary>Where the metadata has the name of a declaration.</summary>
     /// <param name="Reference">The place, as an entry names it. Null if there is none, or if a person has to choose.</param>
     /// <param name="Choices">The places with different values between which a person has to choose.</param>
-    /// <param name="OtherKind">A place that has the name for another kind of value, such as a number instead of text.</param>
-    internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices, string? OtherKind = null);
+    /// <param name="Unfit">A place that has the name, although no entry can use it: it is of another kind, or HAIRS cannot read
+    /// the declaration.</param>
+    internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices, string? Unfit = null);
 
     private static readonly NamedPlace Nowhere = new(null, []);
 
@@ -32,22 +33,20 @@ internal sealed partial class Win32PInvoke
     internal NamedPlace FindPlace(Snapshot metadata, NamedValue value)
     {
         MetadataImage image = Open(metadata);
-        if (value.Problem is not null)
-            return Nowhere;
-        if (value.Members is { } members)
-            return FindEnum(image, metadata, value.Name, [.. members.Select(member => member.Name)]);
+        if (value.Holds == "enum")
+            return FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).ToArray());
 
         // A class can complete the name, as WM does for CLOSE. That name comes first, because the rest can mean something else.
-        string[] names = value.Whole is { } whole ? [whole, value.Name] : [value.Name];
-        foreach (string name in names)
+        Place? unfit = null;
+        foreach (string name in value.Names.SelectMany(name => value.Enclosing is { } enclosing ? [enclosing + name, name] : new[] { name }))
         {
-            Place[] places = [.. PlacesNamed(image, name, value)];
-            if (places.Length != 0)
-                return Choose(metadata, places, value);
+            ILookup<bool, Place> places = PlacesNamed(image, name, value).ToLookup(found => found.Fits, found => found.Place);
+            if (places[true].Any())
+                return Choose(metadata, [.. places[true]], value);
+            unfit ??= places[false].FirstOrDefault();
         }
 
-        return names.SelectMany(name => image.ConstantsByName[Plain(name)]).Select(place => $"{place.Type}.{image.Reader.GetString(place.Field.Name)}")
-            .FirstOrDefault() is { } other ? new(null, [], other) : Nowhere;
+        return unfit is null ? Nowhere : new(null, [], unfit.Name);
     }
 
     private static NamedPlace Choose(Snapshot metadata, Place[] places, NamedValue value)
@@ -70,36 +69,36 @@ internal sealed partial class Win32PInvoke
         return new(new(metadata, chosen.Type, null, null, chosen.Member), []);
     }
 
-    /// <summary>Whether the metadata has a constant, an enum or an ID with the name of a declaration, whatever it is.</summary>
-    internal bool HasName(Snapshot metadata, string name, string? enclosing)
-    {
-        MetadataImage image = Open(metadata);
-        return new[] { enclosing + name, name }.SelectMany(IdNames).Any(plain => image.ConstantsByName.Contains(plain) || image.TypesByName.Contains(plain));
-    }
-
-    private IEnumerable<Place> PlacesNamed(MetadataImage image, string name, NamedValue value)
+    // Every place that has the name, and whether it can be compared with the value. A number is no text, and neither is an ID.
+    // More than that, the search does not know about the value.
+    private IEnumerable<(Place Place, bool Fits)> PlacesNamed(MetadataImage image, string name, NamedValue value)
     {
         MetadataReader reader = image.Reader;
-        bool isId = MeansId(value);
-        bool? forInterface = isId ? value.IsForInterface : null;
+        // Text can be a mistyped ID. Then its name says so.
+        bool isId = value.Holds == "Guid" || IsId(value.Value) ||
+            value.Holds == "string" && (IsForInterface(name) is not null || Plain(name).StartsWith("GUID", StringComparison.Ordinal));
         foreach (string plain in isId ? IdNames(name) : [Plain(name)])
         {
             foreach (var (type, field) in image.ConstantsByName[plain])
             {
+                object? native = ReadValue(reader, field);
+                bool areIds = isId && IsId(native);
+                // Without the word for an ID, a number has another name.
+                if (native is null || !areIds && plain != Plain(name))
+                    continue;
+
                 string member = reader.GetString(field.Name);
-                // A number is no text, and neither is an ID. More than that, the search does not know about the value.
-                if (ReadValue(reader, field) is { } native && value.Value is not null &&
-                    (isId && IsId(native) ? CanMeanTheSame(forInterface, IsForInterface(member))
-                        : native is string == value.Value is string && native is Guid == value.Value is Guid))
-                    yield return new(type, member, native is string text && Guid.TryParse(text, out Guid id) ? id : native, DeclaredType(image, field));
+                yield return (new(type, member, native is string text && Guid.TryParse(text, out Guid id) ? id : native, DeclaredType(image, field)),
+                    value.Value is not null && (areIds ? CanMeanTheSame(value.IsForInterface, IsForInterface(member))
+                        : native is string == value.Value is string && native is Guid == value.Value is Guid));
             }
 
             foreach (string type in isId ? image.TypesByName[plain] : [])
             {
                 foreach (Definition definition in DefinitionsOf(image, type))
                 {
-                    if (definition.Id is { } id && CanMeanTheSame(forInterface, definition.IsInterface))
-                        yield return new(type, null, id, null);
+                    if (definition.Id is { } id)
+                        yield return (new(type, null, id, null), value.Value is not null && CanMeanTheSame(value.IsForInterface, definition.IsInterface));
                 }
             }
         }
@@ -111,14 +110,14 @@ internal sealed partial class Win32PInvoke
 
     private static bool IsId(object? value) => value is Guid || Guid.TryParse(value as string, out _);
 
-    // Text can be a mistyped ID. Then its name says so.
-    private static bool MeansId(NamedValue value) => IsId(value.Value) ||
-        value.Value is string && (value.IsForInterface is not null || Plain(value.Name).StartsWith("GUID", StringComparison.Ordinal));
-
-    private NamedPlace FindEnum(MetadataImage image, Snapshot metadata, string name, string[] members)
+    /// <param name="members">The names of the members, or null if HAIRS cannot read them.</param>
+    private NamedPlace FindEnum(MetadataImage image, Snapshot metadata, string name, string[]? members)
     {
-        var enums = image.TypesByName[Plain(name)].Where(type => DefinitionsOf(image, type).Any(definition => definition.Storage is not null))
-            .Select(type => (Type: type, Found: NameMembers(image, type, members, out var named), Named: named)).ToArray();
+        string[] types = [.. image.TypesByName[Plain(name)].Where(type => DefinitionsOf(image, type).Any(definition => definition.Storage is not null))];
+        if (members is null)
+            return new(null, [], types.FirstOrDefault());
+
+        var enums = types.Select(type => (Type: type, Found: NameMembers(image, type, members, out var named), Named: named)).ToArray();
         // Windows has thousands of enums, so a name can be the same by accident. Then no member has a counterpart.
         if (enums.All(candidate => candidate.Found == 0))
             return FindConstantsOf(image, metadata, name, members);

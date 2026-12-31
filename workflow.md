@@ -518,6 +518,7 @@ imports. Documentation is not needed here.
 | A `static readonly` handle: `nint`, `nuint`, `IntPtr` or `UIntPtr` | The same | Name, value and type |
 | A `static readonly Guid` | The same, or only an interface or class in `metadataType` | Name and value |
 | An enum | Only the enum in `metadataType` | Size, and the name and value of each member |
+| An enum that Windows has only as single constants, such as `WM` | An `Apis` class in `metadataType`, and each member in `members` | The name and value of each member |
 
 - **Values** have to be equal. Another integer type makes no difference, because
   a `#define` in C has no type. The same bytes with another sign are incomplete,
@@ -528,15 +529,19 @@ imports. Documentation is not needed here.
   constants share theirs with another one in the same place. The C# name can
   leave out the start of the Windows name up to an underscore, so `Close` fits
   `WM_CLOSE`. It cannot leave out words such as `NO`, and it must not be the name
-  of a constant with another value anywhere in the metadata. For a GUID, words
-  such as `IID` and `CLSID` do not count. Any other name is incomplete.
+  of a constant with another value anywhere in the metadata. The class around a
+  constant belongs to its name. `VK.DELETE` therefore means `VK_DELETE`, and not
+  `DELETE`, which is an access right. For a GUID, words such as `IID` and `CLSID`
+  can be left out, but the ID of an interface never fits a class. Any other name
+  is incomplete.
 - **Enum members** are found by their names. They can leave out the name of the
   enum and the words that all its Windows members share, so `On` fits
   `ToggleState_On`. Name the others in `members`, for example
   `"members": { "All": "DEVICE_STATEMASK_ALL" }`. As in this case, the Windows name
-  can be a constant beside the enum, in the `Apis` class of its namespace. Members
-  that only Windows has are not reported, and `None = 0` needs no counterpart if
-  Windows has no zero.
+  can be a constant beside the enum, in the `Apis` class of its namespace. A
+  constant anywhere else needs its full name, for example
+  `Windows.Win32.UI.Controls.Apis.WM_MOUSELEAVE`. Members that only Windows has are
+  not reported, and `None = 0` needs no counterpart if Windows has no zero.
 - **Processors** can differ. A few enums have other values on ARM64 than on x64.
   Select one with `--platform`. The metadata describes 64-bit Windows. A few
   constants, such as `MEMORY_ALLOCATION_ALIGNMENT`, have another value on x86, and
@@ -572,20 +577,22 @@ can have the same names. For example, `POLLIN` has another value on Linux.
 The output starts with what needs a decision:
 
 - **Contradictions.** Correct the code. If the name means something else here,
-  remove the entry and add its `subject` to `unrelated`, a list next to `entries`.
-  Then the next draft leaves it out as well.
+  move the entry to `unrelated`, a list next to `entries`. Then the next draft
+  leaves it out as well.
 - **Results that HAIRS cannot judge.** For example, name the missing members of an
   enum in `members`.
 - **Names that Windows has for different values.** Add an entry for the one that is
   meant.
 - **Declarations without an entry, although Windows has the name.** HAIRS cannot
-  read the declaration, or Windows has the name for another kind of value.
+  read the declaration, or Windows has the name for something else, such as text
+  instead of a number.
 - **Names that Windows does not have.** The declaration can still mean a Windows
   constant with another name. Then add an entry by hand.
 
 Then go through the other entries. Their names fit, and in most cases their values
-match as well, so look for constants that only happen to have a name from Windows.
-Nothing counts until you have pinned the file in the policy.
+match as well, so look for constants that only happen to have a name from Windows,
+and at the names in `members`. Nothing counts until you have pinned the file in the
+policy.
 
 Run the command again when there are new constants. It then adds entries to the
 file, takes the metadata from it, and leaves the rest as it is. `--dry-run` only

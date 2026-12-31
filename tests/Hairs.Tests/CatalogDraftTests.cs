@@ -35,10 +35,10 @@ public sealed class CatalogDraftTests
     // One place with a value for each processor is still one place.
     [InlineData("public const int REGISTER_PENDING = 1;", "REGISTER_NAME.REGISTER_PENDING")]
     // A number is no text.
-    [InlineData("public const string WM_CLOSE = \"16\";", "!Windows.Win32.UI.Apis.WM_CLOSE has another kind of value.")]
-    [InlineData("public const int WC_BUTTONW = 1;", "!Windows.Win32.UI.Apis.WC_BUTTONW has another kind of value.")]
-    [InlineData("public const string WC_BUTTONW = null;", "!Windows.Win32.UI.Apis.WC_BUTTONW has another kind of value.")]
-    [InlineData("public const int MFMediaType_Audio = 1;", "!Windows.Win32.UI.Apis.MFMediaType_Audio has another kind of value.")]
+    [InlineData("public const string WM_CLOSE = \"16\";", "!Windows.Win32.UI.Apis.WM_CLOSE is of another kind.")]
+    [InlineData("public const int WC_BUTTONW = 1;", "!Windows.Win32.UI.Apis.WC_BUTTONW is of another kind.")]
+    [InlineData("public const string WC_BUTTONW = null;", "!Windows.Win32.UI.Apis.WC_BUTTONW is of another kind.")]
+    [InlineData("public const int MFMediaType_Audio = 1;", "!Windows.Win32.UI.Apis.MFMediaType_Audio is of another kind.")]
     [InlineData("public const string STR_ID = \"no ID\";", "Apis.STR_ID")]
     [InlineData("public static readonly nint HWND_TOPMOST = -1;", "Apis.HWND_TOPMOST")]
     // The type decides between places with the same value, because only the same type can count.
@@ -65,11 +65,26 @@ public sealed class CatalogDraftTests
     [InlineData("public static readonly Guid IID_IWiaTransferCallback = typeof(Constants).GUID;", "!'typeof(Constants).GUID' is no GUID or handle made of literals.")]
     [InlineData("public static Guid IID_IWiaTransferCallback = new(\"" + Audio + "\");", "!Only constants, enums, and GUIDs or handles made of literals can be compared.")]
     [InlineData("public static readonly Guid Fresh = Guid.NewGuid();", "-")]
+    // Something that HAIRS cannot read is mentioned if Windows has a constant or an ID of the name. A struct is neither.
+    [InlineData("public static nint HWND_TOPMOST = -1;", "!Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("private static nint handle = -1;", "-")]
+    [InlineData("private static Guid handle = Guid.NewGuid();", "-")]
+    [InlineData("public const int Handle = Constants.Base + 1;", null)]
+    [InlineData("public const string IID_IShellItem = Constants.Base + \"1\";", "!The value uses 'Constants.Base'. Only literals, operators and built-in types can be compared.")]
+    [InlineData("public const string ShellItem = Constants.Base + \"1\";", null)]
+    [InlineData("public enum ToggleState : Missing { Off, On }", "!The type 'Missing' is not a built-in one.")]
+    [InlineData("public enum Handle : Missing { Off, On }", null)]
     // The word for an ID can also be the name of the class around it.
     [InlineData("public static class IID { public const string ShellItem = \"" + Audio + "\"; }", "IShellItem")]
     [InlineData("public static class CLSID { public const string ShellItem = \"" + Audio + "\"; }", "ShellItem")]
-    [InlineData("public static class CLSID { public static readonly Guid IShellItem = Guid.Empty; }", null)]
+    [InlineData("public static class CLSID { public static readonly Guid IShellItem = Guid.Empty; }", "!Windows.Win32.UI.IShellItem is of another kind.")]
+    // Without the word for an ID, a number has another name.
+    [InlineData("public static readonly Guid WM_CLOSEId = Guid.Empty;", null)]
+    [InlineData("public static readonly Guid WM_CLOSE = Guid.Empty;", "!Windows.Win32.UI.Apis.WM_CLOSE is of another kind.")]
     [InlineData("public static readonly Guid ShellItem = Guid.Empty;", "ShellItem")]
+    // It counts more than a word at the end of the name.
+    [InlineData("public static class IID { public static readonly Guid IMapMIMEToCLSID = Guid.Empty; }", "IMapMIMEToCLSID")]
+    [InlineData("public const string GUID_ShellItem = \"73647561-0000-0010-8000-00aa00389b7\";", "ShellItem")]
     // Two interfaces fit, with and without the letter that this name leaves out.
     [InlineData("public static readonly Guid IidContextMenu = Guid.Empty;", "?IContextMenu, Mmc.ContextMenu")]
     [InlineData("public static readonly Guid IidIContextMenu = Guid.Empty;", "IContextMenu")]
@@ -79,8 +94,8 @@ public sealed class CatalogDraftTests
     // A class and an interface can share the rest of the name.
     [InlineData("public static readonly Guid ClsidImagingFactory = Guid.Empty;", "Apis.CLSID_ImagingFactory")]
     [InlineData("public static readonly Guid IidImagingFactory = Guid.Empty;", "IImagingFactory")]
-    [InlineData("public static readonly Guid ClsidIWiaTransferCallback = Guid.Empty;", null)]
-    [InlineData("public static readonly Guid IidMMDeviceEnumerator = Guid.Empty;", null)]
+    [InlineData("public static readonly Guid ClsidIWiaTransferCallback = Guid.Empty;", "!Windows.Win32.UI.IWiaTransferCallback is of another kind.")]
+    [InlineData("public static readonly Guid IidMMDeviceEnumerator = Guid.Empty;", "!Windows.Win32.UI.MMDeviceEnumerator is of another kind.")]
     // Enums. The members that the check does not find by itself are named, if only one constant can be meant.
     [InlineData("public enum ToggleState { Off, On }", "ToggleState")]
     [InlineData("public enum DeviceState { Active = 1, All = 15 }", "DEVICE_STATE")]

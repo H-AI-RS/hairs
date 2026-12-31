@@ -95,6 +95,7 @@ public sealed class Win32ConstantTests
                 [Guid(21, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public struct ShellItem { }
                 [Guid(22, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IShellItem { }
                 [Guid(23, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IContextMenu { }
+                [Guid(25, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IMapMIMEToCLSID { }
                 namespace Mmc { [Guid(24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface ContextMenu { } }
                 namespace Controls { public static class Apis { public const uint WM_MOUSELEAVE = 675; } }
                 public enum REGISTER_SET { X64RegisterRax, X64RegisterRbx, X64RegisterCs, X64RegisterSysenterCs, X64RegisterTsc, RegisterReferenceTsc }
@@ -400,6 +401,19 @@ public sealed class Win32ConstantTests
         // The class around the constant always needs a signature.
         Assert.Equal(credit ? 1 : 2, check["rules"]!["J11"]!.GetValue<int>());
         Assert.Equal(result == "failed", check["rules"]!.AsObject().ContainsKey("J12"));
+    }
+
+    // The class around a constant belongs to its name, so WM.CLOSE leaves nothing out.
+    [Theory(Timeout = 600000)]
+    [InlineData("WM", true)]
+    [InlineData("Messages", false)]
+    public void The_class_around_a_constant_can_complete_its_name(string type, bool credit)
+    {
+        using var project = new TemporaryComponent();
+        string source = Constants($"public static class {type}\n    {{\n        {Pending}\n        public const uint CLOSE = 16;\n    }}");
+        Verify(project, source, Entry(project, type + ".CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        string output = project.Run("check", "--root", project.Root, "--release").Output;
+        Assert.Contains("[win32-constant] passed (" + (credit ? "deterministic release evidence)" : "human review path)"), output);
     }
 
     // The metadata describes 64-bit Windows, and a few constants have another value on x86 without saying so.
