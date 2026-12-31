@@ -89,9 +89,12 @@ internal sealed partial class Win32PInvoke
                 .Where(place => AreOfOneKind(place.Value, places[0].Value) && StartOf(place.Member!, name) is > 0 and var start &&
                     !LeavesNegationOut(place.Member![..start]) && CompareValues(places[0].Value, place.Value) != "passed");
 
-    /// <summary>Whether a C# name has all words of a Windows name, as MOD_SHIFT has, or ModShift in C# style.</summary>
-    private static bool IsComplete(MetadataImage image, string name) => HasSeveralWords(name) || name.Any(char.IsLower) &&
-        image.ConstantsByName[Plain(name)].Any(found => HasSeveralWords(image.Reader.GetString(found.Field.Name)));
+    /// <summary>
+    /// Whether a C# name has all words of a Windows name: MOD_SHIFT is copied, and ModShift has the same words in C# style.
+    /// Others only look alike without case and underscores, as Isnormal and IS_NORMAL, or NOT_READY and NotReady.
+    /// </summary>
+    private static bool IsComplete(MetadataImage image, string name) => image.ConstantsByName[Plain(name)].Select(found => image.Reader.GetString(found.Field.Name))
+        .Any(native => HasSeveralWords(native) && (native == name || name.Any(char.IsLower) && Words(native).SequenceEqual(Words(name), StringComparer.OrdinalIgnoreCase)));
 
     // Whether an underscore separates words, and does not only stand at the start, as in _2D.
     private static bool HasSeveralWords(string name) => name.Trim('_').Contains('_');
@@ -260,21 +263,16 @@ internal sealed partial class Win32PInvoke
         (string Member, Place[] Places, Place[] Others) PlacesOf(string member)
         {
             Place[] whole = [.. NumbersNamed(image, name + member)], alone = [.. NumbersNamed(image, member)];
-            if (HasSeveralWords(member))
-            {
-                Place[] exact = [.. whole.Concat(alone).Where(place => HasSeveralWords(place.Member!) && IsSpelled(place.Member!, member, name))];
-                return (member, exact.Length != 0 ? exact : [.. whole, .. alone], []);
-            }
-
+            Place[] exact = [.. whole.Where(place => IsSpelled(place.Member!, member, name))], copied = [.. alone.Where(place => place.Member == member)];
+            if (HasSeveralWords(member) && copied.Length != 0)
+                return (member, [.. exact, .. copied], []);
             if (whole.Length != 0)
             {
-                Place[] exact = [.. whole.Where(place => IsSpelled(place.Member!, member, name))];
-                whole = exact.Length != 0 ? exact : whole;
-                return (member, whole, IsComplete(image, member) ? [.. alone.Where(place => CompareValues(whole[0].Value, place.Value) != "passed")] : []);
+                Place[] places = exact.Length != 0 ? exact : whole;
+                return (member, places, IsComplete(image, member) ? [.. alone.Where(place => CompareValues(places[0].Value, place.Value) != "passed")] : []);
             }
 
-            Place[] word = [.. alone.Where(place => place.Member == member && !member.Any(char.IsLower))];
-            return (member, word, [.. LongerNames(image, member, word)]);
+            return member.Any(char.IsLower) ? (member, [], []) : (member, copied, [.. LongerNames(image, member, copied)]);
         }
     }
 

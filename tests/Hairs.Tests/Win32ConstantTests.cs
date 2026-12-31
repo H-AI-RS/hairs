@@ -104,6 +104,8 @@ public sealed class Win32ConstantTests
                 public enum SAME_TWOS { SAME_ONE = 1, SAME_TWO = 2 }
                 public enum OLD_TOGGLE_STATE { OLD_TOGGLE_STATE_OFF = 5 }
                 public enum NEW_TOGGLE_STATE { NEW_TOGGLE_STATE_OFF, NEW_TOGGLE_STATE_ON }
+                public enum REASON { NotReady = 1, IS_NORMAL = 1 }
+                public enum EVENT { EVENT_NOT_READY = 5, EVENT_ISNORMAL = 0 }
                 public enum LEVEL { Low = 1 }
                 public enum PRF_MONITOR { PRF_NONE = 0, PRF_ALL = 7, PRF_MONITOR_ALL = 3 }
                 public enum LEVEL_FLAGS { LEVEL_LOW = 4 }
@@ -427,6 +429,8 @@ public sealed class Win32ConstantTests
     // One word can be short for a longer name, here for VK_DELETE. HTCAPTION cannot.
     [InlineData("public const uint DELETE = 0x10000;", "DELETE", "FILE_ACCESS_RIGHTS", "DELETE", "passed", false)]
     [InlineData("public const uint HTCAPTION = 2;", "HTCAPTION", "Apis", "HTCAPTION", "passed", true)]
+    [InlineData("public const int Isnormal = 1;", "Isnormal", "REASON", "IS_NORMAL", "passed", false)]
+    [InlineData("public const int IsNormal = 1;", "IsNormal", "REASON", "IS_NORMAL", "passed", true)]
     // A shorter name, and a handle that only the metadata stores as a number.
     [InlineData("public const uint Close = 16;", "Close", "Apis", "WM_CLOSE", "passed", false)]
     [InlineData("public const uint WmClose = 16;", "WmClose", "Apis", "WM_CLOSE", "passed", true)]

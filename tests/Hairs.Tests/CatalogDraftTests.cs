@@ -68,6 +68,12 @@ public sealed class CatalogDraftTests
     [InlineData("public const int WAVE_FORMAT_G726ADPCM = 100;", "WAVE_FORMAT.WAVE_FORMAT_G726ADPCM")]
     [InlineData("public const int WaveFormatG726Adpcm = 100;", "?WAVE_FORMAT.WAVE_FORMAT_G726ADPCM, WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
     [InlineData("public const int Disabled = 1;", "?INPUT_STATE.Disabled, OUTPUT_STATE.Disabled, DEVICE_STATE.DEVICE_STATE_DISABLED")]
+    // A name is complete if it is copied, or if it has the same words in C# style. These only look alike.
+    [InlineData("public const int NOT_READY = 1;", "?REASON.NotReady, EVENT.EVENT_NOT_READY")]
+    [InlineData("public const int NotReady = 1;", "?REASON.NotReady, EVENT.EVENT_NOT_READY")]
+    [InlineData("public const int Isnormal = 1;", "?REASON.IS_NORMAL, EVENT.EVENT_ISNORMAL")]
+    [InlineData("public const int IsNormal = 0;", "REASON.IS_NORMAL")]
+    [InlineData("public const int IS_NORMAL = 0;", "REASON.IS_NORMAL")]
     // The closest names come first. Two words in C# style, as in WmClose, are complete.
     [InlineData("public const int FileNotFound = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
     [InlineData("public const int FileNotFound = 10;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
@@ -159,6 +165,7 @@ public sealed class CatalogDraftTests
     [InlineData("public enum HitTest { Htclient = 1, Htcaption = 3 }", null)]
     [InlineData("public enum HitTest { HTCLIENT = 1, HTCAPTION = 3, XBUTTON1 = 5 }", "Apis {HTCAPTION=HTCAPTION, HTCLIENT=HTCLIENT}")]
     [InlineData("public enum Icons { ICONERROR, ICONQUESTION }", null)]
+    [InlineData("public enum Reasons { NOT_READY, WMCLOSE }", null)]
     [InlineData("public enum Key : uint { MOD_ALT, MOD_SHIFT }", "HOT_KEY_MODIFIERS")]
     // Two places can have all members, also under longer names. Then a person has to choose.
     [InlineData("public enum KEY : uint { MOD_ALT, MOD_SHIFT }", "?HOT_KEY_MODIFIERS, KEYMODIFIERS")]
