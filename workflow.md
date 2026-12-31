@@ -542,8 +542,8 @@ imports. Documentation is not needed here.
 A matching constant counts for a release under the conditions above, unless one of
 these is true:
 
-- Its type is another one than in the metadata. A handle or a pointer is an `nint`
-  there, so a `const int` with its value does not count.
+- Its type differs from the one in the metadata. A handle or a pointer is an
+  `nint` there, so a `const int` with its value does not count.
 - Its name leaves something out.
 - The metadata has it only for some processors, or `--platform` is `x86`.
 - Its file contains `#if`. HAIRS then reads the code of the

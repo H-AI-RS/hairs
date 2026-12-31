@@ -435,6 +435,7 @@ public sealed class Win32ConstantTests
     [InlineData("#if TRACE\n#if !DEBUG", "", "#endif\n#endif", null, "incomplete")]
     [InlineData("#if TRACE", "", "#elif DEBUG\n#endif", null, "passed")]
     [InlineData("", "\n#if DEBUG\n+ 1\n#endif\n", "", null, "incomplete")]
+    [InlineData("", "\n#if FAST\n#if DEBUG\n+ 1\n#endif\n#endif\n", "", null, "passed")]
     [InlineData("", "\n#if DEBUG\n+ 1\n#endif\n", "", "Debug", "failed")]
     [InlineData("", "\n#if DEBUG\n+ 1\n#endif\n", "", "Release", "passed")]
     public void Conditional_code_for_a_configuration_needs_one(string before, string within, string after, string? configuration, string result)
