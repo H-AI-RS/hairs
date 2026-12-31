@@ -419,6 +419,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public double Content; [FieldOffset(16)] public uint Tail; }", "incomplete")]
     // A struct that states its size or its offsets can leave a field out. Any other one may have forgotten it.
     [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; }", "passed", true, "Mine does not name every field of MIXED.")]
+    [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(8)] public long Content; [FieldOffset(16)] public uint Tail; }", "passed", true, "Mine does not name every field of MIXED.")]
     [InlineData("[StructLayout(LayoutKind.Sequential, Size = 24)] public struct Mine { public byte Kind; public long Content; }", "passed", true, "Mine does not name every field of MIXED.")]
     [InlineData("struct Mine { public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(8)] public long Number; }", "passed", true, "Mine does not name every field of MIXED.")]
     [InlineData("struct Mine { public byte Kind; public byte Padding; public long Content; public uint Tail; }", "incomplete")]
