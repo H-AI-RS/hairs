@@ -41,6 +41,7 @@ Use a disposable Broiler.Native checkout. Prepare a review, approve a declaratio
 - Let the reviewer state their own assessment. The human line supports `IP=`, `Security=`, `Resources=`, `CS=` and `CL=`, but finalization writes only the alias and the fingerprint.
 - Accept arguments for the editor. `--editor` takes only a program, so an editor that needs an option to wait, such as `code --wait`, cannot be used directly.
 - Start without a mode. The original plan was one interactive entry point, but `hairs review wizard` without a mode is a usage error.
+- Show what the deterministic checks found next to the declaration, so that the reviewer can concentrate on the rest. The [deterministic verification roadmap](deterministic-verification-roadmap.md#1-make-every-result-count) tracks this.
 
 ## Implementation checklist
 

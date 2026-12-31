@@ -14,7 +14,7 @@ HAIRS is now completely standalone:
 - **Solution:** Owns `Hairs.slnx` at the project root.
 - **Core Library (`Hairs`):** Contains the storage abstraction, review store, coverage engine, assurance state machine, and Roslyn AST scanner.
 - **CLI (`Hairs.Cli`):** Executable as `hairs` via `Hairs.Cli.exe` or `dotnet tool run hairs`.
-- **Zero Host Coupling:** No UI, terminal emulator, or windowing dependencies. Storage is abstracted through `IHairsStorage` with standard `FileSystemHairsStorage`. A few built-in defaults still come from the original host, such as directory names that the coverage inventory skips. The [roadmap](roadmap.md#5-remove-defaults-from-the-original-host) lists them.
+- **Zero Host Coupling:** No UI, terminal emulator, or windowing dependencies. Storage is abstracted through `IHairsStorage` with standard `FileSystemHairsStorage`. A few built-in defaults still come from the original host, such as directory names that the coverage inventory skips. The [roadmap](roadmap.md#6-remove-defaults-from-the-original-host) lists them.
 
 ---
 
@@ -49,10 +49,11 @@ The wizard changes source files on a reviewer's behalf, so it follows these rule
 ## 5. Deterministic Verification Boundaries
 
 Deterministic checks add evidence without widening what automation may decide:
-- A human approves the rules, the reference catalog and the verifier by pinning their fingerprints. A change to any of them switches the credit off.
+- A human approves the rules, the reference catalog and the verifier by pinning their fingerprints. A change to any of them switches all checks off until a human approves it again.
 - Only a literal constant assessed `None` or `Low` for security and IP can satisfy the release gate. Every P/Invoke result still needs a human review.
 - Apart from the installed .NET reference assemblies, the verifier reads only files inside the component root. It does not download anything, run the component's build, or load its assemblies.
 - Whatever it cannot evaluate is reported as incomplete, not as passed.
+- The checks inform the human review but do not overrule it yet: a failed or skipped check does not stop a release if the declaration is signed. The [roadmap](deterministic-verification-roadmap.md#1-make-every-result-count) starts there.
 
 ---
 

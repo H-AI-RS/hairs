@@ -2,7 +2,7 @@
 
 The Windows baseline covers `CloseHandle`, `CreateFileW`, `ReadFile`, `EnumWindows`, `WriteFile`, and the change-notification handle APIs with the pinned Microsoft.Windows.SDK.Win32Metadata package (`71.0.60-preview`) and commit-pinned Microsoft documentation. The `Release` and `net10.0` fixture covers x86, x64, and ARM64. Each platform has 15 pending human-review findings (`J11`). See the [verification workflow](workflow.md#deterministic-verification) for the supported project expressions and current limits.
 
-The items under "Next" were inferred in December 2026 from those limits and from test runs. A maintainer has not confirmed them yet. The overall plan is in the [roadmap](roadmap.md).
+The items under "Next" were inferred in December 2026 from those limits and from test runs. A maintainer has not confirmed them yet. This verifier is one part of [deterministic verification](deterministic-verification-roadmap.md), whose roadmap covers constants, COM interfaces, other sources and what a result is worth. The overall plan is in the [roadmap](roadmap.md).
 
 ## Done
 
@@ -32,11 +32,14 @@ The 15 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_
 
 ### 3. Cover more interop declarations
 
-Declarations in the right column come back as incomplete today and fall back to human review. Pick the next ones by what real components need.
+Declarations in the right column come back as incomplete today and fall back to human review.
 
 | Area | Supported today | Incomplete today |
 |---|---|---|
 | Import | `DllImport` on `static extern` methods | `LibraryImport` |
+| Attribute names | Fully qualified, starting with `global::` | Short names with a `using` directive |
+| Other attributes on the method | None | Any, such as `DefaultDllImportSearchPaths` or `SupportedOSPlatform` |
+| Import options | `EntryPoint`, `CallingConvention`, `SetLastError`, `ExactSpelling`, `PreserveSig = true` | Any other, such as `CharSet` |
 | Parameters | By value | `ref`, `in`, `out` |
 | Strings | `char*`, and input strings as `LPWStr` | ANSI strings, output buffers other than `char*` |
 | Arrays | Input `byte[]` with `SizeParamIndex` | Output arrays, other element types |
@@ -45,12 +48,32 @@ Declarations in the right column come back as incomplete today and fall back to 
 | Windows types | `BOOL`, `HANDLE`, `HWND`, `LPARAM`, `PWSTR` | `WPARAM`, `LRESULT`, `HRESULT`, `HMODULE`, `PSTR` |
 | Structs behind pointers | `SECURITY_ATTRIBUTES`, `OVERLAPPED` | Other structs |
 
-- [ ] Count the declarations in Broiler.Native that come back as incomplete, and start with the most frequent reason.
+**Measured need.** Broiler.Native (commit `837aec7`) has 191 Windows imports, and the pinned metadata knows 190 of them. All 190 come back as incomplete, because 188 use `LibraryImport` and two use short attribute names. To see what is needed after that, the imports were rewritten in a copy to the form that HAIRS reads. 35 of them then passed. The others need one or more of these:
+
+| Needed | Imports |
+|---|---:|
+| `LibraryImport` and short attribute names | 190 |
+| Handle types such as `HDC` and `HGLOBAL`, and `WPARAM` and `LRESULT` | 68 |
+| `ref`, `in` and `out` parameters | 55 |
+| `HRESULT` | 52 |
+| Other structs behind pointers | 47 |
+| A decision on `SetLastError` where the code differs from the metadata | 41 |
+| COM interface pointers | 19 |
+| Pointers to pointers | 18 |
+| `nint` accepted where the metadata has a pointer. This is reported as failed today. | 17 |
+| Enums as parameters | 14 |
+| `int` accepted for `uint`. This is reported as failed today. | 9 |
+
+- [x] Count the imports in Broiler.Native that come back as incomplete, and find the most frequent reason.
+- [ ] Read `LibraryImport` and short attribute names. A `LibraryImport` method has no body until a source generator adds one, so the layout check also has to compile without it. Today one such method makes all layout checks of its project incomplete.
+- [ ] Work through the rest of the table from top to bottom.
 - [ ] Read callbacks, handle releases and struct types from the metadata instead of matching fixed names.
+- [ ] Compare the minimum Windows version and the processor architecture. The metadata gives the first for 11,021 of its 18,364 functions and the second for 224, such as `SetWindowLongPtrW`.
+- [ ] Report imports that do not say where to look for their library. By default, .NET also searches the current directory, where someone could plant another DLL ([CA5392](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca5392)). None of the imports in Broiler.Native sets `DefaultDllImportSearchPaths`.
 
 ### 4. Decide what a passed check is worth
 
-Every P/Invoke result asks for a human review, even when all properties pass. Decide whether a policy may let some of them satisfy `J11`, and which ones. Handle ownership, buffer lifetime and call-site bounds would still need a person.
+Every P/Invoke result asks for a human review, even when all properties pass. Decide whether a policy may let some of them satisfy `J11`, and which ones. Handle ownership, buffer lifetime and call-site bounds would still need a person. This is part of a [wider decision](deterministic-verification-roadmap.md#decisions-to-make).
 
 ## Known limits
 

@@ -32,7 +32,19 @@ A release engineer who also wants to attest the scope and conditions of a releas
 
 ### Deterministic Evidence
 
-A component can also approve a fixed rule once and let HAIRS apply it. Under a [verification policy](workflow.md#deterministic-verification), an exact match with a pinned, human-approved reference counts as release evidence for a literal constant assessed `None` or `Low` for both security and IP. Other checks, such as those on P/Invoke declarations, are reported but do not replace a human review.
+Some facts need no judgement. Whether a file has changed, or whether a constant equals the value in a specification, has one answer, and a machine finds the same answer every time. HAIRS checks these facts itself:
+
+| Fact | Compared with | Effect |
+|---|---|---|
+| A declaration has not changed | The fingerprint in its signature | The signature becomes stale |
+| A file has not changed | The hash in its review record | The review becomes stale |
+| Generated headers, reports and the manifest are current | What `generate` would write | `assurance check` fails |
+| A literal constant is correct | A C# declaration that a person approved | Can satisfy the release gate |
+| A `DllImport` declaration is correct, and so are two of the structs behind it | Pinned Windows metadata and documentation, or a C# declaration that a person approved | Reported only |
+
+The first three are always on. The others need a [verification policy](workflow.md#deterministic-verification), in which a person approves the rules, the reference and the verifier once. Even then, a match counts for a release only for a literal constant assessed `None` or `Low` for both security and IP.
+
+> **Known limits:** A failed comparison with a reference is reported, but it does not stop a release if a person has signed the declaration or if the declaration is exempt. If the policy cannot be applied, all comparisons are skipped, and that does not stop a release either. [What is planned](deterministic-verification-roadmap.md)
 
 ---
 
@@ -98,7 +110,7 @@ Code declarations use 6-character uppercase hexadecimal fingerprints computed by
 - Directives (`#if`, `#else`, `#endif`) and conditional blocks inside a declaration are tracked, including the branch that is not compiled.
 - Acts as a staleness detector: a change to the declaration's tokens produces a different fingerprint and invalidates any prior human signature on that unit.
 
-Six hex characters are 24 bits. That is enough to notice that a unit changed, but it is not a cryptographic commitment: it does not stop someone with commit access who searches for a matching edit.
+Six hex characters are 24 bits. That is enough to notice that a unit changed, but it is not a cryptographic commitment: it does not stop someone with commit access who searches for a matching edit. Finding one takes seconds ([roadmap](deterministic-verification-roadmap.md#3-secure-the-signature)).
 
 ---
 
@@ -167,7 +179,7 @@ The default predicate, `strict`, does not exempt a field, property initializer o
 | `EB; Fingerprint=4A3BFD` | A decision bound to one version of the declaration | `generate` completing the line above, the review wizard after an approval, or a human |
 | `STALE; Previous=EB@4A3BFD` | The code moved after the decision | `generate` |
 
-A reviewer can add their own `IP=`, `Security=`, `Resources=`, `CS=` or `CL=` after the alias to disagree with the machine assessment. An alias starts with a letter, has at most 64 characters, and cannot be a placeholder such as `TODO` or `REVIEWED`.
+A reviewer can add their own `IP=`, `Security=`, `Resources=`, `CS=` or `CL=` after the alias to disagree with the machine assessment. An alias starts with a letter, has at most 64 characters, and cannot be a placeholder such as `TODO` or `REVIEWED`. HAIRS does not check who wrote it, so the repository has to make sure that only the reviewer can commit a signature ([roadmap](deterministic-verification-roadmap.md#3-secure-the-signature)).
 
 ---
 
