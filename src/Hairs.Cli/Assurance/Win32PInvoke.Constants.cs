@@ -59,13 +59,13 @@ internal sealed partial class Win32PInvoke
 
             string? platform = project?.References.Build.Platform;
             int processors = platform?.ToUpperInvariant() switch { "X86" => 1, "X64" => 2, "ARM64" => 4, _ => EveryProcessor };
-            Definition[] candidates = [.. DefinitionsOf(image, reference.MetadataType).Where(definition => (definition.Processors & processors) != 0)];
+            Definition[] candidates = DefinitionsFor(processors, image, reference.MetadataType);
             if (candidates.Length == 0)
                 return Incomplete($"The metadata has no type {reference.MetadataType}{(processors == EveryProcessor ? "" : " for " + platform)}.");
 
             bool isExact = false;
             string? doubt = value.Members is { } members
-                ? CompareMembers(image, value, members, reference, candidates, properties)
+                ? CompareMembers(image, value, members, reference, candidates, processors, properties)
                 : CompareValue(image, value, reference, candidates, properties, out isExact);
             string result = Overall(properties);
             if (result == "incomplete" || properties.Count == 0)
@@ -137,7 +137,7 @@ internal sealed partial class Win32PInvoke
 
     // Adds the storage and every member, and returns what a person has to look at.
     private string? CompareMembers(MetadataImage image, NamedValue declaration, IReadOnlyList<(string Name, object? Value)> members,
-        Reference reference, Definition[] candidates, List<Property> properties)
+        Reference reference, Definition[] candidates, int processors, List<Property> properties)
     {
         string storage = declaration.Type!;
         if (reference.Member is not null)
@@ -173,7 +173,7 @@ internal sealed partial class Win32PInvoke
 
             var (place, definitions) = (reference.MetadataType!, candidates);
             if (named is not null)
-                (place, target, definitions) = PlaceOf(image, place, named, candidates);
+                (place, target, definitions) = PlaceOf(image, place, named, candidates, processors);
             string? problem = Find(reader, definitions, place, target, out object? native)
                 ?? (value is null ? $"The value of {name} uses something outside the enum." : null);
             string result = problem is not null ? "incomplete" : CompareValues(native!, value);
@@ -197,13 +197,15 @@ internal sealed partial class Win32PInvoke
 
     // Where an entry finds a member: in the type that it names, in another one if the name says which, or beside the enum in the
     // class with the constants of its namespace, as DEVICE_STATEMASK_ALL for DEVICE_STATE.
-    private (string Place, string Member, Definition[] Definitions) PlaceOf(MetadataImage image, string type, string named, Definition[] candidates)
+    private (string Place, string Member, Definition[] Definitions) PlaceOf(MetadataImage image, string type, string named,
+        Definition[] candidates, int processors)
     {
         if (named.LastIndexOf('.') is > 0 and var dot)
-            return (named[..dot], named[(dot + 1)..], DefinitionsOf(image, named[..dot]));
+            return (named[..dot], named[(dot + 1)..], DefinitionsFor(processors, image, named[..dot]));
         string beside = type[..(type.LastIndexOf('.') + 1)] + "Apis";
-        return candidates.Any(candidate => candidate.Constants.ContainsKey(named)) || !DefinitionsOf(image, beside).Any(definition => definition.Constants.ContainsKey(named))
-            ? (type, named, candidates) : (beside, named, DefinitionsOf(image, beside));
+        Definition[] others = DefinitionsFor(processors, image, beside);
+        return candidates.Any(candidate => candidate.Constants.ContainsKey(named)) || !others.Any(definition => definition.Constants.ContainsKey(named))
+            ? (type, named, candidates) : (beside, named, others);
     }
 
     /// <summary>Returns why a C# name may mean something else than the Windows constant that the entry names, or null.</summary>
@@ -324,6 +326,9 @@ internal sealed partial class Win32PInvoke
         value = values[0];
         return value is null ? $"The metadata stores {member} in a form that HAIRS cannot read yet." : null;
     }
+
+    private Definition[] DefinitionsFor(int processors, MetadataImage image, string type) =>
+        [.. DefinitionsOf(image, type).Where(definition => (definition.Processors & processors) != 0)];
 
     private Definition[] DefinitionsOf(MetadataImage image, string type)
     {

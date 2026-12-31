@@ -375,6 +375,18 @@ public sealed class Win32ConstantTests
     }
 
     [Theory(Timeout = 600000)]
+    [InlineData(null, "incomplete", "The metadata has several values for REGISTER_PENDING, one for each processor. Select one with --platform.")]
+    [InlineData("x64", "passed", null)]
+    [InlineData("ARM64", "failed", null)]
+    [InlineData("x86", "incomplete", "The metadata type Windows.Win32.UI.REGISTER_NAME has no constant REGISTER_PENDING.")]
+    public void A_member_in_another_type_can_differ_between_processors(string? platform, string result, string? reason)
+    {
+        var evidence = Check("enum Group { Close = 16, Pending = 1 }", "Apis", platform: platform,
+            members: new() { ["Close"] = "WM_CLOSE", ["Pending"] = "Windows.Win32.UI.REGISTER_NAME.REGISTER_PENDING" });
+        Assert.Equal((result, reason), (evidence.Result, evidence.Problem));
+    }
+
+    [Theory(Timeout = 600000)]
     [InlineData("public const uint WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", true)]
     [InlineData("public const int WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", false)]
     // Windows has this name twice, with two values.
