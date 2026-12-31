@@ -126,7 +126,7 @@ internal sealed partial class Win32PInvoke
     }
 
     // Adds the storage and every member, and returns what a person has to look at.
-    private static string? CompareMembers(MetadataImage image, IReadOnlyList<(string Name, object? Value)> members, string storage,
+    private string? CompareMembers(MetadataImage image, IReadOnlyList<(string Name, object? Value)> members, string storage,
         Reference reference, Definition[] candidates, List<Property> properties)
     {
         if (reference.Member is not null)
@@ -160,13 +160,17 @@ internal sealed partial class Win32PInvoke
                 continue;
             }
 
-            string? problem = Find(reader, candidates, reference.MetadataType!, target, out object? native)
+            // Windows has some members beside the enum, as DEVICE_STATEMASK_ALL for DEVICE_STATE. Only an entry can name them.
+            var (place, definitions) = (reference.MetadataType!, candidates);
+            if (named is not null && !candidates.Any(candidate => candidate.Constants.ContainsKey(named)) && Beside(image, place, named) is { } beside)
+                (place, definitions) = beside;
+            string? problem = Find(reader, definitions, place, target, out object? native)
                 ?? (value is null ? $"The value of {name} uses something outside the enum." : null);
             string result = problem is not null ? "incomplete" : CompareValues(native!, value);
             // The members have the storage of their enum, where a sign is only another way to read the same bits.
             if (result == "incomplete" && problem is null && sameSize && NamedValue.IsSameNumber(native, value))
                 result = "passed";
-            if (result == "passed" && named is not null && NameDoubt(image, name, named, native!, candidates, reference.MetadataType!, everywhere: false) is { } other)
+            if (result == "passed" && named is not null && NameDoubt(image, name, named, native!, definitions, place, everywhere: false) is { } other)
                 (result, problem) = ("incomplete", other);
             doubt ??= problem;
             properties.Add(new Property("member." + name, result, native is null ? null : $"{Shown(native)} ({target})", shown));
@@ -179,6 +183,14 @@ internal sealed partial class Win32PInvoke
 
         bool HasZero(Definition candidate) => candidate.Storage is not null && candidate.Constants.Values.Any(constant => IsZero(ReadValue(reader, constant)));
         static bool IsZero(object? value) => value is not null && NamedValue.IsInteger(value) && Whole(value) == 0;
+    }
+
+    // The class with the constants of the same namespace, if it has this one.
+    private (string Place, Definition[] Definitions)? Beside(MetadataImage image, string type, string member)
+    {
+        string place = type[..(type.LastIndexOf('.') + 1)] + "Apis";
+        Definition[] definitions = DefinitionsOf(image, place);
+        return definitions.Any(definition => definition.Constants.ContainsKey(member)) ? (place, definitions) : null;
     }
 
     /// <summary>Returns why a C# name may mean something else than the Windows constant that the entry names, or null.</summary>
@@ -198,11 +210,13 @@ internal sealed partial class Win32PInvoke
             start = fitting is null ? -1 : StartOf(native, fitting);
         }
 
-        if (start < 0 || Words(native[..start]).Any(word => Negations.Contains(word, StringComparer.OrdinalIgnoreCase)))
+        if (start < 0 || LeavesNegationOut(native[..start]) || expected is Guid && !CanMeanTheSame(IsForInterface(managed), IsForInterface(native)))
             return $"The names {managed} and {native} differ. Check that both mean the same.";
         return Namesake(image, fitting!, expected, candidates, type, everywhere) is { } other
             ? $"Windows also has {other}, with another value. Check which one is meant." : null;
     }
+
+    private static bool LeavesNegationOut(string left) => Words(left).Any(word => Negations.Contains(word, StringComparer.OrdinalIgnoreCase));
 
     // Another constant of this name, in any spelling, that has another value. One of another kind cannot be meant.
     private static string? Namesake(MetadataImage image, string name, object expected, Definition[] candidates, string type, bool everywhere)
@@ -390,18 +404,35 @@ internal sealed partial class Win32PInvoke
         }
     }
 
-    // IidIStream and MMDeviceEnumeratorClassId without the word that says what the GUID is for.
+    private static readonly string[] IdWords = ["IID", "CLSID", "GUID", "CLASSID", "INTERFACEID", "ID"];
+
+    // IidIStream, IAudioClientId and MMDeviceEnumeratorClassId without the word that says what the GUID is for. After
+    // IID, a name can also leave out the letter that every interface starts with.
     private static IEnumerable<string> WithoutIdWords(string name)
     {
         string plain = Plain(name);
-        foreach (string word in new[] { "IID", "CLSID", "GUID", "CLASSID", "INTERFACEID" })
+        foreach (string word in IdWords)
         {
-            if (plain.StartsWith(word, StringComparison.Ordinal))
-                yield return plain[word.Length..];
             if (plain.EndsWith(word, StringComparison.Ordinal))
                 yield return plain[..^word.Length];
+            if (!plain.StartsWith(word, StringComparison.Ordinal))
+                continue;
+            yield return plain[word.Length..];
+            if (word is "IID" or "INTERFACEID")
+                yield return "I" + plain[word.Length..];
         }
     }
+
+    // What the name of an ID says about it: IID is for an interface, and CLSID for a class. Null if it does not say.
+    private static bool? IsForInterface(string name)
+    {
+        string plain = Plain(name);
+        return Has("IID") || Has("INTERFACEID") ? true : Has("CLSID") || Has("CLASSID") ? false : null;
+
+        bool Has(string word) => plain.StartsWith(word, StringComparison.Ordinal) || plain.EndsWith(word, StringComparison.Ordinal);
+    }
+
+    private static bool CanMeanTheSame(bool? one, bool? other) => one is null || other is null || one == other;
 
     private static string SharedWords(string[] names)
     {

@@ -19,7 +19,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Hairs.Cli.Assurance;
 
-internal sealed class DeterministicVerification
+internal sealed partial class DeterministicVerification
 {
     internal const string Ruleset = "HAIRS.CSharp.Declaration";
     internal const string RulesetVersion = "1.3.0";
@@ -46,7 +46,10 @@ internal sealed class DeterministicVerification
     /// <summary>One catalog as it was read.</summary>
     internal sealed record Source(string File, string? Reference, string? Version, int Tier, string Fingerprint);
 
-    internal sealed record Catalog(int Schema, string? Reference, string? Version, int Tier, Entry[]? Entries);
+    /// <param name="Metadata">The metadata for all entries that do not name their own.</param>
+    /// <param name="Unrelated">Declarations that only have the name of something in the source. A draft leaves them out.</param>
+    internal sealed record Catalog(int Schema, string? Reference, string? Version, int Tier, Entry[]? Entries,
+        Win32PInvoke.Snapshot? Metadata = null, string[]? Unrelated = null);
 
     internal sealed record Entry(string? File, string? Assembly, string? Subject, string? Scope,
         string? Locator, string? Declaration, Win32PInvoke.Reference? Win32);
@@ -102,7 +105,7 @@ internal sealed class DeterministicVerification
             foreach (Pin pin in pins)
             {
                 byte[] bytes = ReadInput(root, pin.File);
-                Catalog catalog = Read<Catalog>(pin.File!, bytes);
+                Catalog catalog = Complete(Read<Catalog>(pin.File!, bytes));
                 catalogs.Add((pin.File!, catalog));
                 string[] accepted = Pins(bytes);
                 bool pinned = accepted.Contains(pin.Fingerprint);
@@ -116,7 +119,8 @@ internal sealed class DeterministicVerification
                 ?? report.Unapproved(policy, outdated);
             if (report.Problem is null)
             {
-                report.Compare(root, plan, sources, catalogs, build);
+                using var win32 = new Win32PInvoke(root);
+                report.Compare(root, plan, sources, catalogs, build, win32);
                 report.ListWithoutReference(plan, symbols, catalogs.SelectMany(item => item.Catalog.Entries!));
             }
         }
@@ -225,6 +229,13 @@ internal sealed class DeterministicVerification
         return invalid < 0 ? null : FormattableString.Invariant($"Entry {invalid + 1} of {path} is incomplete or has an unknown scope.");
     }
 
+    // A catalog can name its metadata once for all entries.
+    private static Catalog Complete(Catalog catalog) => catalog.Metadata is not { } metadata ? catalog : catalog with
+    {
+        Entries = catalog.Entries?.Select(entry => entry is { Win32: { Metadata: null } win32 }
+            ? entry with { Win32 = win32 with { Metadata = metadata } } : entry).ToArray(),
+    };
+
     // Name each pin that is out of date, with the value a person has to check.
     private string? Unapproved(Policy policy, List<Source> outdated)
     {
@@ -238,10 +249,9 @@ internal sealed class DeterministicVerification
     }
 
     private void Compare(string root, AssurancePlan plan, ComponentSourceSet sources,
-        IReadOnlyList<(string File, Catalog Catalog)> catalogs, Win32PInvoke.BuildSelection build)
+        IReadOnlyList<(string File, Catalog Catalog)> catalogs, Win32PInvoke.BuildSelection build, Win32PInvoke win32)
     {
         var credits = new List<(int Result, AssuranceCorpusUnit Unit)>();
-        using var win32 = new Win32PInvoke(root);
         var files = plan.Files.ToDictionary(file => (file.Source.RelativePath, file.Source.Assembly));
         var sourcesByProject = sources.Files.ToLookup(source => source.Project.RelativePath, StringComparer.Ordinal);
         var projects = sources.Projects.DistinctBy(project => project.RelativePath)
@@ -389,6 +399,15 @@ internal sealed class DeterministicVerification
     private void ListWithoutReference(AssurancePlan plan, IReadOnlyList<string>? symbols, IEnumerable<Entry> entries)
     {
         var listed = entries.Select(entry => (entry.File, entry.Assembly, entry.Subject)).ToHashSet();
+        WithoutReference.AddRange(NamedDeclarations(plan, symbols)
+            .Where(found => found.Kind != "enum" && !listed.Contains((found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name)))
+            .Select(found => new Unreferenced(found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name, found.Kind, found.Unit.DeclarationLine + 1)));
+    }
+
+    /// <summary>The imports, constants and enums of a component, whether a catalog mentions them or not.</summary>
+    private static IEnumerable<(AssurancePlannedFile File, MemberDeclarationSyntax Declaration, AssuranceScannedUnit Unit, string Kind)> NamedDeclarations(
+        AssurancePlan plan, IReadOnlyList<string>? symbols)
+    {
         CSharpParseOptions options = CSharpAssuranceScanner.OptionsFor(symbols ?? CSharpAssuranceScanner.DefaultPreprocessorSymbols);
         foreach (AssurancePlannedFile file in plan.Files.Where(file => file.Indexable))
         {
@@ -396,11 +415,10 @@ internal sealed class DeterministicVerification
             foreach (var (declaration, unit, _) in CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Watched))
             {
                 // A GUID or a handle made of literals is a constant in all but name. Some of them are not exempt.
-                string? listedAs = DeclarationFacts.KindOf(declaration) ?? (declaration is FieldDeclarationSyntax &&
+                string? kind = declaration is EnumDeclarationSyntax ? "enum" : DeclarationFacts.KindOf(declaration) ?? (declaration is FieldDeclarationSyntax &&
                     (unit.Exemption == AssuranceVocabulary.NamedValue || NamedValue.Read(declaration).Problem is null) ? "constant" : null);
-                if (listedAs is { } kind &&
-                    !listed.Contains((file.Source.RelativePath, file.Source.Assembly, unit.Name)))
-                    WithoutReference.Add(new(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1));
+                if (kind is not null)
+                    yield return (file, declaration, unit, kind);
             }
         }
     }

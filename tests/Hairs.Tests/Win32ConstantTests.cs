@@ -23,7 +23,7 @@ public sealed class Win32ConstantTests
     private const string Enumerator = "bcde0395-e52f-467c-8e3d-c4579291692e";
 
     // The shapes that Windows.Win32.winmd has. The image is read as data and never loaded.
-    private static readonly Lazy<byte[]> Metadata = new(() =>
+    internal static readonly Lazy<byte[]> Metadata = new(() =>
     {
         const string sdk = """
             using System;
@@ -48,6 +48,10 @@ public sealed class Win32ConstantTests
                 public static class Apis
                 {
                     public const uint WM_CLOSE = 16;
+                    public const uint WM_QUIT = 18;
+                    public const uint DEVICE_STATEMASK_ALL = 15;
+                    public const int ERROR_BUSY = 170;
+                    [Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public static readonly Guid CLSID_ImagingFactory;
                     public const HRESULT E_ACCESSDENIED = (HRESULT)(-2147024891);
                     public const HANDLE HKEY_CURRENT_USER = (HANDLE)(-2147483647);
                     public const HANDLE HWND_TOPMOST = (HANDLE)(-1);
@@ -71,8 +75,8 @@ public sealed class Win32ConstantTests
                 public enum ToggleState { ToggleState_Off, ToggleState_On, ToggleState_Indeterminate }
                 public enum D3D_FEATURE_LEVEL { D3D_FEATURE_LEVEL_9_1 = 0x9100, D3D_FEATURE_LEVEL_10_0 = 0xA000 }
                 public enum WHV_MAP_GPA_RANGE_FLAGS { WHvMapGpaRangeFlagRead = 1, WHvMapGpaRangeFlagReset = 2 }
-                public enum DEVICE_STATE : uint { DEVICE_STATE_ACTIVE = 1, DEVICE_STATE_DISABLED = 2, DEVICE_STATEMASK_ALL = 15 }
-                public enum EDataFlow { eRender, eCapture }
+                public enum DEVICE_STATE : uint { DEVICE_STATE_ACTIVE = 1, DEVICE_STATE_DISABLED = 2 }
+                public enum EDataFlow { eRender, eCapture, EDataFlow_enum_count }
                 public enum RESULT_CODE { RESULT_NOERROR, RESULT_BUSY }
                 public enum FORCE { FORCE_ALL = -1, FORCE_NONE = 0 }
                 public enum MANY { PLACE }
@@ -80,6 +84,13 @@ public sealed class Win32ConstantTests
                 public enum WAVE_FORMAT { WAVE_FORMAT_G726_ADPCM = 100, WAVE_FORMAT_G726ADPCM = 320 }
                 public enum GENERIC_RIGHTS : uint { GENERIC_READ = 0x80000000 }
                 public enum PROC_THREAD_ATTRIBUTE_NUM : uint { ProcThreadAttributeHandleList = 2 }
+                [Guid(11, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IImagingFactory { }
+                public enum WIN32_ERROR : uint { ERROR_BUSY = 170 }
+                public enum REGISTER_SET { X64RegisterRax, X64RegisterRbx, X64RegisterCs, X64RegisterSysenterCs, X64RegisterTsc, RegisterReferenceTsc }
+                public enum SHARED_NAME { One, Both }
+                namespace Other { public enum SHARED_NAME { Two, Both } }
+                public enum MANY_A { Many = 1 } public enum MANY_B { Many = 2 } public enum MANY_C { Many = 3 }
+                public enum MANY_D { Many = 4 } public enum MANY_E { Many = 5 } public enum MANY_F { Many = 6 }
                 public enum OUTPUT_STATE { Disabled = 1 }
                 public enum INPUT_STATE { Disabled = 2 }
                 public enum FILE_RIGHTS : uint { FILE_GENERIC_READ = 0x00120089, FILE_READ_DATA = 1 }
@@ -282,6 +293,9 @@ public sealed class Win32ConstantTests
     [InlineData("enum Rights : uint { GenericRead = 0x00120089 }", "FILE_RIGHTS", "GenericRead=FILE_GENERIC_READ", "passed", null)]
     [InlineData("enum Information : uint { DACL_SECURITY_INFORMATION = 0x80000000 }", "SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION=PROTECTED_DACL_SECURITY_INFORMATION", "incomplete",
         "Windows also has DACL_SECURITY_INFORMATION in Windows.Win32.UI.SECURITY_INFORMATION, with another value. Check which one is meant.")]
+    // Windows has DEVICE_STATEMASK_ALL beside the enum. Something from another namespace is no member.
+    [InlineData("enum DeviceState { Quit = 18 }", "DEVICE_STATE", "Quit=WM_QUIT", "passed", null)]
+    [InlineData("enum SharedName { Quit = 18 }", "Other.SHARED_NAME", "Quit=WM_QUIT", "incomplete", "The metadata type Windows.Win32.UI.Other.SHARED_NAME has no constant WM_QUIT.")]
     // Constants without an enum in Windows can still form one in C#, if the entry names each of them.
     [InlineData("enum Messages : uint { Close = 16 }", "Apis", "Close=WM_CLOSE", "passed", null)]
     [InlineData("enum Messages : uint { Close = 16, Quit = 18 }", "Apis", "Close=WM_CLOSE", "incomplete", "The metadata has no counterpart for Quit. Name it in members.")]

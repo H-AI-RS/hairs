@@ -1,0 +1,380 @@
+// SPDX-FileCopyrightText: 2026 HAIRS contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using System.Text.Json.Nodes;
+using Hairs.Cli.Assurance;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static Hairs.Tests.DeterministicVerificationTests;
+
+namespace Hairs.Tests;
+
+/// <summary>What <c>draft-catalog</c> writes, what it leaves to a person, and that it never looks at a value to find a place.</summary>
+public sealed class CatalogDraftTests
+{
+    private const string Audio = "73647561-0000-0010-8000-00aa00389b71";
+
+    [Theory(Timeout = 600000)]
+    [InlineData("public const uint WM_CLOSE = 16;", "Apis.WM_CLOSE")]
+    [InlineData("public const uint WmClose = 16;", "Apis.WM_CLOSE")]
+    [InlineData("public const int UiaItemStatusPropertyId = 30026;", "UIA_PROPERTY_ID.UIA_ItemStatusPropertyId")]
+    // The value is wrong, and even that of another constant. The place is still the one with the name.
+    [InlineData("public const uint WM_CLOSE = 17;", "Apis.WM_CLOSE")]
+    [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UIA_PROPERTY_ID.UIA_ItemStatusPropertyId")]
+    [InlineData("public static readonly Guid IidIWiaTransferCallback = new(\"" + Audio + "\");", "IWiaTransferCallback")]
+    // A shorter name says too little, unless the enclosing type completes it.
+    [InlineData("public const uint CLOSE = 16;", null)]
+    [InlineData("public static class WM { public const uint CLOSE = 16; }", "Apis.WM_CLOSE")]
+    // A number is no text.
+    [InlineData("public const string WM_CLOSE = \"16\";", null)]
+    [InlineData("public const int WC_BUTTONW = 1;", null)]
+    [InlineData("public const string WC_BUTTONW = null;", null)]
+    [InlineData("public static readonly nint HWND_TOPMOST = -1;", "Apis.HWND_TOPMOST")]
+    // The type decides between places with the same value, because only the same type can count.
+    [InlineData("public const uint ERROR_BUSY = 170;", "WIN32_ERROR.ERROR_BUSY")]
+    [InlineData("public const int ERROR_BUSY = 170;", "Apis.ERROR_BUSY")]
+    [InlineData("public const long ERROR_BUSY = 0;", "Apis.ERROR_BUSY")]
+    // The exact name decides between two spellings, whatever the value is.
+    [InlineData("public const int WAVE_FORMAT_G726_ADPCM = 320;", "WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
+    [InlineData("public const int WAVE_FORMAT_G726ADPCM = 100;", "WAVE_FORMAT.WAVE_FORMAT_G726ADPCM")]
+    [InlineData("public const int WaveFormatG726Adpcm = 100;", "?WAVE_FORMAT.WAVE_FORMAT_G726ADPCM, WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
+    [InlineData("public const int Disabled = 1;", "?INPUT_STATE.Disabled, OUTPUT_STATE.Disabled")]
+    [InlineData("public const int Many = 1;", "?MANY_A.Many, MANY_B.Many, MANY_C.Many, MANY_D.Many and 2 more")]
+    // IDs of types and constants, with or without the word that says what they are.
+    [InlineData("public static readonly Guid IWiaTransferCallback = Guid.Empty;", "IWiaTransferCallback")]
+    [InlineData("public static readonly Guid IWiaTransferCallbackId = Guid.Empty;", "IWiaTransferCallback")]
+    [InlineData("public static readonly Guid IidWiaTransferCallback = Guid.Empty;", "IWiaTransferCallback")]
+    [InlineData("public const string IID_IWiaTransferCallback = \"" + Audio + "\";", "IWiaTransferCallback")]
+    [InlineData("public const string IID_IWiaTransferCallback = \"text\";", null)]
+    [InlineData("public static readonly Guid MMDeviceEnumeratorClassId = Guid.Empty;", "MMDeviceEnumerator")]
+    [InlineData("public static readonly Guid MFMediaType_Audio = Guid.Empty;", "Apis.MFMediaType_Audio")]
+    [InlineData("public static readonly Guid StrId = Guid.Empty;", "Apis.STR_ID")]
+    // A class and an interface can share the rest of the name.
+    [InlineData("public static readonly Guid ClsidImagingFactory = Guid.Empty;", "Apis.CLSID_ImagingFactory")]
+    [InlineData("public static readonly Guid IidImagingFactory = Guid.Empty;", "IImagingFactory")]
+    [InlineData("public static readonly Guid ClsidIWiaTransferCallback = Guid.Empty;", null)]
+    [InlineData("public static readonly Guid IidMMDeviceEnumerator = Guid.Empty;", null)]
+    // Enums. The members that the check does not find by itself are named, if only one constant can be meant.
+    [InlineData("public enum ToggleState { Off, On }", "ToggleState")]
+    [InlineData("public enum DeviceState { Active = 1, All = 15 }", "DEVICE_STATE")]
+    [InlineData("public enum EDataFlow { Render = 7, Capture = 7 }", "EDataFlow {Capture=eCapture, Render=eRender}")]
+    [InlineData("public enum RegisterSet { Rax, Rbx, Cs, Tsc }", "REGISTER_SET {Cs=X64RegisterCs, Rax=X64RegisterRax, Rbx=X64RegisterRbx, Tsc=X64RegisterTsc}")]
+    [InlineData("public enum RegisterSet { Cs }", "REGISTER_SET")]
+    // The name of an enum can be the same by accident. Its members tell.
+    [InlineData("public enum ToggleState { Red, Green }", null)]
+    [InlineData("public enum ResultCode { Error }", null)]
+    [InlineData("public enum SharedName { One }", "SHARED_NAME")]
+    [InlineData("public enum SharedName { Two }", "Other.SHARED_NAME")]
+    [InlineData("public enum SharedName { Both }", "?Other.SHARED_NAME, SHARED_NAME")]
+    [InlineData("public enum SharedName { Both, Two }", "Other.SHARED_NAME")]
+    // Constants that are an enum only in C#.
+    [InlineData("public enum WM : uint { NONE = 0, CLOSE = 1, QUIT = 2 }", "Apis {CLOSE=WM_CLOSE, QUIT=WM_QUIT}")]
+    [InlineData("public enum Message : uint { WM_CLOSE = 1, WM_QUIT = 2 }", "Apis {WM_CLOSE=WM_CLOSE, WM_QUIT=WM_QUIT}")]
+    [InlineData("public enum WM : uint { CLOSE = 16, MISSING = 2 }", null)]
+    [InlineData("public enum WM : uint { CLOSE = 16 }", null)]
+    // These have no name in Windows, or HAIRS cannot read them.
+    [InlineData("public const int MaxItems = 42;", null)]
+    [InlineData("public const uint WM_CLOSE = Other + 1; private const uint Other = 15;", "!The value uses 'Other'. Only literals, operators and built-in types can be compared.")]
+    [InlineData("public const uint WM_CLOSE = 16, WM_QUIT = 18;", "!Only a field that declares one constant can be compared.")]
+    [InlineData("public const int MaxItems = Other + 1; private const int Other = 41;", null)]
+    public void A_place_is_found_by_the_name(string declaration, string? place)
+    {
+        using var project = new TemporaryComponent();
+        var result = Draft(project, "using System;\n" + Constants(string.Join($";\n    {Pending}\n    ", declaration.Split("; "))), "--dry-run");
+        Assert.Equal((0, ""), (result.Exit, result.Error));
+
+        // With a leading question mark, a person has to choose. With an exclamation mark, HAIRS cannot read the declaration.
+        string name = MemberOf(declaration), first = $"Probe.Constants.{name}";
+        Assert.Equal(place is null, Section(result.Output, "No entry, because Windows does not have the name:").Any(line => line.EndsWith(": " + first, StringComparison.Ordinal)));
+        Assert.Equal(place?.StartsWith('?') == true ? [Full(place[1..])] : [], Section(result.Output, "No entry, because Windows has the name for different values.").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
+        Assert.Equal(place?.StartsWith('!') == true ? [place[1..]] : [], Section(result.Output, "No entry, because HAIRS cannot read the declaration").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
+
+        result = Draft(project, null);
+        JsonNode? entry = File.Exists(project.PathOf("references/windows.json"))
+            ? JsonNode.Parse(project.Read("references/windows.json"))!["entries"]!.AsArray().SingleOrDefault(item => item!["subject"]!.GetValue<string>() == first) : null;
+        Assert.Equal(place is null or ['?' or '!', ..] ? null : Full(place), entry is null ? null : Shown(entry));
+
+        static string Full(string places) => string.Join(", ", places.Split(", ").Select(part => part.Contains('=') && !part.Contains('{') ? part : "Windows.Win32.UI." + part));
+        static string Shown(JsonNode entry)
+        {
+            JsonNode win32 = entry["win32"]!;
+            string found = win32["metadataType"]!.GetValue<string>() + (win32["member"] is { } member ? "." + member.GetValue<string>() : "");
+            Assert.Equal(found, entry["locator"]!.GetValue<string>());
+            Assert.Equal(("Constants.cs", "Probe", "win32-constant"), (entry["file"]!.GetValue<string>(), entry["assembly"]!.GetValue<string>(), entry["scope"]!.GetValue<string>()));
+            return found + (win32["members"] is JsonObject members ? $" {{{string.Join(", ", members.Select(pair => $"{pair.Key}={pair.Value!.GetValue<string>()}"))}}}" : "");
+        }
+    }
+
+    // The name of what the test is about: WM.CLOSE for a constant in a nested class.
+    private static string MemberOf(string declaration)
+    {
+        var nodes = CSharpSyntaxTree.ParseText($"class Constants {{ {declaration} }}").GetRoot().DescendantNodes().OfType<MemberDeclarationSyntax>().Skip(1)
+            .Where(node => node is not EnumMemberDeclarationSyntax).ToArray();
+        return nodes is [ClassDeclarationSyntax type, FieldDeclarationSyntax inner] ? $"{type.Identifier.ValueText}.{inner.Declaration.Variables[0].Identifier.ValueText}"
+            : nodes[0] is FieldDeclarationSyntax field ? string.Join(", ", field.Declaration.Variables.Select(variable => variable.Identifier.ValueText))
+            : ((BaseTypeDeclarationSyntax)nodes[0]).Identifier.ValueText;
+    }
+
+    /// <summary>The lines below a heading of the output, up to the next heading.</summary>
+    private static IEnumerable<string> Section(string output, string heading) =>
+        output.ReplaceLineEndings("\n").Split('\n').SkipWhile(line => !line.StartsWith(heading, StringComparison.Ordinal)).Skip(1).TakeWhile(line => line.StartsWith("  ", StringComparison.Ordinal));
+
+    private const string Sample = "public const uint WM_CLOSE = 16;|public const int UiaItemStatusPropertyId = 30028;|public const int HWND_TOPMOST = -1;|" +
+        "public const int WAVE_FORMAT_G726ADPCM = 100;|public enum DeviceState { Active = 1, All = 15 }|public const int MaxItems = 42;";
+
+    private static string SampleSource => Constants(string.Join($"\n    {Pending}\n    ", Sample.Split('|')));
+
+    [Fact(Timeout = 600000)]
+    public void What_needs_a_decision_comes_first()
+    {
+        using var project = new TemporaryComponent();
+        var result = Draft(project, SampleSource);
+        Assert.Equal((0, ""), (result.Exit, result.Error));
+        string[] lines = result.Output.ReplaceLineEndings("\n").TrimEnd().Split('\n');
+        Assert.Equal("The code contradicts Windows. Correct it. If the name means something else here, move it from the entries to \"unrelated\":", lines[0]);
+        Assert.Matches(@"^  Constants\.cs\(\d+\): Probe\.Constants\.UiaItemStatusPropertyId, compared with Windows\.Win32\.UI\.UIA_PROPERTY_ID\.UIA_ItemStatusPropertyId$", lines[1]);
+        Assert.Equal("    value: failed (expected 30026, found 30028)", lines[2]);
+        Assert.Matches(@"WAVE_FORMAT_G726ADPCM$", lines[3]);
+        Assert.Equal("HAIRS cannot judge these. Complete the entry, or check the declaration yourself:", lines[5]);
+        Assert.Equal("    The metadata has no counterpart for All. Name it in members.", lines[7]);
+        Assert.Equal("No entry, because Windows does not have the name:", lines[9]);
+        Assert.Matches(@"^  Constants\.cs\(\d+\): Probe\.Constants\.MaxItems$", lines[10]);
+        Assert.Equal("Results of the new entries: 2 passed, 2 failed, 1 incomplete, 0 ambiguous", lines[11]);
+        Assert.Equal("Wrote 5 entries to references/windows.json. They count only after a person has gone through them and pinned the file in the policy: " +
+            DeterministicVerification.Fingerprint(project.ReadBytes("references/windows.json")), lines[12]);
+        Assert.Equal(13, lines.Length);
+    }
+
+    // Until a person pins the draft, nothing counts. After that, the check gives what the draft has announced.
+    [Fact(Timeout = 600000)]
+    public void The_check_gives_what_the_draft_announces()
+    {
+        using var project = new TemporaryComponent();
+        Prepare(project, SampleSource);
+        project.Write("hairs.config.json", project.Read("hairs.config.json").Replace("\"schema\": 1,", "\"schema\": 1, \"namedValues\": \"reviewed\","));
+        Assert.Equal(0, project.Run("generate", "--root", project.Root).Exit);
+        Assert.Contains("Results of the new entries: 2 passed, 2 failed, 1 incomplete, 0 ambiguous", Draft(project, null).Output);
+        JsonObject policy = new()
+        {
+            ["schema"] = 1, ["reviewer"] = "Test Reviewer", ["rulesetVersion"] = DeterministicVerification.RulesetVersion, ["verifierFingerprint"] = "",
+            ["references"] = new JsonArray(new JsonObject { ["file"] = "references/windows.json", ["fingerprint"] = "" }),
+        };
+        project.Write("verification.json", policy.ToJsonString());
+        string before = project.Run("check", "--root", project.Root, "--release").Output;
+        Assert.Contains("J12 verification.json cannot be applied", before);
+        Assert.DoesNotContain("[win32-constant]", before);
+
+        JsonNode check = JsonNode.Parse(project.Run("check", "--root", project.Root, "--json", "-").Output)!["deterministicVerification"]!;
+        policy["verifierFingerprint"] = check["verifierFingerprint"]!.GetValue<string>();
+        policy["references"]![0]!["fingerprint"] = DeterministicVerification.Fingerprint(project.ReadBytes("references/windows.json"));
+        project.Write("verification.json", policy.ToJsonString());
+        string after = project.Run("check", "--root", project.Root, "--release").Output;
+        Assert.Contains("  Catalog references/windows.json: " + policy["references"]![0]!["fingerprint"]!.GetValue<string>() + " (Microsoft.Windows.SDK.Win32Metadata 71, tier 2)", after);
+        Assert.Contains("Probe.Constants.WM_CLOSE [win32-constant] passed (deterministic release evidence)", after);
+        Assert.Contains("  Results: 2 passed, 2 failed, 1 incomplete, 0 ambiguous", after);
+        Assert.Contains("  Without a reference: 0 imports and 1 constant", after);
+        Assert.Contains("J12 Probe.Constants.UiaItemStatusPropertyId contradicts its approved reference (Microsoft.Windows.SDK.Win32Metadata 71, " +
+            "Windows.Win32.UI.UIA_PROPERTY_ID.UIA_ItemStatusPropertyId): value is 30028, and the reference says 30026.", after);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_dry_run_writes_nothing()
+    {
+        using var project = new TemporaryComponent();
+        var result = Draft(project, SampleSource, "--dry-run");
+        Assert.Equal((0, ""), (result.Exit, result.Error));
+        Assert.EndsWith("Dry run: nothing was written. 5 entries would be added to references/windows.json.", result.Output.TrimEnd());
+        Assert.False(Directory.Exists(project.PathOf("references")));
+    }
+
+    // Whoever extends a catalog finds the old part unchanged, however it is written.
+    [Theory(Timeout = 600000)]
+    [InlineData("drafted")]
+    [InlineData("by hand")]
+    [InlineData("windows line ends")]
+    [InlineData("byte order mark")]
+    [InlineData("without entries")]
+    public void A_catalog_is_extended_without_changing_it(string kind)
+    {
+        using var project = new TemporaryComponent();
+        Prepare(project, Constants("public const uint WM_CLOSE = 16;"));
+        string pin = "{\"version\":\"71\",\"file\":\"Windows.Win32.winmd\",\"fingerprint\":\"" + DeterministicVerification.Fingerprint(Win32ConstantTests.Metadata.Value) + "\"}";
+        string byHand = """
+            { "entries" : [ { "subject": "Probe.Constants.WM_CLOSE", "file": "Constants.cs", "assembly": "Probe", "locator": "WinUser.h, \"entries\": [",
+                "scope": "win32-constant", "win32": { "member": "WM_CLOSE", "metadataType": "Windows.Win32.UI.Apis", "metadata": PIN } } ],
+              "tier": 2, "version": "71", "reference": "Test specification", "schema": 1 }
+            """.ReplaceLineEndings(kind == "windows line ends" ? "\r\n" : "\n").Replace("PIN", pin);
+        if (kind == "drafted")
+            Assert.Equal(0, Draft(project, null).Exit);
+        else if (kind == "without entries")
+            project.Write("references/windows.json", "{\"schema\":1,\"reference\":\"Test specification\",\"version\":\"71\",\"tier\":2,\"metadata\":" + pin + ",\"entries\":[]}");
+        else
+            project.Write("references/windows.json", byHand, kind == "byte order mark");
+        byte[] before = project.ReadBytes("references/windows.json");
+        int kept = kind == "without entries" ? 0 : 1;
+
+        // Nothing new, so nothing is written. An empty catalog gets the first entry.
+        if (kept == 1)
+        {
+            Assert.Equal("Nothing to add to references/windows.json.", Run(project, "--catalog", "references/windows.json").Output.TrimEnd());
+            Assert.Equal(before, project.ReadBytes("references/windows.json"));
+        }
+
+        Prepare(project, Constants($"public const uint WM_CLOSE = 16;\n    {Pending}\n    public const uint WM_QUIT = 18;\n    {Pending}\n    public const int ERROR_BUSY = 170;"));
+        var result = Run(project, "--catalog", "references/windows.json");
+        Assert.Equal((0, ""), (result.Exit, result.Error));
+        Assert.Contains($"Results of the new entries: {3 - kept} passed, 0 failed, 0 incomplete, 0 ambiguous", result.Output);
+        Assert.Contains($"Wrote {3 - kept} entries to references/windows.json{(kept == 0 ? "." : ", after the 1 that it had.")} They count only after", result.Output);
+
+        byte[] after = project.ReadBytes("references/windows.json");
+        int same = before.AsSpan().CommonPrefixLength(after);
+        Assert.True(after.AsSpan().EndsWith(before.AsSpan(same)), "The old text has changed.");
+        string text = Encoding.UTF8.GetString(after);
+        Assert.Equal(kind == "byte order mark", text.StartsWith('\uFEFF'));
+        Assert.Equal(kind == "windows line ends", text.Contains("\r\n"));
+        Assert.Equal(kind == "windows line ends" ? 0 : text.Count(character => character == '\n'), text.Replace("\r\n", "").Count(character => character == '\n'));
+        JsonArray entries = JsonNode.Parse(text.TrimStart('\uFEFF'))!["entries"]!.AsArray();
+        Assert.Equal(["Probe.Constants.WM_CLOSE", "Probe.Constants.WM_QUIT", "Probe.Constants.ERROR_BUSY"], entries.Select(entry => entry!["subject"]!.GetValue<string>()));
+        Assert.Equal(kind is "drafted" or "without entries", entries[^1]!["win32"]!["metadata"] is null);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void What_another_catalog_mentions_gets_no_second_entry()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants($"public const uint WM_CLOSE = 16;\n    {Pending}\n    public const uint WM_QUIT = 18;"), new
+        {
+            file = "Constants.cs", assembly = "Probe", subject = "Probe.Constants.WM_CLOSE", scope = "literal-constant-declaration", locator = "§1", declaration = "public const uint WM_CLOSE = 16;",
+        });
+        project.WriteBytes("Windows.Win32.winmd", Win32ConstantTests.Metadata.Value);
+        Assert.Equal(0, Run(project, New).Exit);
+        Assert.Equal("Probe.Constants.WM_QUIT", Assert.Single(JsonNode.Parse(project.Read("references/windows.json"))!["entries"]!.AsArray())!["subject"]!.GetValue<string>());
+
+        // The policy can name the new catalog before it exists.
+        File.Delete(project.PathOf("references/windows.json"));
+        project.Write("verification.json", project.Read("verification.json").Replace("\"reference.json\"", "\"references/windows.json\""));
+        Assert.Contains("Wrote 2 entries", Run(project, New).Output);
+    }
+
+    // What a person has set aside does not come back.
+    [Fact(Timeout = 600000)]
+    public void An_unrelated_declaration_is_left_out()
+    {
+        using var project = new TemporaryComponent();
+        Draft(project, SampleSource);
+        JsonObject catalog = JsonNode.Parse(project.Read("references/windows.json"))!.AsObject();
+        JsonArray entries = catalog["entries"]!.AsArray();
+        entries.Remove(entries.Single(entry => entry!["subject"]!.GetValue<string>() == "Probe.Constants.WAVE_FORMAT_G726ADPCM"));
+        project.Write("references/windows.json", catalog.ToJsonString());
+        Assert.Contains("Wrote 1 entry to references/windows.json, after the 4 that it had.", Run(project, "--catalog", "references/windows.json").Output);
+
+        catalog["unrelated"] = new JsonArray("Probe.Constants.WAVE_FORMAT_G726ADPCM");
+        project.Write("references/windows.json", catalog.ToJsonString());
+        Assert.Equal("Nothing to add to references/windows.json.", Run(project, "--catalog", "references/windows.json").Output.TrimEnd().Split('\n')[^1]);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("src", "Probe.Constants.WM_CLOSE", "Probe.More.WM_QUIT")]
+    [InlineData("src/", "Probe.Constants.WM_CLOSE", "Probe.More.WM_QUIT")]
+    [InlineData("src\\Windows", "Probe.More.WM_QUIT")]
+    [InlineData("src/Windows/More.cs", "Probe.More.WM_QUIT")]
+    public void A_path_restricts_the_draft(string path, params string[] subjects)
+    {
+        using var project = new TemporaryComponent();
+        Prepare(project, Constants("public const uint WM_CLOSE = 16;"), "src/Constants.cs");
+        project.Write("src/Windows/More.cs", Constants("public const uint WM_QUIT = 18;").Replace("class Constants", "class More"));
+        project.Write("src2/Other.cs", Constants("public const int ERROR_BUSY = 170;").Replace("class Constants", "class Other"));
+        Assert.Equal(0, Run(project, [.. New, "--path", path]).Exit);
+        Assert.Equal(subjects, JsonNode.Parse(project.Read("references/windows.json"))!["entries"]!.AsArray().Select(entry => entry!["subject"]!.GetValue<string>()));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("--catalog|references/windows.json", "references/windows.json does not exist yet. A new catalog needs --metadata and --metadata-version.")]
+    [InlineData("--catalog|references/windows.json|--metadata|Windows.Win32.winmd", "references/windows.json does not exist yet. A new catalog needs --metadata and --metadata-version.")]
+    [InlineData("--metadata|Windows.Win32.winmd|--metadata-version|71", "draft-catalog needs --catalog <file>")]
+    [InlineData("--catalog|new.json|--metadata|Missing.winmd|--metadata-version|71", "'Missing.winmd' does not exist.")]
+    [InlineData("--catalog|new.json|--metadata|Constants.cs|--metadata-version|71", null)]
+    [InlineData("--catalog|../new.json|--metadata|Windows.Win32.winmd|--metadata-version|71", "'../new.json' cannot be a catalog. Expected a component-relative path with forward slashes and without control characters.")]
+    [InlineData("--catalog|new.json|--metadata|../Windows.Win32.winmd|--metadata-version|71", "'../Windows.Win32.winmd' cannot be read. Expected a component-relative path with forward slashes and without control characters.")]
+    [InlineData("--catalog|hairs.config.json", null)]
+    [InlineData("--catalog|old.json|--metadata|Other.winmd", "old.json pins Windows.Win32.winmd in version 71. Use another file for another source.")]
+    [InlineData("--catalog|old.json|--metadata-version|72", "old.json pins Windows.Win32.winmd in version 71. Use another file for another source.")]
+    [InlineData("--catalog|changed.json", "'Windows.Win32.winmd' differs from what changed.json pins. Its fingerprint is sha256:")]
+    [InlineData("--catalog|format.json", "format.json is not a catalog for a single metadata file. Use another file for the draft.")]
+    [InlineData("--catalog|invalid.json", "Entry 1 of invalid.json is incomplete or has an unknown scope.")]
+    [InlineData("--catalog|old.json|--path|missing", "--path: 'missing' contains no covered file. The path is relative to the root.")]
+    [InlineData("--catalog|old.json|--json|-", "'--json' is not an option of 'assurance draft-catalog'")]
+    public void A_draft_that_cannot_be_written_says_why(string arguments, string? reason)
+    {
+        using var project = new TemporaryComponent();
+        Prepare(project, Constants("public const uint WM_CLOSE = 16;"));
+        string pin = "\"metadata\":{\"file\":\"Windows.Win32.winmd\",\"version\":\"71\",\"fingerprint\":\"" + DeterministicVerification.Fingerprint(Win32ConstantTests.Metadata.Value) + "\"}";
+        string old = "{\"schema\":1,\"reference\":\"Test\",\"version\":\"71\",\"tier\":2," + pin + ",\"entries\":[]}";
+        project.Write("old.json", old);
+        project.Write("changed.json", old.Replace("sha256:", "sha256:0"));
+        project.Write("invalid.json", old.Replace("[]", "[{}]"));
+        project.Write("format.json", "{\"schema\":1,\"reference\":\"Test\",\"version\":\"71\",\"tier\":2,\"entries\":[{\"file\":\"a\",\"assembly\":\"b\",\"subject\":\"c\",\"scope\":\"literal-constant-declaration\",\"locator\":\"d\",\"declaration\":\"e\"}]}");
+        string[] before = [.. Directory.EnumerateFileSystemEntries(project.Root, "*", SearchOption.AllDirectories).Order()];
+        string configuration = project.Read("hairs.config.json");
+
+        var result = Run(project, arguments.Split('|'));
+        Assert.Equal((2, ""), (result.Exit, result.Output));
+        Assert.StartsWith("hairs assurance: " + reason, result.Error);
+        Assert.Equal(before, Directory.EnumerateFileSystemEntries(project.Root, "*", SearchOption.AllDirectories).Order());
+        Assert.Equal((old, configuration), (project.Read("old.json"), project.Read("hairs.config.json")));
+    }
+
+    // A catalog can name the metadata once. An entry can still name its own.
+    [Fact(Timeout = 600000)]
+    public void Entries_use_the_metadata_of_their_catalog()
+    {
+        using var project = new TemporaryComponent();
+        Draft(project, Constants($"public const uint WM_CLOSE = 16;\n    {Pending}\n    public const uint WM_QUIT = 18;"));
+        JsonObject catalog = JsonNode.Parse(project.Read("references/windows.json"))!.AsObject();
+        Assert.All(catalog["entries"]!.AsArray(), entry => Assert.Null(entry!["win32"]!["metadata"]));
+        catalog["entries"]![1]!["win32"]!["metadata"] = new JsonObject { ["file"] = "Missing.winmd", ["version"] = "72", ["fingerprint"] = "sha256:00" };
+        project.Write("references/windows.json", catalog.ToJsonString());
+        JsonObject policy = new()
+        {
+            ["schema"] = 1, ["reviewer"] = "Test Reviewer", ["rulesetVersion"] = DeterministicVerification.RulesetVersion, ["verifierFingerprint"] = "",
+            ["referenceFile"] = "references/windows.json", ["referenceFingerprint"] = DeterministicVerification.Fingerprint(project.ReadBytes("references/windows.json")),
+        };
+        project.Write("verification.json", policy.ToJsonString());
+        policy["verifierFingerprint"] = JsonNode.Parse(project.Run("check", "--root", project.Root, "--json", "-").Output)!["deterministicVerification"]!["verifierFingerprint"]!.GetValue<string>();
+        project.Write("verification.json", policy.ToJsonString());
+
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains("Probe.Constants.WM_CLOSE [win32-constant] passed", output);
+        Assert.Contains("Probe.Constants.WM_QUIT [win32-constant] incomplete", output);
+        Assert.Contains("J12 references/windows.json cannot be applied in full, so 1 of its entries could not be compared. The pinned file 'Missing.winmd' does not exist.", output);
+    }
+
+    private static readonly string[] New = ["--catalog", "references/windows.json", "--metadata", "Windows.Win32.winmd", "--metadata-version", "71"];
+
+    /// <param name="source">The code of the component, or null to leave it as it is.</param>
+    private static (int Exit, string Output, string Error) Draft(TemporaryComponent project, string? source, params string[] options)
+    {
+        if (source is not null)
+            Prepare(project, source);
+        return Run(project, [.. New, .. options]);
+    }
+
+    private static (int Exit, string Output, string Error) Run(TemporaryComponent project, params string[] options) =>
+        project.Run(["draft-catalog", "--root", project.Root, .. options]);
+
+    private static void Prepare(TemporaryComponent project, string source, string file = "Constants.cs")
+    {
+        project.Project("Probe.csproj");
+        project.Write("hairs.config.json", """
+            {
+              "schema": 1,
+              "projects": ["Probe.csproj"],
+              "verificationPolicy": "verification.json",
+              "spdx": {"copyright": ["2026 HAIRS contributors"], "license": "Apache-2.0"}
+            }
+            """);
+        project.Write(file, source);
+        project.WriteBytes("Windows.Win32.winmd", Win32ConstantTests.Metadata.Value);
+    }
+}

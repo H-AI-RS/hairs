@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 HAIRS contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Hairs.Assurance;
+using Hairs.Language.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Hairs.Cli.Assurance;
+
+/// <summary>
+/// Drafts the entries of a catalog for Windows metadata. A draft counts for nothing. A person has to go through it
+/// and to pin it in the policy, as with a catalog that is written by hand.
+/// </summary>
+internal sealed partial class DeterministicVerification
+{
+    /// <summary>The package that contains the metadata of the Windows SDK. Microsoft derives it from the headers.</summary>
+    private const string MetadataPackage = "Microsoft.Windows.SDK.Win32Metadata";
+
+    /// <summary>A catalog with new entries, as it would be written.</summary>
+    /// <param name="Kept">How many entries it had before.</param>
+    /// <param name="Added">How many are new.</param>
+    /// <param name="Comparison">What the new entries would give.</param>
+    /// <param name="Choices">The declarations whose name has different values in Windows, with the places of those.</param>
+    /// <param name="Unreadable">The declarations that HAIRS cannot read, although Windows has their name, and why.</param>
+    /// <param name="Unknown">The declarations whose name Windows does not have.</param>
+    internal sealed record Draft(byte[] Content, int Kept, int Added, DeterministicVerification Comparison,
+        IReadOnlyList<(Unreferenced Declaration, string Places)> Choices,
+        IReadOnlyList<(Unreferenced Declaration, string Problem)> Unreadable, IReadOnlyList<Unreferenced> Unknown);
+
+    /// <param name="path">The catalog, relative to the root. It is extended if it exists.</param>
+    /// <param name="metadata">The file and the version of the metadata. Only a new catalog needs them.</param>
+    /// <param name="policyPath">The policy of the component, if it has one. What its catalogs mention gets no other entry.</param>
+    /// <param name="selects">Whether a source file is part of the draft.</param>
+    internal static Draft DraftCatalog(string root, string path, (string? File, string? Version) metadata, string? policyPath,
+        Func<string, bool> selects, AssurancePlan plan, ComponentSourceSet sources, IReadOnlyList<string>? symbols, Win32PInvoke.BuildSelection build)
+    {
+        const int few = 4;
+        try
+        {
+            byte[]? before = File.Exists(CatalogPath(root, path)) ? ReadInput(root, path) : null;
+            Catalog? existing = before is null ? null : Complete(Read<Catalog>(path, before));
+            Win32PInvoke.Snapshot source = existing is null ? NewSource(root, path, metadata) : SourceOf(root, path, existing, metadata);
+            var listed = (existing?.Entries ?? []).Concat(EntriesOf(root, policyPath, path))
+                .Select(entry => (entry.File, entry.Assembly, entry.Subject)).ToHashSet();
+
+            var added = new List<Entry>();
+            var choices = new List<(Unreferenced, string)>();
+            var unreadable = new List<(Unreferenced, string)>();
+            var unknown = new List<Unreferenced>();
+            using var win32 = new Win32PInvoke(root);
+            foreach (var (file, declaration, unit, kind) in NamedDeclarations(plan, symbols))
+            {
+                var found = new Unreferenced(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1);
+                if (kind == "import" || !selects(found.File) || listed.Contains((found.File, found.Assembly, found.Subject)) ||
+                    existing?.Unrelated?.Contains(found.Subject) == true)
+                    continue;
+
+                NamedValue value = NamedValue.Read(declaration);
+                Win32PInvoke.NamedPlace place = value.Problem is null
+                    ? win32.FindPlace(source, value, (declaration.Parent as BaseTypeDeclarationSyntax)?.Identifier.ValueText) : new(null, []);
+                if (place.Reference is { } reference)
+                {
+                    added.Add(new(found.File, found.Assembly, found.Subject, Win32Constant,
+                        reference.Member is null ? reference.MetadataType : $"{reference.MetadataType}.{reference.Member}", null, reference));
+                }
+                else if (place.Choices.Count != 0)
+                {
+                    choices.Add((found, string.Join(", ", place.Choices.Take(few)) +
+                        (place.Choices.Count > few ? FormattableString.Invariant($" and {place.Choices.Count - few} more") : "")));
+                }
+                else if (value.Problem is { } unreadableBecause && win32.HasName(source, NamesIn(declaration)))
+                {
+                    unreadable.Add((found, unreadableBecause));
+                }
+                else
+                {
+                    unknown.Add(found);
+                }
+            }
+
+            byte[] content = before is null ? NewCatalog(source, added) : Extend(before, existing!, added);
+            Catalog result = Complete(Read<Catalog>(path, content));
+            int kept = existing?.Entries?.Length ?? 0;
+            if (added.Count != 0 && (Unusable(path, result) ?? (result.Entries!.Length == kept + added.Count ? null : $"{path} cannot be extended.")) is { } problem)
+                throw new AssuranceInputException(problem);
+
+            var comparison = new DeterministicVerification(path);
+            comparison.Compare(root, plan, sources, [(path, result with { Entries = [.. added] })], build, win32);
+            return new(content, kept, added.Count, comparison, choices, unreadable, unknown);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException or BadImageFormatException)
+        {
+            throw new AssuranceInputException(exception.Message);
+        }
+    }
+
+    private static IEnumerable<string> NamesIn(MemberDeclarationSyntax declaration) => declaration switch
+    {
+        BaseFieldDeclarationSyntax field => field.Declaration.Variables.Select(variable => variable.Identifier.ValueText),
+        BaseTypeDeclarationSyntax type => [type.Identifier.ValueText],
+        _ => [],
+    };
+
+    /// <summary>The full path of a catalog, which may not exist yet. The same paths are allowed as for every other input.</summary>
+    internal static string CatalogPath(string root, string path)
+    {
+        try
+        {
+            return LocalSnapshot(root, path);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Path.Combine([root, .. path.Split('/')]);
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException)
+        {
+            throw new IOException($"'{path}' cannot be a catalog. {exception.Message}");
+        }
+    }
+
+    private static Win32PInvoke.Snapshot NewSource(string root, string path, (string? File, string? Version) metadata) =>
+        string.IsNullOrWhiteSpace(metadata.File) || string.IsNullOrWhiteSpace(metadata.Version)
+            ? throw new AssuranceInputException($"{path} does not exist yet. A new catalog needs --metadata and --metadata-version.")
+            : new(metadata.File, metadata.Version, Pins(ReadInput(root, metadata.File))[0]);
+
+    // A catalog has one source for all its entries, and what it pins has to be what is there.
+    private static Win32PInvoke.Snapshot SourceOf(string root, string path, Catalog catalog, (string? File, string? Version) metadata)
+    {
+        if (catalog.Entries is { Length: > 0 } && Unusable(path, catalog) is { } problem)
+            throw new AssuranceInputException(problem);
+        var pinned = (catalog.Entries ?? []).Select(entry => entry.Win32?.Metadata).ToHashSet();
+        if (catalog.Metadata is not null)
+            pinned.Add(catalog.Metadata);
+        if (pinned.Count != 1 || pinned.Single() is not { File: { } file } source)
+            throw new AssuranceInputException($"{path} is not a catalog for a single metadata file. Use another file for the draft.");
+        if (metadata.File is { } wanted && wanted != file || metadata.Version is { } version && version != source.Version)
+            throw new AssuranceInputException($"{path} pins {file} in version {source.Version}. Use another file for another source.");
+        string[] fingerprints = Pins(ReadInput(root, file));
+        return fingerprints.Contains(source.Fingerprint) ? source : throw new AssuranceInputException(
+            $"'{file}' differs from what {path} pins. Its fingerprint is {fingerprints[0]}, and the pin is {source.Fingerprint}.");
+    }
+
+    // What the catalogs of the policy mention, whether they are approved or not. The check says what is wrong with them.
+    private static IEnumerable<Entry> EntriesOf(string root, string? policyPath, string except)
+    {
+        if (policyPath is null || !File.Exists(CatalogPath(root, policyPath)))
+            return [];
+
+        Policy policy = Read<Policy>(policyPath, ReadInput(root, policyPath));
+        return [.. (policy.References ?? []).Select(pin => pin?.File).Append(policy.ReferenceFile)
+            .Where(file => !string.IsNullOrWhiteSpace(file) && file != except && File.Exists(CatalogPath(root, file))).Distinct()
+            .SelectMany(file => Read<Catalog>(file!, ReadInput(root, file)).Entries ?? []).OfType<Entry>()];
+    }
+
+    private static byte[] NewCatalog(Win32PInvoke.Snapshot source, IReadOnlyCollection<Entry> entries) => Encoding.UTF8.GetBytes(
+        $$"""
+        {
+          "schema": 1,
+          "reference": {{Quoted(MetadataPackage)}},
+          "version": {{Quoted(source.Version!)}},
+          "tier": 2,
+          "metadata": {{Text(source)}},
+          "entries": [
+        """.ReplaceLineEndings("\n") + string.Concat(entries.Select((entry, index) => (index == 0 ? "\n" : ",\n") + Text(entry, null))) + "\n  ]\n}\n");
+
+    // Adds entries after the last one. Everything else stays as it is, byte for byte.
+    private static byte[] Extend(byte[] before, Catalog catalog, IReadOnlyCollection<Entry> entries)
+    {
+        if (entries.Count == 0)
+            return before;
+
+        int start = before.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0, end = -1;
+        bool isFirst = true;
+        var reader = new Utf8JsonReader(before.AsSpan(start));
+        while (end < 0 && reader.Read())
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 1 || !reader.ValueTextEquals("entries"u8) ||
+                !reader.Read() || reader.TokenType != JsonTokenType.StartArray)
+                continue;
+            end = start + (int)reader.BytesConsumed;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+            {
+                reader.Skip();
+                end = start + (int)reader.BytesConsumed;
+                isFirst = false;
+            }
+        }
+
+        if (end < 0)
+            throw new AssuranceInputException("The catalog has no list of entries.");
+        string text = string.Concat(entries.Select((entry, index) => (isFirst && index == 0 ? "\n" : ",\n") +
+            Text(entry, catalog.Metadata is null ? entry.Win32!.Metadata : null))) + (isFirst ? "\n  " : "");
+        if (before.AsSpan().IndexOf("\r\n"u8) >= 0)
+            text = text.ReplaceLineEndings("\r\n");
+        return [.. before.AsSpan(0, end), .. Encoding.UTF8.GetBytes(text), .. before.AsSpan(end)];
+    }
+
+    // A few lines for each entry, with the name in C# above the one in Windows, so that a person can go through hundreds.
+    private static string Text(Entry entry, Win32PInvoke.Snapshot? metadata)
+    {
+        const int few = 4;
+        Win32PInvoke.Reference place = entry.Win32!;
+        var parts = new List<string>();
+        if (metadata is not null)
+            parts.Add($"\"metadata\": {Text(metadata)}");
+        parts.Add($"\"metadataType\": {Quoted(place.MetadataType!)}");
+        if (place.Member is { } member)
+            parts.Add($"\"member\": {Quoted(member)}");
+        if (place.Members is { } members)
+        {
+            string separator = members.Count > few ? ",\n          " : ", ", around = members.Count > few ? "\n          " : " ";
+            parts.Add($"\"members\": {{{around}{string.Join(separator, members.Select(pair => $"{Quoted(pair.Key)}: {Quoted(pair.Value)}"))}{around.Replace("    ", "  ", StringComparison.Ordinal)}}}");
+        }
+
+        return $"    {{\n      \"file\": {Quoted(entry.File!)}, \"assembly\": {Quoted(entry.Assembly!)},\n      \"subject\": {Quoted(entry.Subject!)},\n" +
+            $"      \"locator\": {Quoted(entry.Locator!)},\n      \"scope\": {Quoted(entry.Scope!)}, \"win32\": {{ {string.Join(", ", parts)} }}\n    }}";
+    }
+
+    private static string Text(Win32PInvoke.Snapshot source) =>
+        $"{{ \"file\": {Quoted(source.File!)}, \"version\": {Quoted(source.Version!)}, \"fingerprint\": {Quoted(source.Fingerprint!)} }}";
+
+    private static string Quoted(string text) => JsonSerializer.Serialize(text, Relaxed);
+
+    private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+}

@@ -447,7 +447,13 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             .Where(constant => constant.Item2.Attributes.HasFlag(FieldAttributes.Static))
             .ToLookup(constant => Plain(Reader.GetString(constant.Item2.Name)), StringComparer.Ordinal);
 
+        /// <summary>The full names of all Windows types, by their simple names in the form of <see cref="Plain"/>.</summary>
+        internal ILookup<string, string> TypesByName => typeNames ??= types.Select(named => named.Key)
+            .Where(name => !name.StartsWith(Annotations + ".", StringComparison.Ordinal))
+            .ToLookup(name => Plain(SimpleName(name)), StringComparer.Ordinal);
+
         private ILookup<string, (string Type, FieldDefinition Field)>? constants;
+        private ILookup<string, string>? typeNames;
 
         internal (MetadataImage Image, TypeDefinition Type)? ResolveLayoutType(EntityHandle handle, int depth = 0)
         {
