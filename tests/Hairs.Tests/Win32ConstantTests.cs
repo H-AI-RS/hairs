@@ -59,6 +59,7 @@ public sealed class Win32ConstantTests
                     public const HANDLE HKEY_CURRENT_USER = (HANDLE)(-2147483647);
                     public const HANDLE HWND_TOPMOST = (HANDLE)(-1);
                     public const string WC_BUTTONW = "Button";
+                    public const string WC_EDITW = "Edit";
                     public const uint FOLDER_PublicDesktop = 7;
                     public const uint NO_ERROR = 0;
                     public const uint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x20002;
@@ -97,7 +98,7 @@ public sealed class Win32ConstantTests
                 [Guid(23, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IContextMenu { }
                 [Guid(25, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IMapMIMEToCLSID { }
                 namespace Mmc { [Guid(24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface ContextMenu { } }
-                namespace Controls { public static class Apis { public const uint WM_MOUSELEAVE = 675; } }
+                namespace Controls { public static class Apis { public const uint WM_MOUSELEAVE = 675; public const uint MCI_OPEN = 1; } }
                 public enum REGISTER_SET { X64RegisterRax, X64RegisterRbx, X64RegisterCs, X64RegisterSysenterCs, X64RegisterTsc, RegisterReferenceTsc }
                 public enum SHARED_NAME { One, Both }
                 namespace Other { public enum SHARED_NAME { Two, Both } }

@@ -116,14 +116,16 @@ public sealed class CatalogDraftTests
     [InlineData("public enum Message : uint { WM_CLOSE = 1, WM_QUIT = 2 }", "Apis {WM_CLOSE=WM_CLOSE, WM_QUIT=WM_QUIT}")]
     // They can be in several places, but most of them have to be there. The exact name decides between two spellings.
     [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MOUSELEAVE = 3 }", "Apis {CLOSE=WM_CLOSE, MOUSELEAVE=Windows.Win32.UI.Controls.Apis.WM_MOUSELEAVE, QUIT=WM_QUIT}")]
-    [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MISSING = 3 }", "Apis {CLOSE=WM_CLOSE, QUIT=WM_QUIT}")]
+    [InlineData("public enum WM : uint { NONE = 0, CLOSE = 1, QUIT = 2, MISSING = 3 }", "Apis {CLOSE=WM_CLOSE, QUIT=WM_QUIT}")]
     [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MISSING = 3, OTHER = 4 }", null)]
+    // MCI_OPEN is also somewhere else, with another value. The other members show which one is meant.
     [InlineData("public enum MCI { OPEN, SETAUDIO, SET_AUDIO }", "Apis {OPEN=MCI_OPEN, SETAUDIO=MCI_SETAUDIO, SET_AUDIO=MCI_SET_AUDIO}")]
     [InlineData("public enum Mci { Open, SetAudio }", "Apis {Open=MCI_OPEN}")]
     [InlineData("public enum VK { DELETE, RETURN }", "VIRTUAL_KEY {DELETE=VK_DELETE, RETURN=VK_RETURN}")]
     [InlineData("public enum Numbers { One, Two, Many }", null)]
     [InlineData("public enum WM : uint { CLOSE = 16, MISSING = 2 }", null)]
     [InlineData("public enum WM : uint { CLOSE = 16 }", null)]
+    [InlineData("public enum WC { BUTTONW, EDITW }", null)]
     // These have no name in Windows, or HAIRS cannot read them.
     [InlineData("public const int MaxItems = 42;", null)]
     [InlineData("public const uint WM_CLOSE = Other + 1; private const uint Other = 15;", "!The value uses 'Other'. Only literals, operators and built-in types can be compared.")]
