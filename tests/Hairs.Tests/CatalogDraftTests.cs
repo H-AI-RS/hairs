@@ -128,7 +128,9 @@ public sealed class CatalogDraftTests
         output.ReplaceLineEndings("\n").Split('\n').SkipWhile(line => !line.StartsWith(heading, StringComparison.Ordinal)).Skip(1).TakeWhile(line => line.StartsWith("  ", StringComparison.Ordinal));
 
     private const string Sample = "public const uint WM_CLOSE = 16;|public const int UiaItemStatusPropertyId = 30028;|public const int HWND_TOPMOST = -1;|" +
-        "public const int WAVE_FORMAT_G726ADPCM = 100;|public enum DeviceState { Active = 1, All = 15 }|public const int MaxItems = 42;";
+        "public const int WAVE_FORMAT_G726ADPCM = 100;|public enum DeviceState { Active = 1, All = 15 }|public const int MaxItems = 42;|" +
+        // An entry for an import also needs facts from the documentation, so it is not drafted.
+        "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\")] internal static extern int CloseHandle(nint handle);";
 
     private static string SampleSource => Constants(string.Join($"\n    {Pending}\n    ", Sample.Split('|')));
 
@@ -180,7 +182,7 @@ public sealed class CatalogDraftTests
         Assert.Contains("  Catalog references/windows.json: " + policy["references"]![0]!["fingerprint"]!.GetValue<string>() + " (Microsoft.Windows.SDK.Win32Metadata 71, tier 2)", after);
         Assert.Contains("Probe.Constants.WM_CLOSE [win32-constant] passed (deterministic release evidence)", after);
         Assert.Contains("  Results: 2 passed, 2 failed, 1 incomplete, 0 ambiguous", after);
-        Assert.Contains("  Without a reference: 0 imports and 1 constant", after);
+        Assert.Contains("  Without a reference: 1 import and 1 constant", after);
         Assert.Contains("J12 Probe.Constants.UiaItemStatusPropertyId contradicts its approved reference (Microsoft.Windows.SDK.Win32Metadata 71, " +
             "Windows.Win32.UI.UIA_PROPERTY_ID.UIA_ItemStatusPropertyId): value is 30028, and the reference says 30026.", after);
     }
@@ -309,6 +311,7 @@ public sealed class CatalogDraftTests
     [InlineData("--catalog|old.json|--metadata-version|72", "old.json pins Windows.Win32.winmd in version 71. Use another file for another source.")]
     [InlineData("--catalog|changed.json", "'Windows.Win32.winmd' differs from what changed.json pins. Its fingerprint is sha256:")]
     [InlineData("--catalog|format.json", "format.json is not a catalog for a single metadata file. Use another file for the draft.")]
+    [InlineData("--catalog|mixed.json", "mixed.json is not a catalog for a single metadata file. Use another file for the draft.")]
     [InlineData("--catalog|invalid.json", "Entry 1 of invalid.json is incomplete or has an unknown scope.")]
     [InlineData("--catalog|old.json|--path|missing", "--path: 'missing' contains no covered file. The path is relative to the root.")]
     [InlineData("--catalog|old.json|--json|-", "'--json' is not an option of 'assurance draft-catalog'")]
@@ -321,6 +324,8 @@ public sealed class CatalogDraftTests
         project.Write("old.json", old);
         project.Write("changed.json", old.Replace("sha256:", "sha256:0"));
         project.Write("invalid.json", old.Replace("[]", "[{}]"));
+        string entry = "{\"file\":\"a\",\"assembly\":\"b\",\"subject\":\"c\",\"scope\":\"win32-constant\",\"locator\":\"d\",\"win32\":{\"metadataType\":\"e\"PIN}}";
+        project.Write("mixed.json", old.Replace("[]", $"[{entry.Replace("PIN", "")},{entry.Replace("PIN", "," + pin.Replace("Windows.Win32.winmd", "Other.winmd"))}]"));
         project.Write("format.json", "{\"schema\":1,\"reference\":\"Test\",\"version\":\"71\",\"tier\":2,\"entries\":[{\"file\":\"a\",\"assembly\":\"b\",\"subject\":\"c\",\"scope\":\"literal-constant-declaration\",\"locator\":\"d\",\"declaration\":\"e\"}]}");
         string[] before = [.. Directory.EnumerateFileSystemEntries(project.Root, "*", SearchOption.AllDirectories).Order()];
         string configuration = project.Read("hairs.config.json");
