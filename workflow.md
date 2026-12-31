@@ -605,7 +605,7 @@ the three methods that every interface has, the first one is `slot[3]`.
   itself, and the result of the C# method is the last parameter in Windows. A method
   that returns anything else than an `HRESULT` needs `PreserveSig`.
 - **The parameters.** Their number has to agree, and each one has to take up the same
-  bytes, as [for imports](#pin-windows-sdk-metadata-and-documentation).
+  bytes. A number can have the other sign, and an `int` can stand for an enum.
 
 | A parameter that is | Passes if | Fails, for example |
 |---|---|---|
@@ -613,7 +613,7 @@ the three methods that every interface has, the first one is `slot[3]`.
 | An object | It has the ID of that interface or of one derived from it | The ID of an unrelated interface |
 | Text | It is of the same kind: `BSTR`, `PWSTR` or `PSTR` | A `BSTR` marked `LPWStr` |
 | A `bool` | Windows has one of the same size | A `BOOL` marked `VariantBool` |
-| A struct | It has the same size, and its fields are at the same places | A struct of another size |
+| A struct | It has the same size, and its fields are at the same places, as [for imports](#pin-windows-sdk-metadata-and-documentation) | A struct of another size |
 
 If Windows reads a value that the C# method declares as `out`, or writes one that it
 does not take over, the result is incomplete, because the metadata is not always
@@ -629,6 +629,8 @@ those of the attribute:
 | `bool` without an attribute | Incomplete | `VARIANT_BOOL`, not `BOOL` |
 | `string` without an attribute | What `StringMarshalling` says | `BSTR` |
 | Slots without a method | Need a method of any name | Can also be left out with `_VtblGap1_3` |
+| A struct that Windows returns | The result, or the first parameter with `out` | Only the first parameter with `out` |
+| An `HRESULT` that is a struct in C# | Needs `[return: MarshalAs(UnmanagedType.Error)]` | Can be the result as it is |
 
 An interface can leave out methods at the end, and the review wizard says how many.
 But if a class in the same project implements such an interface, the result fails,
