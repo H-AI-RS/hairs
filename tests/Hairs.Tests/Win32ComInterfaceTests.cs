@@ -43,6 +43,9 @@ public sealed class Win32ComInterfaceTests
             public struct POINT { public int x; public int y; }
             public struct TOKEN { public long value; }
             public struct SCALE { public float value; }
+            public unsafe struct PROPVARIANT { public ushort vt; public fixed ushort reserved[3]; public void* value; }
+            public unsafe struct MIXED { public byte kind; public UNION content; public uint tail; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public unsafe struct UNION { [System.Runtime.InteropServices.FieldOffset(0)] public long number; [System.Runtime.InteropServices.FieldOffset(0)] public int part; }
             public struct PROPERTYKEY { public Guid fmtid; public uint pid; }
             public unsafe struct VARIANT { public ushort vt; public short reserved; public int more; public void* value; public void* record; }
             public unsafe struct SAFEARRAY { public ushort dimensions; public void* data; }
@@ -60,6 +63,10 @@ public sealed class Win32ComInterfaceTests
             [Guid(6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)] public interface IDerived : IOther { HRESULT More(); }
             [Guid(7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)] public interface IStranger : IUnknown { HRESULT Else(); }
             public interface INoId : IUnknown { HRESULT Quiet(); }
+            [Guid(11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)] public interface ITwin : IUnknown { }
+            [Guid(12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)] public interface IFirst : IUnknown { }
+            [Guid(12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)] public interface ISecond : IUnknown { }
+            namespace Other { [Guid(13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)] public interface ITwin : IUnknown { } }
             [Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface PLACE }
         }
         """;
@@ -91,6 +98,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(uint a)", "passed")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(int a)", "passed")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.U4)] uint a)", "passed")]
+    [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Error)] int a)", "passed")]
+    [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.U2)] uint a)", "incomplete", "parameter[0]", "uint", "uint", "HAIRS cannot tell yet what Windows gets for this uint.")]
+    [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Currency)] uint a)", "incomplete", "parameter[0]", "uint", "uint", "uint is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(ulong a)", "failed", "parameter[0]", "uint", "ulong")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(float a)", "failed", "parameter[0]", "uint", "float")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(IntPtr a)", "failed", "parameter[0]", "uint", "nint")]
@@ -138,6 +148,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M(out uint a)", "incomplete", "parameter[0].direction", "in", "out", "Windows reads here, but C# does not hand over a value.")]
     [InlineData("HRESULT M([In, Out] uint* a)", "[PreserveSig] int M(out uint a)", "incomplete", "parameter[0].direction", "in and out", "out", "Windows reads here, but C# does not hand over a value.")]
     [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] int M(in uint a)", "incomplete", "parameter[0].direction", "out", "in", "Windows writes here, but C# does not take over what it writes.")]
+    [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] int M([In] ref uint a)", "incomplete", "parameter[0].direction", "out", "in")]
+    [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M([Out] ref uint a)", "incomplete", "parameter[0].direction", "in", "out")]
     [InlineData("HRESULT M(uint* a)", "[PreserveSig] int M(in uint a)", "passed")]
     // Arrays
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] uint[] a)", "passed")]
@@ -200,6 +212,10 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M(string a)", Old, "passed")]
     [InlineData("HRESULT M([In] PSTR a)", "[PreserveSig] int M(string a)", Old, "failed", "PSTR", "BSTR")]
     [InlineData("HRESULT M([Out] PWSTR a)", "[PreserveSig] int M(System.Text.StringBuilder a)", Old, "passed")]
+    [InlineData("HRESULT M([Out] PWSTR a)", "[PreserveSig] int M(System.Text.StringBuilder a)", Generated, "incomplete", "PWSTR", "StringBuilder", "HAIRS cannot tell yet what Windows gets for this StringBuilder.")]
+    [InlineData("HRESULT M([In] PWSTR a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPTStr)] string a)", Generated, "passed")]
+    [InlineData("HRESULT M([In] PWSTR a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPTStr)] string a)", Old, "incomplete", "PWSTR", "string", "HAIRS cannot tell yet what Windows gets for this string.")]
+    [InlineData("HRESULT M([In] PROPVARIANT a)", "[PreserveSig] int M(ComVariant a)", Generated, "passed")]
     [InlineData("HRESULT M([In] ushort a)", "[PreserveSig] int M(char a)", Old, "passed")]
     [InlineData("HRESULT M([In] VARIANT a)", "[PreserveSig] int M(object a)", Old, "passed")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(object a)", Old, "incomplete", "POINT", "VARIANT", ".NET hands over a VARIANT here.")]
@@ -319,6 +335,33 @@ public sealed class Win32ComInterfaceTests
         string? expected = null, string? actual = null, string? reason = null) =>
         Compare(native, managed, result, property, expected, actual, reason, types: "public struct Items { public int Count; public Kind Kind; public ushort Letter; public byte Flag; public IntPtr Owner; public IntPtr Callback; }");
 
+    // The compiler knows the fields of a struct, whatever else the project lacks.
+    [Theory(Timeout = 600000)]
+    [InlineData("struct Mine { public byte Kind; public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit)] public struct Part { [FieldOffset(0)] public long Number; [FieldOffset(0)] public int Half; }", "passed")]
+    [InlineData("struct Mine { public byte Kind; public long Content; public uint Tail; public static int Count; public const int Limit = 1; }", "passed")]
+    [InlineData("struct Mine { public byte Kind { get; set; } public long Content { get; set; } public uint Tail { get; set; } }", "passed")]
+    [InlineData("record struct Mine(byte Kind, long Content, uint Tail);", "passed")]
+    [InlineData("struct Mine { public uint Tail; public long Content; public byte Kind; }", "failed")]
+    [InlineData("[StructLayout(LayoutKind.Sequential, Pack = 1)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "failed")]
+    [InlineData("[StructLayout(LayoutKind.Sequential, Size = 32)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "failed")]
+    [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; [FieldOffset(16)] public uint Tail; }", "passed")]
+    [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public double Content; [FieldOffset(16)] public uint Tail; }", "incomplete")]
+    [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; }", "incomplete")]
+    [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(4)] public long Content; [FieldOffset(12)] public uint Tail; }", "failed")]
+    [InlineData("[StructLayout(LayoutKind.Auto)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "incomplete", false)]
+    [InlineData("struct Mine { public byte Kind; public long Content; [MarshalAs(UnmanagedType.U4)] public uint Tail; }", "incomplete", false)]
+    [InlineData("struct Mine { public byte Kind; public long Content; public string Tail; }", "incomplete", false)]
+    [InlineData("struct Mine { public byte Kind; public long Content; public uint Tail; public event Action Changed; }", "incomplete", false)]
+    [InlineData("unsafe struct Mine { public fixed byte Kind[8]; public long Content; public uint Tail; }", "incomplete", false)]
+    [InlineData("struct Mine { public Four Kind; public long Content; public uint Tail; } [System.Runtime.CompilerServices.InlineArray(4)] public struct Four { byte first; }", "incomplete", false)]
+    [InlineData("partial struct Mine { public byte Kind; public long Content; } public partial struct Mine { public uint Tail; }", "incomplete", false)]
+    public void The_layout_of_a_struct_is_read_from_the_code(string declaration, string result, bool isKnown = true)
+    {
+        Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT M([In] MIXED* a);", "[PreserveSig] int M(ref Mine a);", types: declaration.StartsWith('[') ? declaration : "public " + declaration);
+        Win32PInvoke.Property layout = Assert.Single(evidence.Properties, property => property.Name == "slot[3].M.parameter[0].layout");
+        Assert.Equal((result, result, isKnown), (evidence.Result, layout.Result, layout.Actual is not null));
+    }
+
     [Theory(Timeout = 600000)]
     [InlineData("X86", "int", "incomplete")]
     [InlineData("X86", "long", "failed")]
@@ -339,6 +382,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("void First(int a); void Second(in uint a);", "passed", "methods", "3", "2")]
     [InlineData("void First(int a); void Second(in uint a);", "failed", "methods", "3", "2", "Probe.Mine implements the interface, so Windows can call the methods that are missing.",
         "public class Mine : IWidget { public void First(int a) { } public void Second(in uint a) { } }")]
+    [InlineData("void First(int a); void Second(in uint a);", "failed", "methods", "3", "2", "Probe.Outer.Mine implements the interface, so Windows can call the methods that are missing.",
+        "public class Outer { class Mine : IWidget { public void First(int a) { } public void Second(in uint a) { } } }")]
     [InlineData("void First(int a); void Second(in uint a); void Third();", "passed", "methods", "3", "3", null,
         "public class Mine : IWidget { public void First(int a) { } public void Second(in uint a) { } public void Third() { } }")]
     // A name that Windows does not have can be fine, or it only fills the slot. A person can say what it stands for.
@@ -382,9 +427,11 @@ public sealed class Win32ComInterfaceTests
     [InlineData("int GetCount(); void SetCount(int value); void Draw(uint a, uint b); void Draw(int a);", Generated, "failed", "slot[5].Draw.parameterCount", "1", "2")]
     [InlineData("int GetCount(); void SetCount(int value); void Draw(int a); void Draw2(uint a, uint b);", Generated, "incomplete", "slot[6]", "Draw", "Draw2")]
     [InlineData("int GetCount(); void Draw(int a); void Draw(uint a, uint b);", Generated, "failed", "slot[4]", "put_Count", "Draw")]
+    [InlineData("int GetCount(); void SetCount(int value); void Draw(int a); void Draw(uint a, uint b); void SetOwner(IntPtr a);", Generated, "passed")]
+    [InlineData("int GetCount(); void SetCount(int value); void Draw(int a); void Draw(uint a, uint b); void GetOwner(IntPtr a);", Generated, "incomplete", "slot[7]", "putref_Owner", "GetOwner")]
     public void Accessors_and_overloads_are_methods_like_any_other(string managed, string form, string result, string? property = null, string? expected = null, string? actual = null)
     {
-        Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT get_Count([Out] int* a); HRESULT put_Count([In] int a); HRESULT Draw([In] int a); HRESULT Draw([In] uint a, [In] uint b);", managed, form);
+        Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT get_Count([Out] int* a); HRESULT put_Count([In] int a); HRESULT Draw([In] int a); HRESULT Draw([In] uint a, [In] uint b); HRESULT putref_Owner([In] IUnknown a);", managed, form);
         Assert.Equal(result, evidence.Result);
         if (property is not null)
             AssertProperty(evidence, property, expected, actual, null, result);
@@ -624,6 +671,28 @@ public sealed class Win32ComInterfaceTests
         Assert.Equal(("win32-com-interface", place, "{\"metadataType\":\"" + place + "\"}"),
             (entry["scope"]!.GetValue<string>(), entry["locator"]!.GetValue<string>(), entry["win32"]!.ToJsonString()));
         Assert.Contains($"Results of the new entries: {(result == "passed" ? 1 : 0)} passed, {(result == "failed" ? 1 : 0)} failed, 0 incomplete, 0 ambiguous", draft.Output);
+    }
+
+    // Windows uses a few names and a few IDs twice.
+    [Theory(Timeout = 600000)]
+    [InlineData("ITwin", "0000000b-0000-0000-0000-000000000000", "Windows.Win32.Com.ITwin")]
+    [InlineData("ITwin", "0000000d-0000-0000-0000-000000000000", "Windows.Win32.Com.Other.ITwin")]
+    [InlineData("ITwin", "00000099-0000-0000-0000-000000000000", "?Windows.Win32.Com.ITwin, Windows.Win32.Com.Other.ITwin")]
+    [InlineData("ISecond", "0000000c-0000-0000-0000-000000000000", "Windows.Win32.Com.ISecond")]
+    [InlineData("IOwnName", "0000000c-0000-0000-0000-000000000000", "?Windows.Win32.Com.IFirst, Windows.Win32.Com.ISecond")]
+    // The name of something else does not count, and neither does an ID that HAIRS cannot read.
+    [InlineData("POINT", "00000005-0000-0000-0000-000000000000", "Windows.Win32.Com.IOther")]
+    [InlineData("IOther", null, "Windows.Win32.Com.IOther")]
+    [InlineData("IOwnName", null, null)]
+    public void A_draft_leaves_a_choice_to_a_person(string name, string? id, string? place)
+    {
+        byte[] metadata = MetadataWith(Notify);
+        using var component = new TemporaryComponent();
+        component.WriteBytes("Windows.Win32.winmd", metadata);
+        var declaration = CSharpSyntaxTree.ParseText($"[ComImport, Guid({(id is null ? "Id" : $"\"{id}\"")})] interface {name} {{ }}").GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single();
+        using var verifier = new Win32PInvoke(component.Root);
+        Win32PInvoke.NamedPlace found = verifier.FindInterface(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata)), declaration);
+        Assert.Equal(place, found.Choices.Count == 0 ? found.Reference?.MetadataType : "?" + string.Join(", ", found.Choices));
     }
 
     // The same check on the real metadata, with the error that a trial run found in Broiler.Native.

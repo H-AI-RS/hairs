@@ -136,6 +136,9 @@ public sealed class Win32PInvokeTests
     [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]")]
     [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public int Inherit;", "public bool Inherit;")]
     [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public unsafe struct SecurityAttributes", "public unsafe struct DifferentType")]
+    // .NET converts an object, so it is no pointer in the struct. An enum is a number.
+    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public void* Descriptor;", "public IThing Descriptor; public interface IThing { }")]
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public int Inherit;", "public Choice Inherit; public enum Choice { No, Yes }")]
     [InlineData("ReadFile", "passed", null, null, null)]
     [InlineData("ReadFile", "failed", "signature.parameter[3]", "uint* read", "ulong* read")]
     [InlineData("ReadFile", "incomplete", "marshalling.parameter[4]", "void* overlapped", "out nint overlapped")]

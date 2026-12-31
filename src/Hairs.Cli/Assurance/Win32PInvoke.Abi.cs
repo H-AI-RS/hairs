@@ -322,11 +322,9 @@ internal sealed partial class Win32PInvoke
 
     private static string CodeOf(Abi abi) => abi is AbiNumber number ? number.Code : "uintptr";
 
-    private static bool IsTruth(string name) => name is "BOOL" or "VARIANT_BOOL" or "BOOLEAN";
-
     // The bytes agree. But .NET throws an exception for an HRESULT, and of a bool it keeps only whether it is zero.
     private static Comparison CompareMeaning(AbiNumber native, AbiNumber managed) =>
-        !managed.IsConverted || native.Name == managed.Name || IsTruth(native.Name) && IsTruth(managed.Name) ? Same
+        !managed.IsConverted || native.Name == managed.Name ? Same
         : Undecided(managed.Name == "HRESULT" ? $"Without PreserveSig, .NET takes the result for an HRESULT, but Windows returns {native.Name}."
             : $"Windows has {native.Name} here, and a bool says only whether it is zero.");
 
