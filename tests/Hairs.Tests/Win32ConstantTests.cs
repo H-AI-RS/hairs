@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 HAIRS contributors
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -36,7 +39,8 @@ public sealed class Win32ConstantTests
             namespace Windows.Win32.Foundation
             {
                 public enum HRESULT { }
-                public enum HANDLE { }
+                public enum HANDLE : long { }
+                public enum DEVPROP_BOOLEAN : byte { }
                 public struct PROPERTYKEY { }
             }
             namespace Windows.Win32.UI
@@ -49,6 +53,12 @@ public sealed class Win32ConstantTests
                     public const HANDLE HWND_TOPMOST = (HANDLE)(-1);
                     public const string WC_BUTTONW = "Button";
                     public const uint FOLDER_PublicDesktop = 7;
+                    public const uint NO_ERROR = 0;
+                    public const uint VENDOR_TAG = 5;
+                    public const string TAG = "tag";
+                    public const DEVPROP_BOOLEAN DEVPROP_TRUE = (DEVPROP_BOOLEAN)255;
+                    public const string STR_ID = "{73647561-0000-0010-8000-00AA00389B71}";
+                    public const string PROC_NAME = "LsaApLogonUser\0";
                     public const double RATIO = 1.414213562;
                     public const float SCALE = 0.5f;
                     [Constant("{1, 2, 3}, 4")] public static readonly PROPERTYKEY PKEY_Name;
@@ -65,6 +75,10 @@ public sealed class Win32ConstantTests
                 public enum RESULT_CODE { RESULT_NOERROR, RESULT_BUSY }
                 public enum FORCE { FORCE_ALL = -1, FORCE_NONE = 0 }
                 public enum MANY { LIST }
+                public enum SECURITY_INFORMATION : uint { DACL_SECURITY_INFORMATION = 4, PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000 }
+                public enum WAVE_FORMAT { WAVE_FORMAT_G726_ADPCM = 100, WAVE_FORMAT_G726ADPCM = 320 }
+                public enum GENERIC_RIGHTS : uint { GENERIC_READ = 0x80000000 }
+                public enum FILE_RIGHTS : uint { FILE_GENERIC_READ = 0x00120089, FILE_READ_DATA = 1 }
                 public enum IF_ACCESS { IF_ACCESS_POINT_TO_POINT = 3, IF_ACCESS_POINTTOPOINT = 3, IF_ACCESS_IN_PUTS = 1, IF_ACCESS_INPUTS = 2 }
                 [SupportedArchitecture(Architecture.X64)] public enum REGISTER_NAME { REGISTER_RAX = 0, REGISTER_PENDING = 1 }
                 [SupportedArchitecture(Architecture.Arm64)] public enum REGISTER_NAMF { REGISTER_X0 = 0x20000, REGISTER_PENDING = 7 }
@@ -81,6 +95,29 @@ public sealed class Win32ConstantTests
         byte[] image = buffer.ToArray();
         int second = image.AsSpan().IndexOf("REGISTER_NAMF\0"u8);
         "REGISTER_NAME"u8.CopyTo(image.AsSpan(second));
+
+        // It also has no constant of a struct type. HANDLE becomes a struct with a field of the size of a pointer.
+        using var pe = new PEReader(new MemoryStream(buffer.ToArray()));
+        MetadataReader reader = pe.GetMetadataReader();
+        TypeDefinitionHandle handle = reader.TypeDefinitions.Single(type => reader.GetString(reader.GetTypeDefinition(type).Name) == "HANDLE");
+        TypeReferenceHandle valueType = reader.TypeReferences.Single(type => reader.GetString(reader.GetTypeReference(type).Name) == "ValueType");
+        FieldDefinition field = reader.GetFieldDefinition(reader.GetTypeDefinition(handle).GetFields().First());
+        int metadata = pe.PEHeaders.MetadataStartOffset;
+        int row = metadata + reader.GetTableMetadataOffset(TableIndex.TypeDef) + (MetadataTokens.GetRowNumber(handle) - 1) * reader.GetTableRowSize(TableIndex.TypeDef);
+        // Flags, two names, and then the base type, whose two lowest bits say that it is a reference.
+        int extends = row + 4 + 2 * (reader.GetHeapSize(HeapIndex.String) > ushort.MaxValue ? 4 : 2);
+        BitConverter.GetBytes((ushort)(MetadataTokens.GetRowNumber(valueType) << 2 | 1)).CopyTo(image, extends);
+        image[metadata + reader.GetHeapMetadataOffset(HeapIndex.Blob) + MetadataTokens.GetHeapOffset(field.Signature) + 2] = (byte)SignatureTypeCode.IntPtr;
+
+        // Its constants are stored in four bytes, whatever the size of a pointer. Only they have eight here.
+        foreach (FieldDefinitionHandle constant in reader.FieldDefinitions)
+        {
+            ConstantHandle value = reader.GetFieldDefinition(constant).GetDefaultValue();
+            if (!value.IsNil && reader.GetConstant(value).TypeCode == ConstantTypeCode.Int64)
+                image[metadata + reader.GetTableMetadataOffset(TableIndex.Constant) + (MetadataTokens.GetRowNumber(value) - 1) * reader.GetTableRowSize(TableIndex.Constant)] =
+                    (byte)ConstantTypeCode.Int32;
+        }
+
         return image;
     });
 
@@ -95,6 +132,15 @@ public sealed class Win32ConstantTests
     [InlineData("public const uint E_ACCESSDENIED = 0x80070005;", "Apis", "E_ACCESSDENIED", "incomplete", "value", "-2147024891", "2147942405")]
     [InlineData("public const string WC_BUTTONW = \"Button\";", "Apis", "WC_BUTTONW", "passed", "value", "\"Button\"", "\"Button\"")]
     [InlineData("public const string WC_BUTTONW = \"Static\";", "Apis", "WC_BUTTONW", "failed", "value", "\"Button\"", "\"Static\"")]
+    [InlineData("public const string WC_BUTTONW = \"BUTTON\";", "Apis", "WC_BUTTONW", "incomplete", "value", "\"Button\"", "\"BUTTON\"")]
+    [InlineData("public const string PROC_NAME = \"LsaApLogonUser\";", "Apis", "PROC_NAME", "incomplete", "value", "\"LsaApLogonUser\\0\"", "\"LsaApLogonUser\"")]
+    [InlineData("public const string WC_BUTTONW = \"Buttons\";", "Apis", "WC_BUTTONW", "failed", "value", "\"Button\"", "\"Buttons\"")]
+    // Some functions need the braces, so another way to write the same ID is not certain.
+    [InlineData("public const string STR_ID = \"{73647561-0000-0010-8000-00AA00389B71}\";", "Apis", "STR_ID", "passed", "type", "string", "string")]
+    [InlineData("public const string STR_ID = \"" + Audio + "\";", "Apis", "STR_ID", "incomplete", "value", "\"{73647561-0000-0010-8000-00AA00389B71}\"", "\"" + Audio + "\"")]
+    [InlineData("public const string STR_ID = \"" + Callback + "\";", "Apis", "STR_ID", "failed", "value", "\"{73647561-0000-0010-8000-00AA00389B71}\"", "\"" + Callback + "\"")]
+    [InlineData("public static readonly Guid Id = new(\"" + Audio + "\");", "Apis", "STR_ID", "passed", "value", Audio, Audio)]
+    [InlineData("public static readonly Guid Id = Guid.Empty;", "Apis", "STR_ID", "failed", "value", Audio, "00000000-0000-0000-0000-000000000000")]
     [InlineData("public const double Ratio = 1.414213562;", "Apis", "RATIO", "passed", "value", "1.414213562", "1.414213562")]
     [InlineData("public const float Ratio = 1.414213562f;", "Apis", "RATIO", "incomplete", "value", "1.414213562", "1.4142135")]
     [InlineData("public const double Ratio = 1.5;", "Apis", "RATIO", "failed", "value", "1.414213562", "1.5")]
@@ -103,6 +149,22 @@ public sealed class Win32ConstantTests
     [InlineData("public const int UiaItemStatusPropertyId = 30028;", "UIA_PROPERTY_ID", "UIA_IsExpandCollapsePatternAvailablePropertyId", "incomplete", "name", "UIA_IsExpandCollapsePatternAvailablePropertyId", "UiaItemStatusPropertyId")]
     [InlineData("public const uint PublicDesktop = 7;", "Apis", "FOLDER_PublicDesktop", "passed", "name", "FOLDER_PublicDesktop", "PublicDesktop")]
     [InlineData("public const uint Desktop = 7;", "Apis", "FOLDER_PublicDesktop", "incomplete", "name", "FOLDER_PublicDesktop", "Desktop")]
+    // The C# name must not be that of another constant, in the same place or, if it leaves words out, anywhere.
+    [InlineData("public const uint DACL_SECURITY_INFORMATION = 0x80000000;", "SECURITY_INFORMATION", "PROTECTED_DACL_SECURITY_INFORMATION", "incomplete", "name", "PROTECTED_DACL_SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION")]
+    [InlineData("public const int WAVE_FORMAT_G726ADPCM = 100;", "WAVE_FORMAT", "WAVE_FORMAT_G726_ADPCM", "incomplete", "name", "WAVE_FORMAT_G726_ADPCM", "WAVE_FORMAT_G726ADPCM")]
+    [InlineData("public const int WaveFormatG726Adpcm = 100;", "WAVE_FORMAT", "WAVE_FORMAT_G726_ADPCM", "incomplete", "name", "WAVE_FORMAT_G726_ADPCM", "WaveFormatG726Adpcm")]
+    [InlineData("public const int WAVE_FORMAT_G726_ADPCM = 100;", "WAVE_FORMAT", "WAVE_FORMAT_G726_ADPCM", "passed", "name", "WAVE_FORMAT_G726_ADPCM", "WAVE_FORMAT_G726_ADPCM")]
+    [InlineData("public const uint GENERIC_READ = 0x00120089;", "FILE_RIGHTS", "FILE_GENERIC_READ", "incomplete", "name", "FILE_GENERIC_READ", "GENERIC_READ")]
+    [InlineData("public const uint GenericRead = 0x00120089;", "FILE_RIGHTS", "FILE_GENERIC_READ", "incomplete", "name", "FILE_GENERIC_READ", "GenericRead")]
+    [InlineData("public const uint FileGenericRead = 0x00120089;", "FILE_RIGHTS", "FILE_GENERIC_READ", "passed", "name", "FILE_GENERIC_READ", "FileGenericRead")]
+    [InlineData("public const uint ReadData = 1;", "FILE_RIGHTS", "FILE_READ_DATA", "passed", "name", "FILE_READ_DATA", "ReadData")]
+    // It has a namesake with the same value, or one that is no number.
+    [InlineData("public const int POINT_TO_POINT = 3;", "IF_ACCESS", "IF_ACCESS_POINTTOPOINT", "passed", "name", "IF_ACCESS_POINTTOPOINT", "POINT_TO_POINT")]
+    [InlineData("public const int PointToPoint = 3;", "IF_ACCESS", "IF_ACCESS_POINT_TO_POINT", "passed", "name", "IF_ACCESS_POINT_TO_POINT", "PointToPoint")]
+    [InlineData("public const uint Tag = 5;", "Apis", "VENDOR_TAG", "passed", "name", "VENDOR_TAG", "Tag")]
+    // Words that say the opposite cannot be left out.
+    [InlineData("public const uint ERROR = 0;", "Apis", "NO_ERROR", "incomplete", "name", "NO_ERROR", "ERROR")]
+    [InlineData("public const uint NoError = 0;", "Apis", "NO_ERROR", "passed", "name", "NO_ERROR", "NoError")]
     // GUIDs, on a constant or on a type.
     [InlineData("public static readonly Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
     [InlineData("public static readonly System.Guid MFMediaTypeAudio = new System.Guid(\"{73647561-0000-0010-8000-00AA00389B71}\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
@@ -115,7 +177,13 @@ public sealed class Win32ConstantTests
     [InlineData("public static readonly Guid MMDeviceEnumeratorClassId = new(\"" + Enumerator + "\");", "MMDeviceEnumerator", null, "passed", "name", "MMDeviceEnumerator", "MMDeviceEnumeratorClassId")]
     [InlineData("public static readonly Guid IID_IWiaTransferCallback2 = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "incomplete", "name", "IWiaTransferCallback", "IID_IWiaTransferCallback2")]
     // Handles. Windows extends the sign of these numbers to the size of a pointer.
-    [InlineData("public static readonly nint HWND_TOPMOST = -1;", "Apis", "HWND_TOPMOST", "passed", "type", "int", "nint")]
+    [InlineData("public static readonly nint HWND_TOPMOST = -1;", "Apis", "HWND_TOPMOST", "passed", "type", "nint", "nint")]
+    [InlineData("public const int HWND_TOPMOST = -1;", "Apis", "HWND_TOPMOST", "passed", "type", "nint", "int")]
+    [InlineData("public const int E_ACCESSDENIED = -2147024891;", "Apis", "E_ACCESSDENIED", "passed", "type", "int", "int")]
+    // The header has a signed char with -1 here, and the metadata a byte with 255.
+    [InlineData("public const byte DEVPROP_TRUE = 255;", "Apis", "DEVPROP_TRUE", "passed", "type", "byte", "byte")]
+    [InlineData("public const int DEVPROP_TRUE = -1;", "Apis", "DEVPROP_TRUE", "incomplete", "value", "255", "-1")]
+    [InlineData("public const int DEVPROP_TRUE = -2;", "Apis", "DEVPROP_TRUE", "failed", "value", "255", "-2")]
     [InlineData("public static readonly IntPtr HwndTopmost = new(-1);", "Apis", "HWND_TOPMOST", "passed", "value", "-1", "-1")]
     [InlineData("public static readonly IntPtr HKEY_CURRENT_USER = new IntPtr(unchecked((int)0x80000001));", "Apis", "HKEY_CURRENT_USER", "passed", "value", "-2147483647", "-2147483647")]
     [InlineData("public static readonly IntPtr HkeyCurrentUser = unchecked((IntPtr)0x80000001);", "Apis", "HKEY_CURRENT_USER", "incomplete", "value", "-2147483647", "2147483649")]
@@ -245,6 +313,10 @@ public sealed class Win32ConstantTests
     [Theory(Timeout = 600000)]
     [InlineData("public const uint WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", true)]
     [InlineData("public const int WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", false)]
+    // A shorter name, and a handle that only the metadata stores as a number.
+    [InlineData("public const uint Close = 16;", "Close", "Apis", "WM_CLOSE", "passed", false)]
+    [InlineData("public const uint WmClose = 16;", "WmClose", "Apis", "WM_CLOSE", "passed", true)]
+    [InlineData("public const long HWND_TOPMOST = -1;", "HWND_TOPMOST", "Apis", "HWND_TOPMOST", "passed", false)]
     [InlineData("public static readonly System.Guid MFMediaType_Audio = new(\"" + Audio + "\");", "MFMediaType_Audio", "Apis", "MFMediaType_Audio", "passed", false)]
     [InlineData("public static readonly nint HWND_TOPMOST = -1;", "HWND_TOPMOST", "Apis", "HWND_TOPMOST", "passed", false)]
     [InlineData("public enum ToggleState { Off }", "ToggleState", "ToggleState", null, "passed", false)]
@@ -266,6 +338,18 @@ public sealed class Win32ConstantTests
         Assert.Equal(result == "failed", check["rules"]!.AsObject().ContainsKey("J12"));
     }
 
+    // The metadata describes 64-bit Windows, and a few constants have another value on x86 without saying so.
+    [Theory(Timeout = 600000)]
+    [InlineData("x86", false)]
+    [InlineData("x64", true)]
+    public void A_match_does_not_count_for_a_release_on_x86(string platform, bool credit)
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants("public const uint WM_CLOSE = 16;"), Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        string output = project.Run("check", "--root", project.Root, "--release", "--platform", platform).Output;
+        Assert.Contains("[win32-constant] passed (" + (credit ? "deterministic release evidence)" : "human review path)"), output);
+    }
+
     [Fact(Timeout = 600000)]
     public void A_wrong_constant_fails_the_check_even_if_it_is_exempt()
     {
@@ -281,7 +365,7 @@ public sealed class Win32ConstantTests
     [Theory(Timeout = 600000)]
     [InlineData("Debug", "passed")]
     [InlineData("Release", "failed")]
-    [InlineData(null, "failed")]
+    [InlineData(null, "incomplete")]
     public void Conditional_code_is_read_as_the_selected_build_sees_it(string? configuration, string result)
     {
         using var project = new TemporaryComponent();
@@ -292,6 +376,89 @@ public sealed class Win32ConstantTests
         Assert.Contains($"Probe.Constants.WM_CLOSE [win32-constant] {result}", output);
         int line = project.Read("Constants.cs").Split('\n').TakeWhile(text => !text.Contains("= 17;")).Count() + 1;
         Assert.Equal(result == "failed", output.Contains($"::error file=Constants.cs,line={line}::J12 "));
+    }
+
+    // The project names the framework, so nobody has to select it. If it names several, HAIRS cannot know which one counts.
+    [Theory(Timeout = 600000)]
+    [InlineData("<TargetFramework>net10.0</TargetFramework>", "NET8_0_OR_GREATER", null, "passed", null)]
+    [InlineData("<TargetFramework>net8.0</TargetFramework>", "NET10_0_OR_GREATER", null, "failed", null)]
+    [InlineData("<TargetFramework>netstandard2.0</TargetFramework>", "NETSTANDARD2_0", null, "passed", null)]
+    [InlineData("<TargetFrameworks>net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", null, "passed", null)]
+    [InlineData("<Framework>net10.0</Framework><TargetFramework>$(Framework)</TargetFramework>", "NET10_0_OR_GREATER", null, "passed", null)]
+    [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", null, "incomplete", "The code depends on the target framework, and Probe.csproj does not say which one is used. Select one with --target-framework.")]
+    [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", "net10.0", "passed", null)]
+    [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", "net8.0", "failed", null)]
+    [InlineData("<TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>", "WINDOWS && NET8_0_OR_GREATER && !ANDROID", null, "passed", null)]
+    [InlineData("<TargetFramework>net10.0-windows</TargetFramework>", "WINDOWS7_0_OR_GREATER", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of net10.0-windows.")]
+    [InlineData("<TargetFramework>net48</TargetFramework>", "!NETFRAMEWORK", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of net48.")]
+    [InlineData("<TargetFramework>net48</TargetFramework>", "FAST", null, "failed", null)]
+    [InlineData("<TargetFramework>net48</TargetFramework><DefineConstants>NETFRAMEWORK</DefineConstants>", "NETFRAMEWORK", null, "passed", null)]
+    [InlineData("<TargetFramework>net48</TargetFramework><DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>", "NETFRAMEWORK", null, "failed", null)]
+    [InlineData("", "NET", null, "incomplete", "The code depends on the target framework, and Probe.csproj does not say which one is used. Select one with --target-framework.")]
+    public void Conditional_code_for_a_framework_is_read_as_the_project_builds_it(string properties, string symbol, string? framework, string result, string? reason)
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        using var project = new TemporaryComponent();
+        string source = Constants("PLACE").Replace($"    {Pending}\n    PLACE", $"#if {symbol}\n    {Pending}\n    public const uint WM_CLOSE = 16;\n#else\n    " +
+            $"{Pending}\n    public const uint WM_CLOSE = 17;\n#endif");
+        Verify(project, source, Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        project.Write("Probe.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{properties}</PropertyGroup></Project>");
+        string[] options = framework is null ? [] : ["--target-framework", framework];
+        string output = project.Run(["check", "--root", project.Root, "--configuration", "Release", .. options]).Output;
+        Assert.Contains($"Probe.Constants.WM_CLOSE [win32-constant] {result}", output);
+        Assert.Equal(reason is not null, output.Contains("    The code depends on the target framework"));
+        Assert.Contains(reason ?? "", output);
+
+        // The same for an import, whose SetLastError differs between the two branches.
+        string import = $"[{interop}DllImport(\"kernel32.dll\", SetLastError = true)] internal static extern int CloseHandle(nint handle);";
+        using var other = new TemporaryComponent();
+        source = Constants("PLACE").Replace($"    {Pending}\n    PLACE", $"#if {symbol}\n    {Pending}\n    {import}\n#else\n    {Pending}\n    {import.Replace("true", "false")}\n#endif");
+        other.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
+        other.Write("docs.md", "Test snapshot.");
+        Verify(other, source, Win32Entry(other, "Probe.Constants.CloseHandle(nint)"), tier: 2);
+        other.Write("Probe.csproj", project.Read("Probe.csproj"));
+        output = other.Run(["check", "--root", other.Root, "--configuration", "Release", .. options]).Output;
+        Assert.Contains($"Probe.Constants.CloseHandle(nint) [win32-pinvoke] {result}", output);
+        Assert.Contains(reason ?? "", output);
+    }
+
+    // The same for the configuration. A condition only matters around the declaration and in it, and where the compiler reads it.
+    [Theory(Timeout = 600000)]
+    [InlineData("#if DEBUG", "", "#endif", null, "incomplete")]
+    [InlineData("#if RELEASE\n#else", "", "#endif", null, "incomplete")]
+    [InlineData("#if RELEASE", "", "#endif", "Release", "passed")]
+    [InlineData("#if DEBUG", "", "#endif", "Release", "incomplete")]
+    [InlineData("#if TRACE", "", "#endif", null, "passed")]
+    [InlineData("#if DEBUG\n#endif", "", "#if DEBUG\n#endif", null, "passed")]
+    [InlineData("#if TRACE\n#else\n#if DEBUG\n#endif\n#endif", "", "", null, "passed")]
+    [InlineData("#if FAST\n#elif DEBUG\n#else", "", "#endif", null, "incomplete")]
+    [InlineData("#if TRACE\n#if !DEBUG", "", "#endif\n#endif", null, "incomplete")]
+    [InlineData("#if TRACE", "", "#elif DEBUG\n#endif", null, "passed")]
+    [InlineData("", "\n#if DEBUG\n+ 1\n#endif\n", "", null, "incomplete")]
+    [InlineData("", "\n#if DEBUG\n+ 1\n#endif\n", "", "Debug", "failed")]
+    [InlineData("", "\n#if DEBUG\n+ 1\n#endif\n", "", "Release", "passed")]
+    public void Conditional_code_for_a_configuration_needs_one(string before, string within, string after, string? configuration, string result)
+    {
+        using var project = new TemporaryComponent();
+        string source = Constants("PLACE").Replace($"    {Pending}\n    PLACE", $"{before}\n    {Pending}\n    public const uint WM_CLOSE = 16{within};\n{after}\n");
+        Verify(project, source, Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        string[] options = configuration is null ? [] : ["--configuration", configuration];
+        string output = project.Run(["check", "--root", project.Root, .. options]).Output;
+        Assert.Contains($"Probe.Constants.WM_CLOSE [win32-constant] {result}", output);
+        Assert.Equal(result == "incomplete" && configuration is null, output.Contains("    The code depends on the configuration. Select one with --configuration."));
+        Assert.Equal(result == "incomplete" && configuration is not null, output.Contains("    The file has no declaration with this name in the selected build."));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_project_that_HAIRS_cannot_evaluate_is_the_reason_given()
+    {
+        using var project = new TemporaryComponent();
+        Verify(project, Constants($"public const uint WM_CLOSE = 16;\n#if FAST\n#endif"), Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
+        project.Write("Probe.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><DefineConstants>$([System.Environment]::GetEnvironmentVariable('FLAVOR'))</DefineConstants></PropertyGroup></Project>");
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains("Probe.Constants.WM_CLOSE [win32-constant] incomplete", output);
+        Assert.DoesNotContain("does not compile this file in the selected build", output);
+        Assert.Contains("    The supported preprocessor properties in 'Probe.csproj' could not be evaluated.", output);
     }
 
     // Whoever writes a property that is not compared must not believe that it is.
@@ -312,8 +479,9 @@ public sealed class Win32ConstantTests
     public void GUIDs_and_handles_without_a_reference_are_listed()
     {
         using var project = new TemporaryComponent();
-        string source = Constants(string.Join($"\n    {Pending}\n    ", "public const uint WM_CLOSE = 16;", "public static readonly System.Guid Id = new(\"" + Audio + "\");",
-            "public static readonly nint Handle = -1;", "public static readonly object Gate = new();", "public enum State { Off }"));
+        string source = Constants(string.Join($"\n    {Pending}\n    ", "public const uint WM_CLOSE = 16;", "public static readonly System.Guid Id = System.Guid.Parse(\"" + Audio + "\");",
+            "public static readonly nint Handle = new System.IntPtr(unchecked((int)0x80000001));", "public static readonly object Gate = new();", "public enum State { Off }",
+            "public static readonly System.Guid Fresh = System.Guid.NewGuid();"));
         JsonObject check = Verify(project, source, Entry(project, "WM_CLOSE", "Apis", "WM_CLOSE"), tier: 2);
         Assert.Equal(["Probe.Constants.Id constant", "Probe.Constants.Handle constant"], check["deterministicVerification"]!["withoutReference"]!.AsArray()
             .Select(item => $"{item!["subject"]} {item["kind"]}"));

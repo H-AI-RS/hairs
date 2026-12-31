@@ -308,20 +308,23 @@ internal sealed class DeterministicVerification
                             declared = [.. selectedUnits.SelectMany(named => named).Where(IsKind).Where(other => other.Unit.DeclarationLine == unit.Line - 1 &&
                                 other.Unit.DeclarationColumn == unit.Candidate.Unit.DeclarationColumn)];
                         MemberDeclarationSyntax? declaration = usesBuild ? declared.SingleOrDefault()?.Declaration : actual;
+                        string? doubt = usesBuild && selected is not null ? project!.DoubtAbout(file!.Source.RelativePath, declaration) : null;
+                        if (doubt is not null)
+                            declaration = null;
                         string? several = severalEntries ?? ((usesBuild ? declared.Length : matches.Length) > 1 ? SeveralDeclarations : null);
                         string missing = !usesBuild ? NoDeclaration
                             : file is not { Indexable: true } || project is null ? Uncovered
-                            : selected is null ? $"{project.Path} does not compile this file in the selected build."
+                            : selected is null ? project.References.SymbolProblem ?? project.References.CompileProblem ??
+                                $"{project.Path} does not compile this file in the selected build."
+                            : doubt is not null ? doubt
                             : selectedUnits is null ? "The file does not parse."
                             : $"The file has no {(isImport ? "method" : "declaration")} with this name in the selected build.";
                         NamedValue? value = isImport ? null : declaration is null ? NamedValue.Missing(missing) : NamedValue.Read(declaration);
                         Win32PInvoke.Evidence? details = several is not null ? null
                             : value is null ? win32.Check(declaration as MethodDeclarationSyntax, entry.Win32!, project, missing)
                             : win32.CheckConstant(value, entry.Win32!, project);
-                        // With another type, a person has to see whether the value still means the same where it is used,
-                        // and with a value for one processor, whether the component runs on others.
-                        bool counts = !usesBuild && value is { IsUnmistakable: true } && details is { Result: "passed", DependsOnProcessor: false } && CanCount(unit) &&
-                            details.Properties.Any(property => property.Name == "type" && property.Expected == property.Actual);
+                        // With another type, a person has to see whether the value still means the same where it is used.
+                        bool counts = !usesBuild && value is { IsUnmistakable: true } && details is { Result: "passed", IsExact: true } && CanCount(unit);
                         if (counts)
                             credits.Add((Results.Count, unit!));
                         Results.Add(new Evidence(entry.File!, entry.Assembly!, entry.Subject!, entry.Scope!, entry.Locator!, catalog,
@@ -390,9 +393,9 @@ internal sealed class DeterministicVerification
             SyntaxTree tree = CSharpSyntaxTree.ParseText(file.Source.Text, options);
             foreach (var (declaration, unit, _) in CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Watched))
             {
-                // A GUID or a handle made of literals is a constant in all but name.
-                string? listedAs = DeclarationFacts.KindOf(declaration) ??
-                    (declaration is FieldDeclarationSyntax && unit.Exemption == AssuranceVocabulary.NamedValue ? "constant" : null);
+                // A GUID or a handle made of literals is a constant in all but name. Some of them are not exempt.
+                string? listedAs = DeclarationFacts.KindOf(declaration) ?? (declaration is FieldDeclarationSyntax &&
+                    (unit.Exemption == AssuranceVocabulary.NamedValue || NamedValue.Read(declaration).Problem is null) ? "constant" : null);
                 if (listedAs is { } kind &&
                     !listed.Contains((file.Source.RelativePath, file.Source.Assembly, unit.Name)))
                     WithoutReference.Add(new(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1));

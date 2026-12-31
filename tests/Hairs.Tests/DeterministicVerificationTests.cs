@@ -657,7 +657,7 @@ public sealed class DeterministicVerificationTests
     [Theory(Timeout = 600000)]
     [InlineData("Release", "Reference check: passed")]
     [InlineData("Debug", "The file has no method with this name in the selected build.")]
-    [InlineData(null, "The file has no method with this name in the selected build.")]
+    [InlineData(null, "The code depends on the configuration. Select one with --configuration.")]
     public void The_review_wizard_and_status_check_the_selected_build(string? configuration, string expected)
     {
         const string interop = "global::System.Runtime.InteropServices.";
@@ -833,7 +833,7 @@ public sealed class DeterministicVerificationTests
         Assert.Contains("signature.parameter[0]: incomplete (expected HANDLE, found u8*)", output);
     }
 
-    private static object Win32Entry(TemporaryComponent project, string subject)
+    internal static object Win32Entry(TemporaryComponent project, string subject)
     {
         return new
         {

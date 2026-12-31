@@ -60,6 +60,7 @@ internal sealed partial class Win32PInvoke
         internal string Culture { get; init; } = "";
         internal IReadOnlyList<LayoutFileTime>? FileTimes { get; init; }
         internal bool DisablesMarshalling { get; init; }
+        internal IReadOnlyList<UnknownSymbols> UnknownSymbols { get; init; } = [];
         internal string? Problem => SymbolProblem ?? CompileProblem ?? ReferenceProblem;
     }
 
@@ -123,6 +124,52 @@ internal sealed partial class Win32PInvoke
             return tree;
         }
 
+        /// <summary>
+        /// Why HAIRS cannot tell which code the selected build has here, or null. A condition with an unknown symbol
+        /// matters if it is around the declaration or in it. Without a declaration, it matters anywhere in the file.
+        /// </summary>
+        internal string? DoubtAbout(string file, SyntaxNode? declaration)
+        {
+            if (References.UnknownSymbols.Count == 0 || TreeFor(file) is not { } tree)
+                return null;
+
+            // For each #if that is still open, why one of its conditions so far is not certain.
+            var open = new Stack<string?>();
+            for (DirectiveTriviaSyntax? directive = tree.GetCompilationUnitRoot().GetFirstDirective(); directive is not null; directive = directive.GetNextDirective())
+            {
+                bool within = declaration is null || directive.SpanStart >= declaration.SpanStart;
+                if (within && open.FirstOrDefault(reason => reason is not null) is { } around)
+                    return around;
+                if (declaration is not null && directive.SpanStart >= declaration.Span.End)
+                    return null;
+
+                switch (directive)
+                {
+                    case IfDirectiveTriviaSyntax start:
+                        open.Push(ReasonFor(start));
+                        break;
+                    case ElifDirectiveTriviaSyntax next when open.TryPop(out string? before):
+                        open.Push(before ?? ReasonFor(next));
+                        break;
+                    case EndIfDirectiveTriviaSyntax:
+                        open.TryPop(out _);
+                        break;
+                }
+            }
+
+            return null;
+
+            string? ReasonFor(ConditionalDirectiveTriviaSyntax directive) => !directive.IsActive ? null
+                : directive.Condition.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Select(name => name.Identifier.ValueText)
+                    .Where(symbol => !References.Symbols!.Contains(symbol))
+                    .Select(symbol => References.UnknownSymbols.FirstOrDefault(unknown => unknown.Include(symbol))?.Reason)
+                    .FirstOrDefault(reason => reason is not null);
+        }
+
+        /// <summary>The same for the places that declare a symbol.</summary>
+        internal string? DoubtAbout(ISymbol symbol) => symbol.DeclaringSyntaxReferences
+            .Select(reference => DoubtAbout(reference.SyntaxTree.FilePath, reference.GetSyntax())).FirstOrDefault(doubt => doubt is not null);
+
         internal IEnumerable<SyntaxTree>? CompilationTrees() => References.SymbolProblem is null &&
             References.CompileProblem is null && SelectedPaths.All(file => sources[file] is { Text: not null, Usable: true })
             ? SelectedPaths.Select(file => TreeFor(file)!)
@@ -166,6 +213,7 @@ internal sealed partial class Win32PInvoke
         BuildSelection effectiveBuild = build;
         IReadOnlyList<LayoutFileTime>? fileTimes = null;
         bool disablesMarshalling = false;
+        IReadOnlyList<UnknownSymbols> unknownSymbols = [];
         var symbolImports = new List<LayoutSource>();
         try
         {
@@ -188,6 +236,7 @@ internal sealed partial class Win32PInvoke
             referenceProblem = inputs.ReferenceProblem;
             fileTimes = inputs.FileTimes.Count == 0 ? null : inputs.FileTimes;
             disablesMarshalling = inputs.DisablesMarshalling;
+            unknownSymbols = inputs.UnknownSymbols;
             if (inputs.ProjectReferences is null)
                 return Result(false);
             var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -217,7 +266,7 @@ internal sealed partial class Win32PInvoke
 
         LayoutReferences Result(bool supported) => new(fingerprint, references, supported, effectiveBuild, symbols, symbolProblem,
             symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem)
-            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling };
+            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling, UnknownSymbols = unknownSymbols };
     }
 
     internal static bool IsBuildSelectionName(string value) =>
@@ -271,7 +320,8 @@ internal sealed partial class Win32PInvoke
             {
                 MetadataImage? owner = symbol.ContainingAssembly?.Name == managed.Name ? managed.Image
                     : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
-                if (owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
+                problem ??= project.DoubtAbout(symbol);
+                if (problem is null && owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
                     actual = size => Layout(owner, definitionInOwner, size);
                 else
                     problem ??= $"The covered sources do not declare {managedType.WithoutTrivia()}, so its layout cannot be compared.";

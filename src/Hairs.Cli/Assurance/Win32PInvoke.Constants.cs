@@ -17,6 +17,10 @@ internal sealed partial class Win32PInvoke
     private const string Annotations = "Windows.Win32.Foundation.Metadata";
     private const int EveryProcessor = 7;
 
+    // Whoever leaves one of these words out says the opposite, as ERROR does for NO_ERROR.
+    private static readonly string[] Negations =
+        ["NO", "NOT", "NON", "NEVER", "DONT", "WITHOUT", "INVALID", "DISABLE", "DENY", "EXCLUDE", "IGNORE", "SKIP", "SUPPRESS"];
+
     private readonly Dictionary<(MetadataImage Image, string Type), Definition[]> definitions = [];
 
     /// <summary>One definition of a metadata type. Some types have one for each processor, with other values.</summary>
@@ -53,11 +57,18 @@ internal sealed partial class Win32PInvoke
                 return Incomplete($"The metadata has no type {reference.MetadataType}{(processors == EveryProcessor ? "" : " for " + platform)}.");
 
             string? doubt = value.Members is { } members
-                ? CompareMembers(image.Reader, members, value.Type!, reference, candidates, properties)
-                : CompareValue(image.Reader, value, reference, candidates, properties);
+                ? CompareMembers(image, members, value.Type!, reference, candidates, properties)
+                : CompareValue(image, value, reference, candidates, properties);
             string result = Overall(properties);
-            return result == "incomplete" || properties.Count == 0 ? Incomplete(doubt ?? "HAIRS cannot judge every difference.")
-                : new Evidence(result, reference, properties, null) { DependsOnProcessor = candidates.Any(candidate => candidate.Processors != EveryProcessor) };
+            if (result == "incomplete" || properties.Count == 0)
+                return Incomplete(doubt ?? "HAIRS cannot judge every difference.");
+            return new Evidence(result, reference, properties, null)
+            {
+                // The metadata describes 64-bit Windows. It does not say which of its constants have another value on x86.
+                IsExact = processors != 1 && candidates.All(candidate => candidate.Processors == EveryProcessor) &&
+                    properties.Any(property => property.Name == "type" && property.Expected == property.Actual) &&
+                    properties.Any(property => property.Name == "name" && Plain(property.Expected!) == Plain(property.Actual!)),
+            };
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or BadImageFormatException)
         {
@@ -68,16 +79,16 @@ internal sealed partial class Win32PInvoke
     }
 
     // Adds the name, the value and the type, and returns what a person has to look at.
-    private static string? CompareValue(MetadataReader reader, NamedValue value, Reference reference, Definition[] candidates, List<Property> properties)
+    private static string? CompareValue(MetadataImage image, NamedValue value, Reference reference, Definition[] candidates, List<Property> properties)
     {
         if (reference.Members is not null)
             return "The entry names members, but the declaration is no enum.";
 
         object? expected;
         string name;
-        if (reference.Member is { } member)
+        if (reference.Member is { } member && !string.IsNullOrWhiteSpace(member))
         {
-            if (Find(reader, candidates, reference.MetadataType!, member, out expected) is { } problem)
+            if (Find(image.Reader, candidates, reference.MetadataType!, member, out expected) is { } problem)
                 return problem;
             name = member;
         }
@@ -89,29 +100,35 @@ internal sealed partial class Win32PInvoke
             name = SimpleName(reference.MetadataType!);
         }
 
-        bool fits = IsSameName(name, value.Name) || expected is Guid && WithoutIdWords(value.Name).Any(rest => IsSameName(name, rest));
-        properties.Add(new Property("name", fits ? "passed" : "incomplete", name, value.Name));
-        // An ID can also be written as text, for an attribute.
-        object? actual = expected is Guid && Guid.TryParse(value.Value as string, out Guid parsed) ? parsed : value.Value;
-        properties.Add(new Property("value", CompareNumbers(expected!, actual), Shown(expected), Shown(actual)));
+        // An ID can also be text, on either side. Two texts stay what they are, because braces can matter.
+        object? actual = value.Value;
+        if (expected is Guid && Guid.TryParse(actual as string, out Guid parsed))
+            actual = parsed;
+        else if (actual is Guid && Guid.TryParse(expected as string, out parsed))
+            expected = parsed;
+
+        string? doubt = NameDoubt(image, value.Name, name, expected!, candidates, reference.MetadataType!, everywhere: true);
+        properties.Add(new Property("name", doubt is null ? "passed" : "incomplete", name, value.Name));
+        properties.Add(new Property("value", CompareValues(expected!, actual), Shown(expected), Shown(actual)));
         if (expected is not Guid)
         {
-            string type = TypeOf(expected!);
+            string type = DeclaredType(image, candidates.First(candidate => candidate.Constants.ContainsKey(name)).Constants[name]) ?? TypeOf(expected!);
             // A #define has no type, so any integer can hold it.
-            bool sameKind = type == value.Type || NamedValue.IsInteger(expected!) && value.Value is { } held && NamedValue.IsInteger(held);
+            bool sameKind = type == value.Type || NamedValue.IsInteger(expected!) && actual is not null && NamedValue.IsInteger(actual);
             properties.Add(new Property("type", sameKind ? "passed" : "incomplete", type, value.Type));
         }
 
-        return fits ? null : OtherName(value.Name, name);
+        return doubt;
     }
 
     // Adds the storage and every member, and returns what a person has to look at.
-    private static string? CompareMembers(MetadataReader reader, IReadOnlyList<(string Name, object? Value)> members, string storage,
+    private static string? CompareMembers(MetadataImage image, IReadOnlyList<(string Name, object? Value)> members, string storage,
         Reference reference, Definition[] candidates, List<Property> properties)
     {
         if (reference.Member is not null)
             return "The entry names one constant, but an enum is compared as a whole. Leave member out.";
 
+        MetadataReader reader = image.Reader;
         string? doubt = null;
         foreach (var (name, target) in (reference.Members ?? new Dictionary<string, string>()).Where(pair => members.All(member => member.Name != pair.Key)))
         {
@@ -141,12 +158,12 @@ internal sealed partial class Win32PInvoke
 
             string? problem = Find(reader, candidates, reference.MetadataType!, target, out object? native)
                 ?? (value is null ? $"The value of {name} uses something outside the enum." : null);
-            string result = problem is not null ? "incomplete" : CompareNumbers(native!, value);
+            string result = problem is not null ? "incomplete" : CompareValues(native!, value);
             // The members have the storage of their enum, where a sign is only another way to read the same bits.
             if (result == "incomplete" && problem is null && sameSize && NamedValue.IsSameNumber(native, value))
                 result = "passed";
-            if (result == "passed" && named is not null && !IsSameName(named, name))
-                (result, problem) = ("incomplete", OtherName(name, named));
+            if (result == "passed" && named is not null && NameDoubt(image, name, named, native!, candidates, reference.MetadataType!, everywhere: false) is { } other)
+                (result, problem) = ("incomplete", other);
             doubt ??= problem;
             properties.Add(new Property("member." + name, result, native is null ? null : $"{Shown(native)} ({target})", shown));
         }
@@ -160,7 +177,44 @@ internal sealed partial class Win32PInvoke
         static bool IsZero(object? value) => value is not null && NamedValue.IsInteger(value) && Whole(value) == 0;
     }
 
-    private static string OtherName(string managed, string native) => $"The names {managed} and {native} differ. Check that both mean the same.";
+    /// <summary>Returns why a C# name may mean something else than the Windows constant that the entry names, or null.</summary>
+    /// <param name="everywhere">Whether a name that leaves words out must not be that of any other constant. The members of
+    /// an enum are named for their enum, so only that one counts.</param>
+    private static string? NameDoubt(MetadataImage image, string managed, string native, object expected,
+        Definition[] candidates, string type, bool everywhere)
+    {
+        if (managed == native)
+            return null;
+
+        string? fitting = managed;
+        int start = StartOf(native, managed);
+        if (start < 0 && expected is Guid)
+        {
+            fitting = WithoutIdWords(managed).FirstOrDefault(rest => StartOf(native, rest) >= 0);
+            start = fitting is null ? -1 : StartOf(native, fitting);
+        }
+
+        if (start < 0 || Words(native[..start]).Any(word => Negations.Contains(word, StringComparer.OrdinalIgnoreCase)))
+            return $"The names {managed} and {native} differ. Check that both mean the same.";
+
+        // An exact name decides, so only another spelling or a shorter name can be that of another constant.
+        MetadataReader reader = image.Reader;
+        string plain = Plain(fitting!);
+        var others = candidates.SelectMany(candidate => candidate.Constants.Values).Select(field => (Type: type, Field: field));
+        if (everywhere && start > 0)
+            others = others.Concat(image.ConstantsByName[plain]);
+        foreach (var (place, field) in others)
+        {
+            string name = reader.GetString(field.Name);
+            if (name != native && Plain(name) == plain && ReadValue(reader, field) is { } value && IsSameKind(value, expected) &&
+                CompareValues(expected, value) != "passed")
+                return $"Windows also has {name} in {place}, with another value. Check which one is meant.";
+        }
+
+        return null;
+
+        static bool IsSameKind(object one, object other) => one is Guid == other is Guid && one is string == other is string;
+    }
 
     // The one Windows member that a C# member stands for, or null. Some Windows names differ only in an underscore. Then the
     // exact one counts, or any of them if they have the same value.
@@ -173,12 +227,18 @@ internal sealed partial class Win32PInvoke
             ? matches[0] : null;
     }
 
-    // The same number is a match, whatever its type. The same bytes with another sign are not certain.
-    private static string CompareNumbers(object expected, object? actual)
+    // The same number is a match, whatever its type. The same bytes with another sign are not certain, and neither is
+    // text that differs only in its case, in a closing zero or in how it writes an ID.
+    private static string CompareValues(object expected, object? actual)
     {
         if (actual is null)
             return "incomplete";
-        if (expected is Guid || expected is string && actual is string || expected.GetType() == actual.GetType())
+        if (expected is string wanted && actual is string found && wanted != found)
+        {
+            return wanted.TrimEnd('\0').Equals(found.TrimEnd('\0'), StringComparison.OrdinalIgnoreCase) ||
+                Guid.TryParse(wanted, out Guid one) && Guid.TryParse(found, out Guid other) && one == other ? "incomplete" : "failed";
+        }
+        if (expected is Guid || expected.GetType() == actual.GetType())
             return expected.Equals(actual) ? "passed" : expected is Guid && actual is not Guid ? "incomplete" : "failed";
         if (NamedValue.IsInteger(expected) && NamedValue.IsInteger(actual) && Whole(expected) == Whole(actual))
             return "passed";
@@ -239,6 +299,39 @@ internal sealed partial class Win32PInvoke
 
     private static string Shown(object? value) => value is Guid id ? id.ToString() : DeclarationFacts.Primitive(value);
 
+    // The type that the metadata declares, as C# writes what it takes up. A handle and a pointer are stored as an int or
+    // a uint, but they are an nint. Null if HAIRS does not know the type.
+    private static string? DeclaredType(MetadataImage image, FieldDefinition field)
+    {
+        MetadataReader reader = image.Reader;
+        const int nested = 4;
+        for (int depth = 0; depth < nested; depth++)
+        {
+            BlobReader signature = reader.GetBlobReader(field.Signature);
+            if (signature.ReadSignatureHeader().Kind != SignatureKind.Field)
+                return null;
+            SignatureTypeCode code = signature.ReadSignatureTypeCode();
+            if (code != SignatureTypeCode.TypeHandle)
+            {
+                return code is SignatureTypeCode.Pointer ? "nint" : code is SignatureTypeCode.String ? "string"
+                    : Scalar(code) is { } scalar ? InCSharp(scalar) : null;
+            }
+
+            if (image.ResolveLocalType(signature.ReadTypeHandle()) is not { } type)
+                return null;
+            if (IsBasedOn(reader, type, "Enum"))
+                return EnumStorage(reader, type) is { } storage ? InCSharp(storage) : null;
+            // HANDLE, HRESULT and PWSTR are structs around one field.
+            FieldDefinition[] fields = [.. type.GetFields().Select(reader.GetFieldDefinition)
+                .Where(inner => !inner.Attributes.HasFlag(FieldAttributes.Static)).Take(2)];
+            if (!IsBasedOn(reader, type, "ValueType") || fields.Length != 1)
+                return null;
+            field = fields[0];
+        }
+
+        return null;
+    }
+
     private static string TypeOf(object value) => value switch
     {
         sbyte => "sbyte", byte => "byte", short => "short", ushort => "ushort", int => "int", uint => "uint", long => "long", ulong => "ulong",
@@ -265,15 +358,27 @@ internal sealed partial class Win32PInvoke
     }
 
     /// <summary>
-    /// Whether the Windows name is the C# name, or ends with it after an underscore. Case and underscores do not count.
-    /// Only a name without an underscore, such as eRender, is split at its capitals.
+    /// Where the C# name starts in the Windows name, which has to end with it: at 0 if they are equal, or after an
+    /// underscore. Case and underscores do not count. Only a name without an underscore, such as eRender, is split at
+    /// its capitals. Returns -1 if the C# name is not part of the Windows name.
     /// </summary>
-    private static bool IsSameName(string native, string managed)
+    private static int StartOf(string native, string managed)
     {
         string wanted = Plain(managed);
         bool underscores = native.Contains('_');
-        return wanted.Length != 0 && Enumerable.Range(0, native.Length).Any(start =>
-            (start == 0 || (underscores ? native[start - 1] == '_' : IsWordStart(native, start))) && Plain(native[start..]) == wanted);
+        return wanted.Length == 0 ? -1 : Enumerable.Range(0, native.Length).Where(start =>
+            (start == 0 || (underscores ? native[start - 1] == '_' : IsWordStart(native, start))) && Plain(native[start..]) == wanted)
+            .FirstOrDefault(-1);
+    }
+
+    private static IEnumerable<string> Words(string name)
+    {
+        for (int start = 0, end = 1; start < name.Length; start = end++)
+        {
+            while (end < name.Length && !IsWordStart(name, end))
+                end++;
+            yield return name[start..end].Trim('_');
+        }
     }
 
     // IidIStream and MMDeviceEnumeratorClassId without the word that says what the GUID is for.

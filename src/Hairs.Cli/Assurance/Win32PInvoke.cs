@@ -40,8 +40,11 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
     internal sealed record Evidence(string Result, Reference Reference, IReadOnlyList<Property> Properties, string? Problem,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null)
     {
-        /// <summary>Whether the metadata has the compared type only for some processors.</summary>
-        internal bool DependsOnProcessor { get; init; }
+        /// <summary>
+        /// Whether a value matches in every way: the same type and the whole name, on every processor that the
+        /// metadata describes. Otherwise a person has to look at it, even if it passes.
+        /// </summary>
+        internal bool IsExact { get; init; }
     }
 
     /// <param name="missing">Why there is no <paramref name="method"/>, if there is none.</param>
@@ -436,6 +439,15 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
 
         /// <summary>Every type of this name. The metadata repeats some for other processors.</summary>
         internal IEnumerable<TypeDefinition> TypesNamed(string name) => types[name];
+
+        /// <summary>The constants of all Windows types, by their names in the form of <see cref="Plain"/>.</summary>
+        internal ILookup<string, (string Type, FieldDefinition Field)> ConstantsByName => constants ??= types
+            .Where(named => !named.Key.StartsWith(Annotations + ".", StringComparison.Ordinal))
+            .SelectMany(named => named.SelectMany(type => type.GetFields()).Select(handle => (named.Key, Reader.GetFieldDefinition(handle))))
+            .Where(constant => constant.Item2.Attributes.HasFlag(FieldAttributes.Static))
+            .ToLookup(constant => Plain(Reader.GetString(constant.Item2.Name)), StringComparer.Ordinal);
+
+        private ILookup<string, (string Type, FieldDefinition Field)>? constants;
 
         internal (MetadataImage Image, TypeDefinition Type)? ResolveLayoutType(EntityHandle handle, int depth = 0)
         {

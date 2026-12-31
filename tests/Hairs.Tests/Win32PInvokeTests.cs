@@ -1553,6 +1553,22 @@ public sealed class Win32PInvokeTests
             Assert.StartsWith(reason, result.Problem);
     }
 
+    // Nobody has selected a configuration, so the code in a condition for one may be another in the real build.
+    [Theory(Timeout = 600000)]
+    [InlineData("SecurityAttributes*", "nint", "public int Inherit;", "\n#if DEBUG\npublic short Flags;\n#endif\npublic int Inherit;", true)]
+    [InlineData("SecurityAttributes*", "nint", "public sealed class", "\n#if DEBUG\npublic class Other { }\n#endif\npublic sealed class", false)]
+    [InlineData("nint", "FileHandle", "base(true)", "\n#if !DEBUG\nbase(true)\n#endif\n", true)]
+    [InlineData("nint", "FileHandle", "public unsafe struct", "\n#if DEBUG\npublic class Other { }\n#endif\npublic unsafe struct", false)]
+    public void Types_that_depend_on_an_open_condition_are_not_compared(string security, string handle, string from, string to, bool affected)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject(security, handle, "", from, to);
+        project.ResolveReferences = () => new(null, [], true, Symbols: []) { UnknownSymbols = [new(symbol => symbol == "DEBUG", "Select a configuration.")] };
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, handle == "FileHandle" ? "CloseHandle" : null);
+        Assert.Equal(affected ? ("incomplete", "Select a configuration.") : ("passed", null), (result.Result, result.Problem));
+    }
+
     [Theory(Timeout = 600000)]
     [InlineData("SecurityAttributes*", "Inherit", "public bool Inherit", "The layout of SecurityAttributes cannot be compared. HAIRS reads only structs whose fields are numbers, pointers or such structs.")]
     [InlineData("SecurityAttributes*", "uint Size;", "uint SizeLow; public float SizeHigh;", null)]

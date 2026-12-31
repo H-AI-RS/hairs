@@ -92,6 +92,31 @@ public sealed class Win32ProjectEvaluationTests
         Assert.Equal(Items(childSdk, "Compile").Select(item => RelativeFile(component, item)), child.Inputs.Sources.Select(file => file.File));
     }
 
+    // If nothing is selected, the framework of the project counts. HAIRS has to know each symbol, or that it does not.
+    [Theory]
+    [InlineData("net10.0-windows10.0.19041.0", "WINDOWS", "WINDOWS10_0_18362_0_OR_GREATER")]
+    [InlineData("net48", "TRACE", "NET472_OR_GREATER")]
+    public async Task Symbols_without_a_selected_build_match_the_installed_sdk(string framework, string known, string unknown)
+    {
+        using var component = new TemporaryComponent();
+        WriteSdkProject(component, "Probe.csproj", $"<TargetFramework>{framework}</TargetFramework><EnableWindowsTargeting>true</EnableWindowsTargeting>");
+        var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject>
+        {
+            ["Probe.csproj"] = new("Probe.csproj", [])
+        });
+        var references = graph.Resolve("Probe.csproj", default)!.References;
+        Assert.True(references.Supported, references.Problem);
+
+        using var sdk = await Query(component, "Probe.csproj", [], "-target:AddImplicitDefineConstants", SelectedProperties);
+        string[] symbols = sdk.RootElement.GetProperty("Properties").GetProperty("DefineConstants").GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Subset(symbols.ToHashSet(), references.Symbols!.ToHashSet());
+        Assert.Contains(known, references.Symbols!);
+        string[] others = [.. symbols.Except(references.Symbols!)];
+        Assert.Contains("DEBUG", others);
+        Assert.Contains(unknown, others);
+        Assert.All(others, symbol => Assert.Contains(references.UnknownSymbols, open => open.Include(symbol)));
+    }
+
     [Theory]
     [InlineData("net10.0", "net8.0;net10.0", "net10.0")]
     [InlineData("net10.0", "net9.0;net8.0", "net9.0")]
