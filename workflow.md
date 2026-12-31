@@ -557,8 +557,8 @@ is [not compared yet](deterministic-verification-roadmap.md#2-read-more-from-the
 
 ##### Draft the entries
 
-Nobody has to write these entries by hand. `draft-catalog` writes one for each
-constant, enum, GUID and handle that no catalog mentions:
+Nobody has to write these entries by hand. `draft-catalog` writes them for the
+constants, enums, GUIDs and handles that have a name from Windows and no entry yet:
 
 ```powershell
 hairs assurance draft-catalog --root . --catalog references/windows.json --metadata references/Windows.Win32.winmd --metadata-version 71.0.60-preview --path src/Interop

@@ -152,6 +152,10 @@ Audit repository assets critical to supply chain security (CI/CD workflows, buil
   ```powershell
   hairs assurance check --root .
   ```
+- **Draft a Reference Catalog for Windows Constants** ([how it works](workflow.md#draft-the-entries)):
+  ```powershell
+  hairs assurance draft-catalog --root . --catalog references/windows.json --metadata references/Windows.Win32.winmd --metadata-version 71.0.60-preview
+  ```
 - **Enforce Release Gate (All relevant units verified):**
   ```powershell
   hairs assurance check --root . --release
