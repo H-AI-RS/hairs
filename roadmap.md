@@ -72,9 +72,9 @@ The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 ### 6. Verify more without judgement
 
-In Broiler.Native, the pilot component, 723 of 768 falsification criteria name a platform header that the declaration has to match. HAIRS could check most of that. Today it cannot read any of the component's imports, and it does not compare COM interfaces at all. The [deterministic verification roadmap](deterministic-verification-roadmap.md#next) puts the next checks in this order:
+In Broiler.Native, the pilot component, 723 of 768 falsification criteria name a platform header that the declaration has to match. HAIRS could check most of that. It can compare the component's COM interfaces, but it cannot read any of its imports yet. The [deterministic verification roadmap](deterministic-verification-roadmap.md#next) puts the next checks in this order:
 
-1. [Read more from the Windows metadata](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) that is already pinned. Constants, enums and GUIDs are done. COM interfaces, structs, and [imports as people write them](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) follow.
+1. [Read more from the Windows metadata](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) that is already pinned. Constants, enums, GUIDs and COM interfaces are done. [Imports as people write them](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) and structs follow.
 2. [Secure the signature](deterministic-verification-roadmap.md#3-secure-the-signature) with a longer fingerprint and a check of who wrote it.
 3. [Catch what a review cannot show](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show), such as hidden characters and version tags that can move.
 4. [Add other sources](deterministic-verification-roadmap.md#5-add-other-sources) for generated files, tables, Linux, Android and ported code.

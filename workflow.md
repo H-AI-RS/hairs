@@ -412,13 +412,14 @@ lineage when multiple references appear to agree.
 
 #### Scopes and Results
 
-Each catalog entry names one of four scopes:
+Each catalog entry names one of five scopes:
 
 | `scope` | What is compared | A match can satisfy `J11` |
 |---|---|---|
 | `literal-constant-declaration` | A constant, with the C# declaration in the entry | Yes |
 | `native-api-declaration-syntax` | A `DllImport` method, with the C# declaration in the entry | No |
 | `win32-constant` | A constant, an enum, or a GUID or handle made of literals, with [Windows metadata](#compare-constants-enums-and-guids-with-windows) | Only for a constant with the same name and type |
+| `win32-com-interface` | The ID, the base and the methods of a COM interface, with [Windows metadata](#compare-com-interfaces-with-windows) | No |
 | `win32-pinvoke` | The properties of a `DllImport` method, with [Windows metadata and documentation](#pin-windows-sdk-metadata-and-documentation) | No |
 
 The ruleset `HAIRS.CSharp.Declaration` compares what a declaration means, not
@@ -473,12 +474,12 @@ without anyone noticing:
 - **A pinned file that is missing or has changed.** The checks that need it are
   incomplete.
 
-`assurance check` ends its list with the number of imports and constants that no
-catalog mentions. GUIDs and handles made of literals count as constants. The
-JSON report names them in `withoutReference`. It also
+`assurance check` ends its list with the number of imports, COM interfaces and
+constants that no catalog mentions. GUIDs and handles made of literals count as
+constants. The JSON report names them in `withoutReference`. It also
 records the scope, catalog, locator, result, compared properties and SHA-256 of
 the scanned source text, and in `runtime` the .NET version, which the verifier
-fingerprint does not cover.
+fingerprint does not cover. For a COM interface, `slots` says which method is where.
 
 `assurance status` counts the results, and the [review wizard](#review-wizard)
 shows them for each declaration. The generated reports only say that there is a
@@ -560,13 +561,99 @@ these is true:
 - Its file contains `#if`. HAIRS then reads the code of the
   [selected build](#symbols-and-project-files).
 
-Enums, GUIDs and handles always need a signature. The ID on a COM interface itself
-is [not compared yet](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata).
+Enums, GUIDs and handles always need a signature. The ID on a COM interface is
+compared [with the rest of the interface](#compare-com-interfaces-with-windows).
 
-##### Draft the entries
+#### Compare COM interfaces with Windows
+
+Windows finds a method of a COM interface only by its place in a table. If a method
+is missing or in the wrong order, the code calls another one, and nobody notices
+before it runs. An entry with the scope `win32-com-interface` names the interface
+in the metadata:
+
+```json
+{
+  "file": "src/Interop/Audio.cs",
+  "assembly": "Interop",
+  "subject": "Interop.IMMDeviceCollection",
+  "scope": "win32-com-interface",
+  "locator": "Windows.Win32.Media.Audio.IMMDeviceCollection",
+  "win32": {
+    "metadata": {
+      "file": "references/Windows.Win32.winmd",
+      "version": "<NuGet package version>",
+      "fingerprint": "sha256:<lowercase hex>"
+    },
+    "metadataType": "Windows.Win32.Media.Audio.IMMDeviceCollection"
+  }
+}
+```
+
+HAIRS compares the following. The output calls the place of a method its slot. After
+the three methods that every interface has, the first one is `slot[3]`.
+
+- **The ID.** It alone says which interface is meant, so the C# interface can have
+  any name.
+- **The base,** if the C# interface names one. The methods of the base have an entry
+  of their own.
+- **The methods in their slots.** Case and underscores do not count, and `GetCount`
+  and `SetCount` fit `get_Count` and `put_Count`. A method whose name belongs to
+  another slot is a contradiction. If Windows does not know the name, the result is
+  incomplete. Then say in `members` which method is meant, for example
+  `"members": { "Activate": "ActivateObject" }`.
+- **What a method returns.** Without `PreserveSig`, .NET checks the `HRESULT` by
+  itself, and the result of the C# method is the last parameter in Windows. A method
+  that returns anything else than an `HRESULT` needs `PreserveSig`.
+- **The parameters.** Their number has to agree, and each one has to take up the same
+  bytes, as [for imports](#pin-windows-sdk-metadata-and-documentation).
+
+| A parameter that is | Passes if | Fails, for example |
+|---|---|---|
+| A pointer | It leads to a type of the same size, or is an `IntPtr` or `void*` | `out long` for a `uint*` |
+| An object | It has the ID of that interface or of one derived from it | The ID of an unrelated interface |
+| Text | It is of the same kind: `BSTR`, `PWSTR` or `PSTR` | A `BSTR` marked `LPWStr` |
+| A `bool` | Windows has one of the same size | A `BOOL` marked `VariantBool` |
+| A struct | It has the same size, and its fields are at the same places | A struct of another size |
+
+If Windows reads a value that the C# method declares as `out`, or writes one that it
+does not take over, the result is incomplete, because the metadata is not always
+exact there.
+
+The two ways to declare such an interface have different rules, and HAIRS follows
+those of the attribute:
+
+| | `GeneratedComInterface` | `ComImport` |
+|---|---|---|
+| The methods of a base | Come first, if the C# interface names the base | Have to be repeated |
+| The first slot | 3 | 7, but 3 with `InterfaceIsIUnknown` |
+| `bool` without an attribute | Incomplete | `VARIANT_BOOL`, not `BOOL` |
+| `string` without an attribute | What `StringMarshalling` says | `BSTR` |
+| Slots without a method | Need a method of any name | Can also be left out with `_VtblGap1_3` |
+
+An interface can leave out methods at the end, and the review wizard says how many.
+But if a class in the same project implements such an interface, the result fails,
+because Windows can call the missing methods as well.
+
+HAIRS finds the types in the source files of the project and of the covered projects
+that it references, even if other parts of them do not compile. A type from a package
+or from generated code leaves its method incomplete. Select the build with
+`--platform` and the other options. Without a platform, everything has to fit
+pointers of four and of eight bytes.
+
+A match never replaces a signature. The review wizard shows the result for the
+interface, and for each of its methods the part that is about it, because a person
+reviews them one by one. These questions stay with the reviewer:
+
+- What a number or an enum means, and whether a buffer is large enough
+- Who releases an object or a text
+- The order of parameters of the same type
+- The methods of an interface with `InterfaceIsIDispatch`, because they have no slots
+
+#### Draft the entries
 
 Nobody has to write these entries by hand. `draft-catalog` writes them for the
-constants, enums, GUIDs and handles that have a name from Windows and no entry yet:
+constants, enums, GUIDs, handles and COM interfaces that have a name from Windows and
+no entry yet:
 
 ```powershell
 hairs assurance draft-catalog --root . --catalog references/windows.json --metadata references/Windows.Win32.winmd --metadata-version 71.0.60-preview --path src/Interop
@@ -574,8 +661,9 @@ hairs assurance draft-catalog --root . --catalog references/windows.json --metad
 
 It finds the place in the metadata by the name and never by the value. A wrong
 value therefore contradicts its place, instead of leading to another constant that
-happens to have it. Use `--path` to select the code for Windows, because other code
-can have the same names. For example, `POLLIN` has another value on Linux.
+happens to have it. Only a COM interface with a name of its own is found by its ID.
+Use `--path` to select the code for Windows, because other code can have the same
+names. For example, `POLLIN` has another value on Linux.
 
 The output starts with what needs a decision:
 
@@ -583,7 +671,7 @@ The output starts with what needs a decision:
   move the entry to `unrelated`, a list next to `entries`. Then the next draft
   leaves it out as well.
 - **Results that HAIRS cannot judge.** For example, name the missing members of an
-  enum in `members`.
+  enum in `members`. For a COM interface, the output says which parameter to look at.
 - **Names that Windows has for different values.** Add an entry for the one that is
   meant. A single word is often short for a longer name. `XBUTTON1`, for example,
   is a constant of its own, but it can also mean `VK_XBUTTON1`.
@@ -729,7 +817,10 @@ the size, the alignment and the bytes that each field covers with
 the pinned WinMD. A struct may nest its fields in another way or leave out an
 alternative of a union, as .NET's own `NativeOverlapped` does for
 `OVERLAPPED`. If it covers the same bytes with fields of another size or kind,
-the result is incomplete. So is a struct with an inline array or a fixed buffer.
+the result is incomplete. So is a struct that names the padding, and one with an
+inline array or a fixed buffer. A field that covers only a part of a number is a
+contradiction. A struct can leave out a field if it states its size or its offsets
+with `StructLayout`. Any other one is incomplete, even if it has the right size.
 Names of fields are not compared either, so check their order yourself.
 With `--platform x86`, `x64`, or `ARM64`, it computes
 byte sizes, alignment, and sequential offsets using the importing project's
@@ -738,9 +829,9 @@ pointers for x86 and eight-byte pointers for x64 and ARM64. Without one of
 these platforms, the layouts have to agree for both pointer sizes.
 The verifier inspects metadata without executing target-architecture code. The covered project
 sources must compile with the core library and the covered project
-references. HAIRS runs no source generators and adds no implicit usings, so
-one `LibraryImport` method, or one file that relies on implicit usings, leaves
-every layout check of its project incomplete. The report shows the first
+references. HAIRS runs no source generators, so one `LibraryImport` method leaves
+every layout check of its project incomplete. It adds the usings that the SDK has
+for `ImplicitUsings`, but not those from `Using` items. The report shows the first
 compiler errors. References are evaluated in import order and can use known
 properties in their paths and conditions. Conditional `ProjectReference Remove`
 items remove earlier references, including literal references to files
@@ -1042,8 +1133,8 @@ evaluation time in `culture`. An empty name represents the invariant culture.
 The report records the pack version, assembly count, and a
 fingerprint of the reference assembly set. An explicit framework whose
 pack is missing, unreadable, or unsupported produces incomplete layout
-evidence. With no target framework selected, HAIRS uses the host core
-library for the original core-library-only check. [Microsoft reference assembly documentation](https://learn.microsoft.com/dotnet/standard/assembly/reference-assemblies)
+evidence. With no target framework selected, HAIRS uses the core library and the
+interop library of the .NET version that it runs on. [Microsoft reference assembly documentation](https://learn.microsoft.com/dotnet/standard/assembly/reference-assemblies)
 Unsupported field storage
 or unresolved types produce incomplete evidence. Opaque arguments still verify only
 the pointer slot. For a managed `bool` projected

@@ -28,7 +28,7 @@ Its goal is not to guarantee that software is free of vulnerabilities, but to ma
 - **Layered Assurance:**
   - **File Review Engine:** Content-addressed file freshness with SHA-256 hashes (line endings normalized for text, byte for byte for binaries and shell scripts), structured reviewer decisions, and anchored review notes.
   - **Declaration Assurance Gate:** In-source code annotations (`// Hairs-AI:`, `// Hairs-Human:`, `// Hairs-Falsified-If:`) with Roslyn-driven structural fingerprinting, state machines, and release verification gates.
-  - **Deterministic Verification:** Opt-in comparison of constants, enums, GUIDs and P/Invoke declarations with human-approved, fingerprinted references. A contradiction fails the check, and a matching low-risk constant can satisfy the release gate. [Setup and supported scopes](workflow.md#deterministic-verification)
+  - **Deterministic Verification:** Opt-in comparison of constants, enums, GUIDs, COM interfaces and P/Invoke declarations with human-approved, fingerprinted references. A contradiction fails the check, and a matching low-risk constant can satisfy the release gate. [Setup and supported scopes](workflow.md#deterministic-verification)
 - **Supply Chain Audit:** Review state of workflows, build scripts, package manifests, tool configuration and vendored code. [What is covered](concepts.md#supply-chain-integrity-review)
 - **Review Wizard:** A guided, resumable terminal review of a component's declarations, from preparation to signed fingerprints. [How to run it](workflow.md#review-wizard)
 - **Strict Verification Standards:** Built with `LangVersion=latest`, `Nullable=enable`, and `TreatWarningsAsErrors=true`.

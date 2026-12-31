@@ -42,13 +42,14 @@ Some facts need no judgement. Whether a file has changed, or whether a constant 
 | An excluded file has not changed | Its hash in the manifest | `assurance check` fails until `generate` runs |
 | A constant is correct | A C# declaration that a person approved | A contradiction fails `assurance check`. A match can satisfy the release gate. |
 | A constant, an enum or a GUID has the value that Windows uses | Pinned Windows metadata | A contradiction fails `assurance check`. A constant with the same name and type can satisfy the release gate. |
+| A COM interface has the ID, the methods and the order that Windows uses | Pinned Windows metadata | A contradiction fails `assurance check`. A match does not replace a signature. |
 | A `DllImport` declaration is correct, and so are two of the structs behind it | Pinned Windows metadata and documentation, or a C# declaration that a person approved | A contradiction fails `assurance check`. A match does not replace a signature. |
 
 The first four are always on. The others need a [verification policy](workflow.md#deterministic-verification), in which a person approves the rules, the references and the verifier once. Even then, a match counts for a release only for a constant assessed `None` or `Low` for both security and IP.
 
 A contradiction stops the check whoever has signed the declaration, because a signature cannot make a wrong value right. If HAIRS cannot judge a difference, it says so and leaves the decision to a person. If the policy cannot be applied, the check fails as well, because otherwise nobody would notice that nothing is compared.
 
-> **Known limits:** HAIRS compares only declarations that a catalog mentions. It counts the imports and constants without an entry, but does not require one. [What is planned](deterministic-verification-roadmap.md)
+> **Known limits:** HAIRS compares only declarations that a catalog mentions. It counts the imports, COM interfaces and constants without an entry, but does not require one. [What is planned](deterministic-verification-roadmap.md)
 
 ---
 

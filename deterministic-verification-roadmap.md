@@ -10,6 +10,7 @@ Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of it
 |---|---|---|
 | Constants | A C# declaration that a person approved | Yes, if rated `None` or `Low` for security and IP |
 | Constants, enums, GUIDs and handles | Pinned Windows metadata | Constants with the same name and type, with the same limit |
+| COM interfaces and their methods | Pinned Windows metadata | No |
 | `DllImport` methods as a whole | A C# declaration that a person approved | No |
 | `DllImport` methods, property by property | Pinned Windows metadata and documentation | No |
 | The structs `SECURITY_ATTRIBUTES` and `OVERLAPPED` behind an import | Pinned Windows metadata | No |
@@ -34,7 +35,7 @@ More checks only help if a bad result stops something. Before this step, it coul
 - [x] **So does a policy that cannot be applied**, for example after a HAIRS update, and a pinned file that is missing or has changed.
 - [x] **Values are compared, not spelling.** `0x2A` equals `42`, and `nint` can stand for a pointer. A difference that HAIRS cannot judge is incomplete, not failed. In a test, 9 of 12 correct ways to write the same Windows import used to fail.
 - [x] **Reviewers see the results.** The review wizard shows them next to each declaration, and `assurance status` counts them. The generated reports only say that there is a policy, because a result can depend on the machine.
-- [x] **Declarations without a reference are listed**, both imports and constants.
+- [x] **Declarations without a reference are listed**: imports, COM interfaces and constants.
 - [x] **The inputs are watched.** `hairs supply-chain` lists the policy, the catalogs and the pinned files. The manifest records the content of files that are left out with `exclude`.
 - [x] **A policy can use several catalogs**, for example Windows metadata and an RFC.
 - [x] **Incomplete results say why**, for example with the first compiler errors. The report also records the .NET version, which the verifier fingerprint does not cover, and file times used in project conditions, which differ between machines.
@@ -55,10 +56,11 @@ More checks only help if a bad result stops something. Before this step, it coul
 The pinned metadata also describes constants, COM interfaces, structs and callbacks, so these checks need no additional source.
 
 - [x] **Constants, enums and GUIDs.** The new scope `win32-constant` compares them, and handles as well. [How it works](workflow.md#compare-constants-enums-and-guids-with-windows)
-- [x] **Draft the catalog.** `hairs assurance draft-catalog` writes the entries, because nobody wants to write hundreds of them by hand. It finds the places by name only, and a person still has to approve the file. [How it works](workflow.md#draft-the-entries) For the pilot, it drafts 502 entries in about four seconds. 494 match, and HAIRS cannot judge four. Four contradict Windows: three of the wrong values, and `E_NOTFOUND`, which has another meaning there. The fourth wrong value has another name than in Windows, so a person has to write its entry. For two more names, a person has to choose the right constant.
-- [ ] **COM interfaces.** Compare the interface ID, the base interface, and the order and signatures of the methods. The metadata knows 40 of the pilot's 41 interface IDs, and the last one is one of the four errors.
+- [x] **Draft the catalog.** `hairs assurance draft-catalog` writes the entries, because nobody wants to write hundreds of them by hand. It finds the places by name only, and a person still has to approve the file. [How it works](workflow.md#draft-the-entries) For the constants of the pilot, it drafts 502 entries. 494 match, and HAIRS cannot judge four. Four contradict Windows: three of the wrong values, and `E_NOTFOUND`, which has another meaning there. The fourth wrong value has another name than in Windows, so a person has to write its entry. For two more names, a person has to choose the right constant.
+- [x] **COM interfaces.** The new scope `win32-com-interface` compares the ID, the base, and each method in its slot, for `GeneratedComInterface` and for `ComImport`. [How it works](workflow.md#compare-com-interfaces-with-windows) `draft-catalog` writes these entries as well. Of the pilot's 41 interfaces with 313 methods, 33 match, and HAIRS cannot judge seven. The last one has the wrong ID, which is one of the four errors above.
 - [ ] **Imports as people write them.** `LibraryImport` and short attribute names come first. The [P/Invoke roadmap](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) has the measured order. Then draft their entries as well. The pilot needs 190 of them, and each one also needs a fact from the documentation.
 - [ ] **Structs and callbacks on their own.** HAIRS can already compare layouts, but only for two structs that an import points to. The pilot declares 57 structs with a fixed layout and 54 delegates for Windows.
+- [ ] **Slot numbers.** Some code calls a COM method by its number, without an interface in C#. The pilot has 50 such constants for Direct2D, DirectWrite and DXGI, such as `VtblSetTransform = 30`. All of them match the metadata, but only a script has compared them so far.
 
 ### 3. Secure the signature
 
