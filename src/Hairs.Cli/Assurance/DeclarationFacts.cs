@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -19,11 +18,6 @@ namespace Hairs.Cli.Assurance;
 /// </summary>
 internal sealed class DeclarationFacts
 {
-    // Constants are evaluated on their own, so nothing in the component can change what they mean.
-    private static readonly CSharpCompilation Isolated = CSharpCompilation.Create("constant",
-        references: [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
-        options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-
     private readonly Dictionary<string, Fact> facts = new(StringComparer.Ordinal);
     private object? constant;
 
@@ -70,7 +64,7 @@ internal sealed class DeclarationFacts
             {
                 Fact? wanted = expected.facts.TryGetValue(name, out Fact stated) ? stated : null;
                 Fact? found = actual.facts.TryGetValue(name, out stated) ? stated : null;
-                bool contradiction = name == "value" ? !IsSameNumber(expected.constant, actual.constant) : Contradict(name, wanted, found);
+                bool contradiction = name == "value" ? !NamedValue.IsSameNumber(expected.constant, actual.constant) : Contradict(name, wanted, found);
                 return new Win32PInvoke.Property(name, wanted?.Text == found?.Text ? "passed"
                     : contradiction ? "failed" : "incomplete", wanted?.Text, found?.Text);
             })];
@@ -88,43 +82,16 @@ internal sealed class DeclarationFacts
     // The type, name and value of a constant that depends on nothing but itself.
     private static DeclarationFacts ReadConstant(MemberDeclarationSyntax node, bool statedOnly)
     {
-        if (node is not FieldDeclarationSyntax { Declaration: { Variables: [{ Initializer.Value: { } value }] } declaration } field ||
-            !field.Modifiers.Any(SyntaxKind.ConstKeyword))
-            return new("Only a field that declares one constant can be compared.");
-        if (field.AttributeLists.Count != 0)
-            return new("A constant with an attribute cannot be compared.");
-        if (!IsBuiltIn(declaration.Type))
-            return new($"The type {Quote(declaration.Type)} is not written as a C# keyword.");
-        if (value.DescendantNodesAndSelf().FirstOrDefault(part => !IsSelfContained(part)) is { } other)
-            return new($"The value uses {Quote(other)}. Only literals, operators and built-in types can be compared.");
+        NamedValue read = NamedValue.ReadConstant(node, fromFile: !statedOnly);
+        if (read.Problem is { } problem)
+            return new(problem);
 
-        // Only the tokens count. Comments and directives around them change nothing.
-        string text = string.Join(' ', field.DescendantTokens().Select(token => token.Text));
-        if (Evaluate(text) is not { HasConstantValue: true } constant)
-            return new($"The value is not a constant of type {Quote(declaration.Type)}.");
-        // The same commit has other line endings on another machine, and the compiler takes them as they are.
-        string unix = text.Replace("\r\n", "\n", StringComparison.Ordinal);
-        if (!statedOnly && unix.Contains('\n') && !Equals(Evaluate(unix)?.ConstantValue,
-            Evaluate(unix.Replace("\n", "\r\n", StringComparison.Ordinal))?.ConstantValue))
-            return new("The value depends on a line break of the file, which Git can change on checkout.");
-
-        var read = new DeclarationFacts(null)
-        {
-            IsUnmistakable = !declaration.DescendantNodes().Any(IsRedefinable),
-            constant = constant.ConstantValue,
-        };
-        read.AddAccessibility(field, statedOnly);
-        read.Add("type", new(constant.Type.ToDisplayString()));
-        read.Add("name", new(constant.Name, constant.Name));
-        read.Add("value", new(Primitive(constant.ConstantValue)));
-        return read;
-
-        static IFieldSymbol? Evaluate(string text)
-        {
-            SyntaxTree tree = CSharpSyntaxTree.ParseText($"class Constant {{ {text} }}", new CSharpParseOptions(LanguageVersion.Latest));
-            return Isolated.AddSyntaxTrees(tree).GetSemanticModel(tree)
-                .GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single()) as IFieldSymbol;
-        }
+        var facts = new DeclarationFacts(null) { IsUnmistakable = read.IsUnmistakable, constant = read.Value };
+        facts.AddAccessibility(node, statedOnly);
+        facts.Add("type", new(read.Type!));
+        facts.Add("name", new(read.Name, read.Name));
+        facts.Add("value", new(Primitive(read.Value)));
+        return facts;
     }
 
     // What a DllImport method imports, and how.
@@ -341,22 +308,6 @@ internal sealed class DeclarationFacts
         static bool IsVariant(string name, string other) => other == name + "A" || other == name + "W";
     }
 
-    private static bool IsBuiltIn(TypeSyntax type) => type is PredefinedTypeSyntax || IsRedefinable(type);
-
-    private static bool IsRedefinable(SyntaxNode node) => node is IdentifierNameSyntax { Identifier.ValueText: "nint" or "nuint" };
-
-    // Without a name that something else declares, a value is the same wherever the declaration stands.
-    private static bool IsSelfContained(SyntaxNode node) => node switch
-    {
-        LiteralExpressionSyntax or ParenthesizedExpressionSyntax or PrefixUnaryExpressionSyntax or BinaryExpressionSyntax or
-            ConditionalExpressionSyntax or CheckedExpressionSyntax or CastExpressionSyntax or DefaultExpressionSyntax or
-            SizeOfExpressionSyntax or PredefinedTypeSyntax => true,
-        MemberAccessExpressionSyntax access => access.Expression is PredefinedTypeSyntax,
-        IdentifierNameSyntax { Parent: MemberAccessExpressionSyntax } => true,
-        IdentifierNameSyntax { Parent: CastExpressionSyntax or DefaultExpressionSyntax or SizeOfExpressionSyntax } => IsRedefinable(node),
-        _ => false,
-    };
-
     private static string Attribute(AttributeSyntax attribute)
     {
         var arguments = attribute.ArgumentList?.Arguments ?? default;
@@ -390,36 +341,9 @@ internal sealed class DeclarationFacts
         return InteropMember.IsMatch(text) ? new(text, Unmanaged(text) ?? text) : new(text);
     }
 
-    private static string Primitive(object? value) =>
+    /// <summary>A constant as C# writes it, so text differs from a number.</summary>
+    internal static string Primitive(object? value) =>
         value is null ? "null" : SymbolDisplay.FormatPrimitive(value, quoteStrings: true, useHexadecimalNumbers: false) ?? "null";
-
-    // Whether two constants of different types can stand for the same number. The more precise one is rounded. A
-    // negative integer can also stand for its bytes: as an int, -1073741819 is what C# makes of 0xC0000005.
-    private static bool IsSameNumber(object? expected, object? actual)
-    {
-        if (Number(expected) is not { } wanted || Number(actual) is not { } found ||
-            wanted is float or double && wanted.GetType() == found.GetType())
-            return false;
-        if (wanted is float || found is float)
-            return Convert.ToSingle(wanted, CultureInfo.InvariantCulture) == Convert.ToSingle(found, CultureInfo.InvariantCulture);
-        if (wanted is double || found is double)
-            return Convert.ToDouble(wanted, CultureInfo.InvariantCulture) == Convert.ToDouble(found, CultureInfo.InvariantCulture);
-        return Values(wanted).Intersect(Values(found)).Any();
-
-        static object? Number(object? value) => value switch
-        {
-            null or string or bool => null,
-            char character => (ushort)character,
-            _ => value,
-        };
-
-        static IEnumerable<decimal> Values(object number)
-        {
-            decimal value = Convert.ToDecimal(number, CultureInfo.InvariantCulture);
-            int bits = number switch { sbyte => 8, short => 16, int => 32, long => 64, _ => 0 };
-            return value < 0 && bits != 0 ? [value, value + (decimal)(UInt128.One << bits)] : [value];
-        }
-    }
 
     /// <summary>The source of a node for a message: on one line, and not longer than needed to find it.</summary>
     internal static string Quote(SyntaxNode node)

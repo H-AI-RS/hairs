@@ -155,6 +155,8 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 | Policy & Evidence | [DeterministicVerification.cs](src/Hairs.Cli/Assurance/DeterministicVerification.cs) | Checks the approved fingerprints, compares each catalog entry, reports J12, and decides which evidence counts for J11. |
 | Constants & Native Declarations | [DeclarationFacts.cs](src/Hairs.Cli/Assurance/DeclarationFacts.cs) | Reads what a C# declaration means, and tells a contradiction from a difference that cannot be judged. |
 | Output | [AssuranceVerificationOutput.cs](src/Hairs.Cli/Assurance/AssuranceVerificationOutput.cs) | Shows the results in `check`, `status` and the wizard. |
+| Named Values | [NamedValue.cs](src/Hairs.Cli/Assurance/NamedValue.cs) | Evaluates constants, enums, and GUIDs or handles made of literals, each on its own. |
+| Windows Values | [Win32PInvoke.Constants.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Constants.cs) | Finds a value in the pinned Windows metadata by the place an entry names, and compares names and values. |
 | Import Check | [Win32PInvoke.cs](src/Hairs.Cli/Assurance/Win32PInvoke.cs) | Compares a `DllImport` with the pinned Windows metadata: library, entry point, calling convention, signature, and marshalling. |
 | Callbacks, Buffers, Handles | [Win32PInvoke.Interop.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Interop.cs) | Function pointers, byte arrays, and `SafeHandle` release methods. |
 | Struct Layout | [Win32PInvoke.Layout.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Layout.cs) | Compiles the covered sources in memory and compares sizes, alignment, and the bytes that each field covers. |
@@ -166,7 +168,7 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 326 test methods, which expand to 1,004 test cases. 16 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
+The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 351 test methods, which expand to 1,227 test cases. 31 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.
@@ -188,6 +190,7 @@ The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 3
 - `AssuranceGenerateCommandTests`: CLI-level testing of `generate`, `check`, `status`, the record of excluded files, and GitHub actions formatting.
 - `AssuranceWizardTests`: Preview, preparation and retry, scripted review, invalidated approvals, and finalization.
 - `DeterministicVerificationTests`: What counts for a release, what fails the check (J12), what needs a person, and how check, status and the wizard show it.
+- `Win32ConstantTests`: Constants, enums, GUIDs and handles compared with Windows metadata, and which of them count for a release.
 - `Win32PInvokeTests`: Signatures, marshalling, struct layouts, project evaluation, and the pinned Windows metadata.
 - `Win32ProjectEvaluationTests`: Comparison of project evaluation with the installed SDK by running `dotnet msbuild`.
 

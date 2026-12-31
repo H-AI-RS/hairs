@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis.CSharp;
@@ -15,7 +16,25 @@ internal sealed partial class Win32PInvoke
 {
     private sealed record ProjectInputs(IReadOnlyList<string> Symbols, IReadOnlySet<string>? CompileFiles,
         string? CompileProblem, IReadOnlyList<LayoutReference>? ProjectReferences, string? ReferenceProblem, BuildSelection EffectiveBuild,
-        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling);
+        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling, IReadOnlyList<OtherBuild> OtherBuilds, UnknownSymbols? UnknownSymbols);
+
+    /// <summary>Another build that the options and the project leave possible.</summary>
+    /// <param name="Reason">What makes the difference, and which option helps.</param>
+    internal sealed record OtherBuild(IReadOnlyList<string> Symbols, string Reason);
+
+    /// <summary>Preprocessor symbols that HAIRS cannot tell, so that every build may have them or not.</summary>
+    internal sealed record UnknownSymbols(Func<string, bool> Include, string Reason);
+
+    // NET, NET48, NET8_0_OR_GREATER, NETSTANDARD2_0, WINDOWS and WINDOWS10_0_19041_0_OR_GREATER.
+    private static readonly Regex FrameworkSymbol = new(
+        @"^(?:NET|NETCOREAPP|NETSTANDARD|NETFRAMEWORK|WINDOWS|ANDROID|IOS|MACCATALYST|MACOS|TVOS|TIZEN|BROWSER)(?:[0-9][0-9_]*(?:_OR_GREATER)?)?$",
+        RegexOptions.CultureInvariant);
+
+    private static readonly string[] DesktopVersions =
+        ["20", "30", "35", "40", "45", "451", "452", "46", "461", "462", "47", "471", "472", "48", "481"];
+
+    // net10.0-windows10.0.19041.0 is net10.0 with symbols for a platform.
+    private static readonly Regex PlatformFramework = new(@"^(net[0-9]+\.[0-9]+)-([a-z]+)[0-9.]*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static ProjectInputs? ReadProjectInputs(XDocument document, string root, string projectFile,
         BuildSelection build, List<LayoutSource> imports, IEnumerable<string> candidates, bool checkFramework, out string? problem)
@@ -33,7 +52,7 @@ internal sealed partial class Win32PInvoke
             // project's TargetFramework before choosing a compatible build.
             var discoveryImports = new List<LayoutSource>();
             var discovery = new SymbolProperties(root, projectFile, build with { TargetFramework = null },
-                discoveryImports, discoverFramework: true);
+                discoveryImports, startFramework: "");
             bool evaluated = ReadProperties(discovery, out _);
             imports.AddRange(discoveryImports.Except(imports));
             if (!evaluated || !discovery.TrySelectReferenceFramework(build.TargetFramework, out string? selected))
@@ -45,7 +64,16 @@ internal sealed partial class Win32PInvoke
             build = build with { TargetFramework = selected };
         }
 
-        var evaluator = new SymbolProperties(root, projectFile, build, imports);
+        // Nobody has to select a framework if the project names a single one.
+        (IReadOnlyList<string> Names, string? Start) own = ([], null);
+        if (dotnetSdk && build.TargetFramework is null)
+        {
+            var discovery = new SymbolProperties(root, projectFile, build, [], startFramework: "");
+            if (ReadProperties(discovery, out _))
+                own = discovery.Frameworks;
+        }
+
+        var evaluator = new SymbolProperties(root, projectFile, build, imports, own.Start);
         if (!ReadProperties(evaluator, out int implicitCompileStart) ||
             evaluator["DefineConstants"] is not { } constants ||
             !evaluator.TrySwitch("DisableImplicitFrameworkDefines", out bool disableFramework) ||
@@ -64,12 +92,16 @@ internal sealed partial class Win32PInvoke
         if (declared.Any(symbol => !SyntaxFacts.IsValidIdentifier(symbol) || symbol is "true" or "false"))
             return null;
 
+        // The symbols of each configuration and of each framework that is possible. HAIRS reads the first of them.
         var symbols = new HashSet<string>(declared, StringComparer.Ordinal);
-        if (dotnetSdk && !evaluator.HasGlobalDefineConstants && !disableConfiguration && effective.Configuration is { } configuration)
+        string[][] configurations = [[]];
+        IReadOnlySet<string>[] frameworks = [new HashSet<string>()];
+        UnknownSymbols? unknown = null;
+        string frameworkReason = "";
+        if (dotnetSdk && !evaluator.HasGlobalDefineConstants && !disableConfiguration)
         {
-            string implicitDefine = configuration.ToUpperInvariant().Replace('-', '_').Replace('.', '_').Replace(' ', '_');
-            if (SyntaxFacts.IsValidIdentifier(implicitDefine))
-                symbols.Add(implicitDefine);
+            string? implicitDefine = effective.Configuration?.ToUpperInvariant().Replace('-', '_').Replace('.', '_').Replace(' ', '_');
+            configurations = implicitDefine is null ? [[], ["DEBUG"], ["RELEASE"]] : SyntaxFacts.IsValidIdentifier(implicitDefine) ? [[implicitDefine]] : [[]];
         }
 
         if (dotnetSdk && !evaluator.HasGlobalDefineConstants && !disableFramework)
@@ -77,36 +109,36 @@ internal sealed partial class Win32PInvoke
             if (disableTracing)
                 symbols.Remove("TRACE");
 
-            if (effective.TargetFramework is { } target && TryReadCoreFramework(target, out Version? version))
-            {
-                symbols.UnionWith(["NET", "NETCOREAPP",
-                    FormattableString.Invariant($"NET{version.Major}_{version.Minor}")]);
-                AddLegacyCoreCompatibilitySymbols(symbols, version);
-                for (int major = 5; major <= version.Major; major++)
-                    symbols.Add(FormattableString.Invariant($"NET{major}_0_OR_GREATER"));
-                symbols.Add(FormattableString.Invariant($"NET{version.Major}_{version.Minor}_OR_GREATER"));
-            }
-            else if (effective.TargetFramework is { } legacy && TryReadLegacyCoreFramework(legacy, out Version? legacyVersion))
-            {
-                symbols.UnionWith(["NETCOREAPP", FormattableString.Invariant($"NETCOREAPP{legacyVersion.Major}_{legacyVersion.Minor}")]);
-                AddLegacyCoreCompatibilitySymbols(symbols, legacyVersion);
-            }
-            else if (effective.TargetFramework is { } standard && TryReadStandardFramework(standard, out Version? standardVersion))
-            {
-                symbols.UnionWith(["NETSTANDARD", FormattableString.Invariant($"NETSTANDARD{standardVersion.Major}_{standardVersion.Minor}")]);
-                for (int major = 1; major <= standardVersion.Major; major++)
-                {
-                    int lastMinor = major == standardVersion.Major ? standardVersion.Minor : 6;
-                    for (int minor = 0; minor <= lastMinor; minor++)
-                        symbols.Add(FormattableString.Invariant($"NETSTANDARD{major}_{minor}_OR_GREATER"));
-                }
-            }
+            IReadOnlyList<string> names = effective.TargetFramework is { } target ? [target] : own.Names;
+            frameworkReason = "The code depends on the target framework, and " + (names is [var single] ? $"HAIRS does not know all symbols of {single}."
+                : $"{Path.GetRelativePath(Path.GetFullPath(root), projectFile).Replace('\\', '/')} does not say which one is used. Select one with --target-framework.");
+            var known = names.Select(ReadFrameworkSymbols).ToArray();
+            string[] platforms = [.. known.Select(framework => framework.Platform).OfType<string>()];
+            if (known.Length == 0 || known.Any(framework => framework.Symbols is null))
+                unknown = new(FrameworkSymbol.IsMatch, frameworkReason);
+            else
+                frameworks = [.. known.Select(framework => framework.Symbols!)];
+            // The installed SDK decides which versions of a platform have a symbol.
+            if (unknown is null && platforms.Length != 0)
+                unknown = new(symbol => platforms.Any(platform => symbol.StartsWith(platform, StringComparison.Ordinal) &&
+                    symbol.Length > platform.Length && char.IsAsciiDigit(symbol[platform.Length])), frameworkReason);
         }
 
-        return new ProjectInputs([.. symbols.Order(StringComparer.Ordinal)], compileFiles, compileProblem,
+        // What differs in one respect comes first, because its reason is the right one.
+        OtherBuild[] others = [.. from configuration in Enumerable.Range(0, configurations.Length)
+            from framework in Enumerable.Range(0, frameworks.Length)
+            where configuration + framework != 0
+            orderby configuration != 0 && framework != 0
+            select new OtherBuild(With(configuration, framework),
+                configuration == 0 ? frameworkReason : "The code depends on the configuration. Select one with --configuration.")];
+
+        return new ProjectInputs(With(0, 0), compileFiles, compileProblem,
             evaluator.SelectProjectReferences(), evaluator.ReferenceProblem, effective, evaluator.FileTimes,
             // The SDK turns this property into an attribute. A value that cannot be read may be true.
-            DisablesMarshalling: !evaluator.TrySwitch("DisableRuntimeMarshalling", out bool disabled) || disabled);
+            DisablesMarshalling: !evaluator.TrySwitch("DisableRuntimeMarshalling", out bool disabled) || disabled, others, unknown);
+
+        string[] With(int configuration, int framework) =>
+            [.. symbols.Union(configurations[configuration]).Union(frameworks[framework]).Order(StringComparer.Ordinal)];
 
         bool ReadProperties(SymbolProperties properties, out int implicitStart)
         {
@@ -118,9 +150,64 @@ internal sealed partial class Win32PInvoke
                 properties.ApplySdkDefaults();
                 implicitStart = properties.CompileItemGroupCount;
             }
-            return properties.Read(project, projectFile) &&
-                (!dotnetSdk || properties.ImportDirectoryFile("Directory.Build.targets"));
+            if (!properties.Read(project, projectFile))
+                return false;
+            // The SDK looks at the framework here. Directory.Build.targets comes too late to change it.
+            properties.Frameworks = properties.ReadFrameworks();
+            return !dotnetSdk || properties.ImportDirectoryFile("Directory.Build.targets");
         }
+    }
+
+    // The symbols that the SDK defines for a framework, or null if HAIRS does not know them, and the platform that has more.
+    private static (IReadOnlySet<string>? Symbols, string? Platform) ReadFrameworkSymbols(string framework)
+    {
+        var symbols = new HashSet<string>(StringComparer.Ordinal);
+        Match platform = PlatformFramework.Match(framework);
+        if (TryReadCoreFramework(platform.Success ? platform.Groups[1].Value : framework, out Version? version))
+        {
+            symbols.UnionWith(["NET", "NETCOREAPP",
+                FormattableString.Invariant($"NET{version.Major}_{version.Minor}")]);
+            AddLegacyCoreCompatibilitySymbols(symbols, version);
+            for (int major = 5; major <= version.Major; major++)
+                symbols.Add(FormattableString.Invariant($"NET{major}_0_OR_GREATER"));
+            symbols.Add(FormattableString.Invariant($"NET{version.Major}_{version.Minor}_OR_GREATER"));
+            if (!platform.Success)
+                return (symbols, null);
+
+            string name = platform.Groups[2].Value.ToUpperInvariant();
+            symbols.Add(name);
+            return (symbols, name);
+        }
+
+        int desktop = framework.StartsWith("net", StringComparison.OrdinalIgnoreCase) ? Array.IndexOf(DesktopVersions, framework[3..]) : -1;
+        if (desktop >= 0)
+        {
+            symbols.UnionWith(["NETFRAMEWORK", "NET" + DesktopVersions[desktop]]);
+            symbols.UnionWith(DesktopVersions.Take(desktop + 1).Select(older => $"NET{older}_OR_GREATER"));
+            return (symbols, null);
+        }
+
+        if (TryReadLegacyCoreFramework(framework, out Version? legacyVersion))
+        {
+            symbols.UnionWith(["NETCOREAPP", FormattableString.Invariant($"NETCOREAPP{legacyVersion.Major}_{legacyVersion.Minor}")]);
+            AddLegacyCoreCompatibilitySymbols(symbols, legacyVersion);
+            return (symbols, null);
+        }
+
+        if (TryReadStandardFramework(framework, out Version? standardVersion))
+        {
+            symbols.UnionWith(["NETSTANDARD", FormattableString.Invariant($"NETSTANDARD{standardVersion.Major}_{standardVersion.Minor}")]);
+            for (int major = 1; major <= standardVersion.Major; major++)
+            {
+                int lastMinor = major == standardVersion.Major ? standardVersion.Minor : 6;
+                for (int minor = 0; minor <= lastMinor; minor++)
+                    symbols.Add(FormattableString.Invariant($"NETSTANDARD{major}_{minor}_OR_GREATER"));
+            }
+
+            return (symbols, null);
+        }
+
+        return (null, null);
     }
 
     private static void AddLegacyCoreCompatibilitySymbols(HashSet<string> symbols, Version framework)
@@ -134,9 +221,10 @@ internal sealed partial class Win32PInvoke
 
     // Evaluate local XML in import order without executing targets or loading
     // SDK/package imports to obtain project inputs.
-    private sealed partial class SymbolProperties(string root, string projectFile, BuildSelection build, List<LayoutSource> imports, bool discoverFramework = false)
+    // Without a selected framework, the property TargetFramework has the value startFramework. Null means that it is unknown.
+    private sealed partial class SymbolProperties(string root, string projectFile, BuildSelection build, List<LayoutSource> imports, string? startFramework = null)
     {
-        private readonly Dictionary<string, string?> properties = InitialProperties(build, discoverFramework);
+        private readonly Dictionary<string, string?> properties = InitialProperties(build, startFramework);
         private readonly HashSet<string> globals = ReadGlobals(build.GlobalProperties).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> removed = SplitAssignments(build.RemovedProperties).ToHashSet(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> visiting = new(PathComparer);
@@ -214,16 +302,31 @@ internal sealed partial class Win32PInvoke
         private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
         internal string? this[string name] => properties.GetValueOrDefault(name);
+
+        /// <summary>
+        /// The frameworks that a project names, and what TargetFramework is when MSBuild starts to read the project:
+        /// nothing, or an entry of TargetFrameworks. If there are several, it is unknown.
+        /// </summary>
+        internal (IReadOnlyList<string> Names, string? Start) Frameworks { get; set; } = ([], null);
+
+        internal (IReadOnlyList<string> Names, string? Start) ReadFrameworks()
+        {
+            string? single = this["TargetFramework"];
+            string[] names = single is { Length: > 0 } ? [single]
+                : single == "" && this["TargetFrameworks"] is { } several ? [.. SplitAssignments(several).Distinct(StringComparer.OrdinalIgnoreCase)] : [];
+            return !names.All(IsBuildSelectionName) ? ([], null) : (names, single is { Length: > 0 } ? "" : names is [var only] ? only : null);
+        }
+
         internal bool HasGlobalDefineConstants => globals.Contains("DefineConstants");
 
-        private static Dictionary<string, string?> InitialProperties(BuildSelection build, bool discoverFramework)
+        private static Dictionary<string, string?> InitialProperties(BuildSelection build, string? startFramework)
         {
             var result = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["DefineConstants"] = "",
                 ["Configuration"] = build.Configuration,
                 ["Platform"] = build.Platform,
-                ["TargetFramework"] = discoverFramework ? "" : build.TargetFramework,
+                ["TargetFramework"] = build.TargetFramework ?? startFramework,
                 ["DefaultItemExcludes"] = "",
                 ["DefaultExcludesInProjectFolder"] = "",
                 ["DefaultItemExcludesInProjectFolder"] = "",
@@ -414,8 +517,8 @@ internal sealed partial class Win32PInvoke
                 if (active != false)
                 {
                     properties[name] = active == true && !property.HasElements ? Expand(property.Value, file) : null;
-                    if (discoverFramework && (name.Equals("TargetFramework", StringComparison.OrdinalIgnoreCase) ||
-                        name.Equals("TargetFrameworks", StringComparison.OrdinalIgnoreCase)))
+                    if (name.Equals("TargetFramework", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("TargetFrameworks", StringComparison.OrdinalIgnoreCase))
                         frameworkDeclarationFile = file;
                 }
             }

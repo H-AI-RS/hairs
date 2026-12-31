@@ -368,7 +368,7 @@ lineage when multiple references appear to agree.
    {
      "schema": 1,
      "reviewer": "Reviewer Name",
-     "rulesetVersion": "1.2.0",
+     "rulesetVersion": "1.3.0",
      "verifierFingerprint": "",
      "references": [
        { "file": "references.json", "fingerprint": "" }
@@ -411,12 +411,13 @@ lineage when multiple references appear to agree.
 
 #### Scopes and Results
 
-Each catalog entry names one of three scopes:
+Each catalog entry names one of four scopes:
 
 | `scope` | What is compared | A match can satisfy `J11` |
 |---|---|---|
 | `literal-constant-declaration` | A constant, with the C# declaration in the entry | Yes |
 | `native-api-declaration-syntax` | A `DllImport` method, with the C# declaration in the entry | No |
+| `win32-constant` | A constant, an enum, or a GUID or handle made of literals, with [Windows metadata](#compare-constants-enums-and-guids-with-windows) | Only for a constant with the same name and type |
 | `win32-pinvoke` | The properties of a `DllImport` method, with [Windows metadata and documentation](#pin-windows-sdk-metadata-and-documentation) | No |
 
 The ruleset `HAIRS.CSharp.Declaration` compares what a declaration means, not
@@ -472,7 +473,8 @@ without anyone noticing:
   incomplete.
 
 `assurance check` ends its list with the number of imports and constants that no
-catalog mentions. The JSON report names them in `withoutReference`. It also
+catalog mentions. GUIDs and handles made of literals count as constants. The
+JSON report names them in `withoutReference`. It also
 records the scope, catalog, locator, result, compared properties and SHA-256 of
 the scanned source text, and in `runtime` the .NET version, which the verifier
 fingerprint does not cover.
@@ -481,6 +483,74 @@ fingerprint does not cover.
 shows them for each declaration. The generated reports only say that there is a
 policy, because a result can depend on the machine. Source annotations and generated
 human-review counts continue to record human decisions only.
+
+#### Compare constants, enums and GUIDs with Windows
+
+The metadata of the Windows SDK contains more than 150,000 constants and 16,000
+GUIDs. An entry with the scope `win32-constant` names the place of one of them,
+and HAIRS reads the value there, so nobody has to copy it into the catalog.
+[Save and pin the metadata](#pin-windows-sdk-metadata-and-documentation) as for
+imports. Documentation is not needed here.
+
+```json
+{
+  "file": "src/Interop/UiaNative.cs",
+  "assembly": "Interop",
+  "subject": "Interop.UiaNative.UiaItemStatusPropertyId",
+  "scope": "win32-constant",
+  "locator": "Windows.Win32.UI.Accessibility.UIA_PROPERTY_ID.UIA_ItemStatusPropertyId",
+  "win32": {
+    "metadata": {
+      "file": "references/Windows.Win32.winmd",
+      "version": "<NuGet package version>",
+      "fingerprint": "sha256:<lowercase hex>"
+    },
+    "metadataType": "Windows.Win32.UI.Accessibility.UIA_PROPERTY_ID",
+    "member": "UIA_ItemStatusPropertyId"
+  }
+}
+```
+
+| Declaration | The entry names | Compared |
+|---|---|---|
+| A constant | An enum or an `Apis` class in `metadataType`, and the constant in `member` | Name, value and type |
+| A `static readonly` handle: `nint`, `nuint`, `IntPtr` or `UIntPtr` | The same | Name, value and type |
+| A `static readonly Guid` | The same, or only an interface or class in `metadataType` | Name and value |
+| An enum | Only the enum in `metadataType` | Size, and the name and value of each member |
+
+- **Values** have to be equal. Another integer type makes no difference, because
+  a `#define` in C has no type. The same bytes with another sign are incomplete,
+  for example `0x80070005` for `-2147024891`. So is text that differs only in its
+  case or in how it writes a GUID.
+- **Names** have to be equal, apart from case and underscores. An equal value
+  alone does not show that the right constant was meant, because a third of all
+  constants share theirs with another one in the same place. The C# name can
+  leave out the start of the Windows name up to an underscore, so `Close` fits
+  `WM_CLOSE`. It cannot leave out words such as `NO`, and it must not be the name
+  of a constant with another value anywhere in the metadata. For a GUID, words
+  such as `IID` and `CLSID` do not count. Any other name is incomplete.
+- **Enum members** are found by their names. They can leave out the name of the
+  enum and the words that all its Windows members share, so `On` fits
+  `ToggleState_On`. Name the others in `members`, for example
+  `"members": { "All": "DEVICE_STATEMASK_ALL" }`. Members that only Windows has
+  are not reported, and `None = 0` needs no counterpart if Windows has no zero.
+- **Processors** can differ. A few enums have other values on ARM64 than on x64.
+  Select one with `--platform`. The metadata describes 64-bit Windows. A few
+  constants, such as `MEMORY_ALLOCATION_ALIGNMENT`, have another value on x86, and
+  it does not say so.
+
+A matching constant counts for a release under the conditions above, unless one of
+these is true:
+
+- Its type differs from the one in the metadata. A handle or a pointer is an
+  `nint` there, so a `const int` with its value does not count.
+- Its name leaves something out, or Windows uses it for two values.
+- The metadata has it only for some processors, or `--platform` is `x86`.
+- Its file contains `#if`. HAIRS then reads the code of the
+  [selected build](#symbols-and-project-files).
+
+Enums, GUIDs and handles always need a signature. The ID on a COM interface itself
+is [not compared yet](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata).
 
 #### Pin Windows SDK metadata and documentation
 
@@ -807,15 +877,31 @@ the project and requested target framework. The JSON report records the selected
 and target framework, the input project file fingerprints, and a SHA-256
 fingerprint for each captured source.
 
+##### Symbols and project files
+
 For Win32 checks, HAIRS parses each covered project with its own
 preprocessor symbols. It reads literal `DefineConstants` assignments
 from top-level property groups, including conditional assignments that
 use the supported build comparisons. An assignment can append to the
 previous value using `$(DefineConstants)`. For .NET SDK projects, it also
-adds the selected configuration and modern .NET framework symbols, such
-as `RELEASE`, `NET10_0`, and `NET8_0_OR_GREATER`, subject to the SDK's
-implicit-define switches. The JSON report records these symbols per
-project so reviewers can reproduce the active `#if` branches.
+adds the symbols of the selected configuration and of the framework, such
+as `RELEASE`, `NET10_0`, `NET8_0_OR_GREATER`, and `NET48`, subject to the
+SDK's implicit-define switches. For a layout check, the JSON report records
+these symbols per project so reviewers can reproduce the active `#if`
+branches.
+
+Options can stay open, and then several builds are possible. HAIRS reads the
+file as each of them does. If they read a declaration or a struct differently,
+the result is incomplete, and the output says which option helps:
+
+- Without `--configuration`, the build can define `DEBUG`, `RELEASE` or neither.
+- Without `--target-framework`, it can use any framework that the project names.
+- The installed SDK decides which versions of a platform have a symbol, such as
+  `WINDOWS10_0_19041_0_OR_GREATER`. HAIRS only knows `WINDOWS`, from a framework
+  such as `net10.0-windows`.
+
+A build that does not have the declaration at all makes no difference. A file
+that several projects compile is read as part of the first one.
 
 For .NET SDK projects, the verifier reads the nearest
 `Directory.Build.props` above the project within the component root

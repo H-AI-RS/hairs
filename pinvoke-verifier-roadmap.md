@@ -14,6 +14,7 @@ The items under "Next" were inferred in December 2026 from those limits and from
 - **Installed SDK comparison added.** Controlled fixtures compare Compile items, output-bearing project references, effective build properties, compiler defines, and nearest compatible framework selection. HAIRS selects and propagates the nearest supported plain .NET framework, legacy .NET Core target, or .NET Standard fallback and surfaces unsupported selections or conflicting reference builds as incomplete.
 
 - **Equal declarations no longer fail.** The checks compare what is stored where: an integer may have the other sign, `nint` can stand for a pointer, `kernel32` for `kernel32.dll`, and a struct may leave out an alternative of a union, as `NativeOverlapped` does. A type that HAIRS cannot judge, such as one that the code defines itself, is incomplete. In a test, 9 of 12 correct ways to write the same import used to fail. That matters more now, because a contradiction stops the check ([step 1](deterministic-verification-roadmap.md#1-make-every-result-count)).
+- **Conditional code follows the project.** Without `--target-framework`, HAIRS uses the frameworks that the project names. If the possible builds read an import or a struct differently, the result is incomplete and says which option helps. Before, HAIRS could compare code that the project never compiles. [How it works](workflow.md#symbols-and-project-files)
 - **Every incomplete result has a reason.** The report names the attribute, option or spelling that HAIRS cannot read, and shows the first compiler errors if a project does not compile for a layout check.
 
 ## Next
@@ -28,7 +29,7 @@ A policy pins the fingerprint of the verifier, but that value depends on where t
 
 ### 2. Run the pinned validation automatically
 
-The 16 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
+The 31 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
 
 - [ ] Download the snapshots in CI, check their hashes, and run the skipped cases.
 - [ ] Run `validate-pinned-winmd.ps1` for all three platforms. The script also works on Linux with PowerShell 7.6.
@@ -71,6 +72,7 @@ A different `SetLastError` counts as a contradiction, so these 41 imports would 
 - [ ] Read `LibraryImport` and short attribute names. A `LibraryImport` method has no body until a source generator adds one, so the layout check also has to compile without it. Today one such method makes all layout checks of its project incomplete.
 - [ ] Work through the rest of the table from top to bottom.
 - [ ] Read callbacks, handle releases and struct types from the metadata instead of matching fixed names.
+- [ ] Check every build. A project can have several frameworks, configurations and platforms, and several projects can compile one file. HAIRS reads one build at a time. If it does not know which one counts, it reports what differs as incomplete. Checking all of them in one run would find an error that only one of them has.
 - [ ] Notice swapped parameters and fields. HAIRS compares only their types, so two of the same type can change places. The metadata has their names, and the review wizard could show both lists.
 - [ ] Compare the minimum Windows version and the processor architecture. The metadata gives the first for 11,021 of its 18,364 functions and the second for 224, such as `SetWindowLongPtrW`.
 - [ ] Report imports that do not say where to look for their library. By default, .NET also searches the current directory, where someone could plant another DLL ([CA5392](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca5392)). None of the imports in Broiler.Native sets `DefaultDllImportSearchPaths`.

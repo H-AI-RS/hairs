@@ -92,6 +92,34 @@ public sealed class Win32ProjectEvaluationTests
         Assert.Equal(Items(childSdk, "Compile").Select(item => RelativeFile(component, item)), child.Inputs.Sources.Select(file => file.File));
     }
 
+    // If nothing is selected, the framework of the project counts. One of the builds that HAIRS holds possible has to be the
+    // real one, apart from symbols that it does not know.
+    [Theory]
+    [InlineData("net10.0-windows10.0.19041.0", "WINDOWS", "WINDOWS10_0_18362_0_OR_GREATER")]
+    [InlineData("net48", "NET472_OR_GREATER", null)]
+    public async Task Symbols_without_a_selected_build_match_the_installed_sdk(string framework, string known, string? unknown)
+    {
+        using var component = new TemporaryComponent();
+        WriteSdkProject(component, "Probe.csproj", $"<TargetFramework>{framework}</TargetFramework><EnableWindowsTargeting>true</EnableWindowsTargeting>");
+        // This comes too late for the SDK.
+        component.Write("Directory.Build.targets", "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>");
+        var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject>
+        {
+            ["Probe.csproj"] = new("Probe.csproj", [])
+        });
+        var references = graph.Resolve("Probe.csproj", default)!.References;
+        Assert.True(references.Supported, references.Problem);
+
+        using var sdk = await Query(component, "Probe.csproj", [], "-target:AddImplicitDefineConstants", SelectedProperties);
+        string[] symbols = sdk.RootElement.GetProperty("Properties").GetProperty("DefineConstants").GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries);
+        Win32PInvoke.OtherBuild build = Assert.Single(references.OtherBuilds, build => build.Symbols.Contains("DEBUG"));
+        Assert.Contains(known, build.Symbols);
+        Assert.Subset(symbols.ToHashSet(), build.Symbols.ToHashSet());
+        string[] others = [.. symbols.Except(build.Symbols)];
+        Assert.Equal(unknown is not null, others.Contains(unknown));
+        Assert.All(others, symbol => Assert.True(references.UnknownSymbols!.Include(symbol), symbol));
+    }
+
     [Theory]
     [InlineData("net10.0", "net8.0;net10.0", "net10.0")]
     [InlineData("net10.0", "net9.0;net8.0", "net9.0")]

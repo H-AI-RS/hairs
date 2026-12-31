@@ -16,7 +16,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 | Review wizard | Complete for declarations and piloted on Broiler.Native. |
 | Deterministic verification | A declaration that contradicts its approved reference fails the check, and so does a policy that cannot be applied. Constants that match can satisfy the release gate. P/Invoke declarations that match still need a signature. |
 | Packages | A manually started workflow publishes `Hairs` and `Hairs.Cli` as `0.1.0` previews. |
-| HAIRS checked by HAIRS | The gate fails. 285 of 1,168 relevant units are assessed, and none is human-reviewed. |
+| HAIRS checked by HAIRS | The gate fails. 285 of 1,235 relevant units are assessed, and none is human-reviewed. |
 
 ---
 
@@ -26,6 +26,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 - **The review gates fail in four cases that used to pass.** These are assets still in review, vendored files in directories named like build output, reviewed source files that cannot be read, and line endings that change what a file does. LF and CRLF checkouts of a file still share one hash, except for shell scripts, which are compared byte for byte. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
 - **Pull requests are tested automatically.** A workflow builds HAIRS and runs its tests on Linux and Windows for every pull request and every push to `main`. Both checks have to pass before a merge, unless an admin bypasses the rule. [How it works](workflow.md#automatic-tests)
 - **Deterministic results count.** A declaration that contradicts its reference used to pass the release gate if a person had signed it, and a policy that could not be applied switched all checks off without stopping anything. Both now fail the check. The review wizard shows the results, and another spelling of the same value is no longer a failure. This was [step 1 of the deterministic verification roadmap](deterministic-verification-roadmap.md#1-make-every-result-count).
+- **Windows constants are compared with the metadata.** So are enums, GUIDs and handles. In the pilot component, this finds four wrong values, and 488 of 497 declarations in a drafted catalog match. The catalog has to name each declaration, and [a draft of it](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) is still to come.
 - **Changes to excluded files are noticed.** The manifest records the content of the files that the configuration leaves out ([exceptions](workflow.md#configuration-reference)). Components that use `exclude` have to run `hairs assurance generate` once after the update.
 
 ---
@@ -44,7 +45,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 
 ### 2. Get HAIRS through its own gate
 
-`hairs assurance check --root .` reports 1,528 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 886: 883 units without an assessment (506 in the CLI, 377 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
+`hairs assurance check --root .` reports 1,682 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 953: 950 units without an assessment (573 in the CLI, 377 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
 
 - [ ] Reassess the seven units in `AssuranceChecks`, `AssuranceGenerator` and `AssuranceInsertion` whose code changed after their assessment. Do this first, because `generate` stamps the new fingerprint on the old assessment.
 - [ ] Run `generate`, refresh `unannotated.json`, which lists 468 units, and commit the result.
@@ -56,7 +57,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 - [ ] Run `assurance check`, `coverage` and `supply-chain` on HAIRS itself, as information first and as a required check once item 2 is done.
-- [ ] Download the pinned Windows metadata so that the 16 test cases that need it are no longer skipped.
+- [ ] Download the pinned Windows metadata so that the 31 test cases that need it are no longer skipped.
 
 ### 4. Record file reviews from the CLI
 
@@ -73,7 +74,7 @@ The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 In Broiler.Native, the pilot component, 723 of 768 falsification criteria name a platform header that the declaration has to match. HAIRS could check most of that. Today it cannot read any of the component's imports, and it does not compare COM interfaces at all. The [deterministic verification roadmap](deterministic-verification-roadmap.md#next) puts the next checks in this order:
 
-1. [Read more from the Windows metadata](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) that is already pinned: constants, enums, GUIDs, COM interfaces, structs, and [imports as people write them](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations). A trial run found three wrong values in the pilot.
+1. [Read more from the Windows metadata](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) that is already pinned. Constants, enums and GUIDs are done. COM interfaces, structs, and [imports as people write them](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) follow.
 2. [Secure the signature](deterministic-verification-roadmap.md#3-secure-the-signature) with a longer fingerprint and a check of who wrote it.
 3. [Catch what a review cannot show](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show), such as hidden characters and version tags that can move.
 4. [Add other sources](deterministic-verification-roadmap.md#5-add-other-sources) for generated files, tables, Linux, Android and ported code.

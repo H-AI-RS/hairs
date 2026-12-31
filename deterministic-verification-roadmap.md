@@ -9,6 +9,7 @@ Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of it
 | Checked today | Compared with | A match counts for a release |
 |---|---|---|
 | Constants | A C# declaration that a person approved | Yes, if rated `None` or `Low` for security and IP |
+| Constants, enums, GUIDs and handles | Pinned Windows metadata | Constants with the same name and type, with the same limit |
 | `DllImport` methods as a whole | A C# declaration that a person approved | No |
 | `DllImport` methods, property by property | Pinned Windows metadata and documentation | No |
 | The structs `SECURITY_ATTRIBUTES` and `OVERLAPPED` behind an import | Pinned Windows metadata | No |
@@ -21,7 +22,7 @@ A contradiction stops the check in every case, even if a person has signed the d
 
 - **None of its imports can be verified today.** 326 of 329 use `LibraryImport`, which HAIRS cannot read, and the other three use short attribute names. Its constants are exempt, so the only rule that counts for a release applies to none of its units.
 - **Most of its reviews are comparisons.** 723 of its 768 falsification criteria name a platform header that the declaration has to match, for example "is not slot 3 of IStream". 350 of them are about COM interfaces. About 110 add a condition on buffers or lifetimes that still needs a person.
-- **Three of its Windows constants and GUIDs are wrong.** For example, `UiaItemStatusPropertyId` is 30028, but the Windows SDK says 30026. All three are exempt, so nobody is asked to review them. One of the GUIDs is also on a COM interface, and the AI assessment there repeats the wrong value in its criterion.
+- **Four of its Windows constants and GUIDs are wrong.** For example, `UiaItemStatusPropertyId` is 30028, but the Windows SDK says 30026. All four are exempt, so nobody is asked to review them. One of the GUIDs is also on a COM interface, and the AI assessment there repeats the wrong value in its criterion.
 
 ## Done
 
@@ -53,11 +54,11 @@ More checks only help if a bad result stops something. Before this step, it coul
 
 The pinned metadata also describes constants, COM interfaces, structs and callbacks, so these checks need no additional source.
 
-- [ ] **Constants, enums and GUIDs.** This is the smallest step, and it would have found the three errors. The metadata has an entry with a matching name for 402 of the pilot's 462 Windows constants. A name alone is not enough: `E_NOTFOUND` exists there with a different meaning, so a catalog entry has to name the exact place.
-- [ ] **COM interfaces.** Compare the interface ID, the base interface, and the order and signatures of the methods. The metadata knows 40 of the pilot's 41 interface IDs, and the last one is one of the three errors.
+- [x] **Constants, enums and GUIDs.** The new scope `win32-constant` compares them, and handles as well. [How it works](workflow.md#compare-constants-enums-and-guids-with-windows) In a trial, a catalog for the pilot was drafted by name. Of its 497 entries, 488 match, five enums need some members named, and four fail: three of the wrong values, and `E_NOTFOUND`, which has another meaning in Windows. The fourth wrong value has another name than in Windows, so a person has to write its entry.
+- [ ] **COM interfaces.** Compare the interface ID, the base interface, and the order and signatures of the methods. The metadata knows 40 of the pilot's 41 interface IDs, and the last one is one of the four errors.
 - [ ] **Imports as people write them.** `LibraryImport` and short attribute names come first. The [P/Invoke roadmap](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) has the measured order.
 - [ ] **Structs and callbacks on their own.** HAIRS can already compare layouts, but only for two structs that an import points to. The pilot declares 57 structs with a fixed layout and 54 delegates for Windows.
-- [ ] **Draft the catalog.** The pilot would need 190 entries for its Windows imports alone. HAIRS can draft them from the metadata. A person still approves them by pinning the catalog.
+- [ ] **Draft the catalog.** The pilot needs 497 entries for its constants, enums and GUIDs, and 190 for its Windows imports, which is too much to write by hand. HAIRS can draft them from the metadata. A person still approves them by pinning the catalog.
 
 ### 3. Secure the signature
 
@@ -103,7 +104,7 @@ The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD`. 
 
 ## Decisions to Make
 
-- **Which results may replace a signature?** Today only constants rated `None` or `Low` can. 768 of the pilot's 1,008 relevant units are rated `High` or `Critical`. With today's limit, most of its imports, structs and COM interfaces would always need a person. A careful first step could be imports that use only numbers, enums and handles. These are 78 of its 190 Windows imports.
+- **Which results may replace a signature?** Today only constants rated `None` or `Low` can. Enums and GUIDs that match the metadata could count in the same way. 768 of the pilot's 1,008 relevant units are rated `High` or `Critical`. With today's limit, most of its imports, structs and COM interfaces would always need a person. A careful first step could be imports that use only numbers, enums and handles. These are 78 of its 190 Windows imports.
 - **May HAIRS run code?** Generating a file again, rebuilding a package and running a test all execute code, which HAIRS avoids today. It could keep doing so and only read results that another CI step has recorded.
 
 ## Rules for a New Check

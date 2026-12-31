@@ -90,6 +90,8 @@ internal static partial class AssuranceCommand
                 .Select(property => $"{property.Name} ({property.Actual} for {property.Expected})")];
             if (projected.Length != 0)
                 WriteLine(output, $"  Other type, same storage: {string.Join(", ", projected)}");
+            if (PropertiesOf(evidence).FirstOrDefault(property => property.Name is "type" or "storage" && Matches(property) && property.Expected != property.Actual) is { } type)
+                WriteLine(output, $"  Other type: {type.Actual} for {type.Expected}");
             WriteDetails(evidence, "  ", output);
         }
 
@@ -102,11 +104,15 @@ internal static partial class AssuranceCommand
     {
         if ((evidence.Problem ?? evidence.Win32?.Problem) is { } problem)
             WriteLine(output, indent + problem);
-        foreach (Win32PInvoke.Property property in PropertiesOf(evidence).Where(property => !Matches(property)))
+        Win32PInvoke.Property[] differences = [.. PropertiesOf(evidence).Where(property => !Matches(property))];
+        foreach (Win32PInvoke.Property property in differences.Take(DeterministicVerification.Listed))
         {
             WriteLine(output, $"{indent}{property.Name}: {property.Result} " +
                 $"(expected {Shown(property.Expected)}, found {Shown(property.Actual)})");
         }
+
+        if (differences.Length > DeterministicVerification.Listed)
+            WriteLine(output, Invariant($"{indent}and {differences.Length - DeterministicVerification.Listed} more, listed in the JSON report"));
 
         if (evidence.Win32?.LayoutInputs is { } inputs && FileTimes(inputs).Distinct(StringComparer.Ordinal).ToArray() is { Length: > 0 } files)
             WriteLine(output, $"{indent}This result depends on file times, which differ between machines: {string.Join(", ", files)}");

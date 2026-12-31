@@ -8,11 +8,13 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml;
 using System.Xml.Linq;
+using Hairs.Assurance;
 using Hairs.Language.CSharp;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -60,6 +62,8 @@ internal sealed partial class Win32PInvoke
         internal string Culture { get; init; } = "";
         internal IReadOnlyList<LayoutFileTime>? FileTimes { get; init; }
         internal bool DisablesMarshalling { get; init; }
+        internal IReadOnlyList<OtherBuild> OtherBuilds { get; init; } = [];
+        internal UnknownSymbols? UnknownSymbols { get; init; }
         internal string? Problem => SymbolProblem ?? CompileProblem ?? ReferenceProblem;
     }
 
@@ -69,6 +73,8 @@ internal sealed partial class Win32PInvoke
             .OrderBy(file => file.Path, StringComparer.Ordinal)
             .ToDictionary(file => file.Path, file => (file.Text, file.Usable), StringComparer.Ordinal);
         private readonly Dictionary<string, SyntaxTree> trees = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<(SyntaxTree? Tree, string Reason)>> otherTrees = new(StringComparer.Ordinal);
+        private readonly Dictionary<SyntaxTree, ILookup<string, ScannedDeclaration>> units = [];
         private LayoutInputs? inputs;
         private LayoutReferences? references;
 
@@ -123,6 +129,127 @@ internal sealed partial class Win32PInvoke
             return tree;
         }
 
+        /// <summary>The declarations of a tree of this project by their names.</summary>
+        internal ILookup<string, ScannedDeclaration> UnitsOf(SyntaxTree tree)
+        {
+            if (!units.TryGetValue(tree, out var found))
+            {
+                found = CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Reviewed)
+                    .ToLookup(unit => unit.Unit.Name, StringComparer.Ordinal);
+                units.Add(tree, found);
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// Why HAIRS cannot tell how the selected build reads a declaration, or null. A build that does not have it changes nothing.
+        /// </summary>
+        internal string? DoubtAbout(string file, string name) => Differs(file, tree =>
+            UnitsOf(tree)[name].Select(unit => Text(unit.Declaration)).ToArray() is { Length: > 0 } found ? string.Join('\n', found) : null);
+
+        /// <summary>The same for each place that declares a symbol, in this project or one that it uses.</summary>
+        internal string? DoubtAbout(ISymbol symbol) =>
+            (from reference in symbol.DeclaringSyntaxReferences
+             from project in WithReferences()
+             where project.TreeFor(reference.SyntaxTree.FilePath) == reference.SyntaxTree
+             from unit in project.UnitsOf(reference.SyntaxTree).SelectMany(named => named)
+             where unit.Declaration == reference.GetSyntax()
+             select project.DoubtAbout(reference.SyntaxTree.FilePath, unit.Unit.Name)).FirstOrDefault(doubt => doubt is not null);
+
+        /// <summary>
+        /// Why HAIRS cannot tell how the selected build lays out structs, in this project or in one that it uses, or null.
+        /// Any struct, enum, alias or number can play a part, but no method.
+        /// </summary>
+        internal string? LayoutDoubt => (layoutDoubt ??= new(WithReferences()
+            .SelectMany(project => project.SelectedPaths.Select(file => project.Differs(file, tree => string.Join('\n',
+                tree.GetRoot().DescendantNodes().Where(CanShapeStructs).Select(node =>
+                    string.Join('.', node.Ancestors().Select(NameOf)) + ": " + Text(node, inner => inner is not BaseMethodDeclarationSyntax))))))
+            .FirstOrDefault(doubt => doubt is not null))).Value;
+
+        private StrongBox<string?>? layoutDoubt;
+
+        private static bool CanShapeStructs(SyntaxNode node) => node is UsingDirectiveSyntax { Alias: not null } or
+            StructDeclarationSyntax or EnumDeclarationSyntax or RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: (int)SyntaxKind.StructKeyword } ||
+            node is FieldDeclarationSyntax { Declaration.Type: PredefinedTypeSyntax type } field && field.Modifiers.Any(SyntaxKind.ConstKeyword) &&
+                !type.Keyword.IsKind(SyntaxKind.BoolKeyword) && !type.Keyword.IsKind(SyntaxKind.StringKeyword);
+
+        private static string? NameOf(SyntaxNode node) => node switch
+        {
+            BaseNamespaceDeclarationSyntax space => space.Name.ToString(),
+            BaseTypeDeclarationSyntax type => type.Identifier.ValueText,
+            _ => null,
+        };
+
+        private static string Text(SyntaxNode node, Func<SyntaxNode, bool>? descend = null) =>
+            string.Join(' ', node.DescendantTokens(descend).Select(token => token.Text));
+
+        private IEnumerable<LayoutProject> WithReferences()
+        {
+            var seen = new HashSet<LayoutProject>();
+            var open = new Stack<LayoutProject>([this]);
+            while (open.TryPop(out LayoutProject? next))
+            {
+                if (!seen.Add(next))
+                    continue;
+                yield return next;
+                foreach (LayoutProject reference in next.References.Projects)
+                    open.Push(reference);
+            }
+        }
+
+        // Reads a file as each build does that is possible, and returns the reason for the first difference.
+        private string? Differs(string file, Func<SyntaxTree, string?> read)
+        {
+            if (TreeFor(file) is not { } tree || OtherTrees(file, tree) is not { Count: > 0 } others)
+                return null;
+
+            string? expected = read(tree);
+            return others.FirstOrDefault(other => other.Tree is null || read(other.Tree) is { } found && found != expected).Reason;
+        }
+
+        // A file as the other builds read it that are possible, once for each difference in its conditions. The tree is null
+        // if there are too many of them.
+        private List<(SyntaxTree? Tree, string Reason)> OtherTrees(string file, SyntaxTree tree)
+        {
+            if (otherTrees.TryGetValue(file, out var found))
+                return found;
+
+            otherTrees.Add(file, found = []);
+            if (References.OtherBuilds.Count == 0 && References.UnknownSymbols is null)
+                return found;
+
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            for (DirectiveTriviaSyntax? directive = tree.GetCompilationUnitRoot().GetFirstDirective(); directive is not null; directive = directive.GetNextDirective())
+            {
+                if (directive is ConditionalDirectiveTriviaSyntax conditional)
+                    used.UnionWith(conditional.Condition.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Select(name => name.Identifier.ValueText));
+            }
+
+            const int limit = 4;
+            string[] unknown = References.UnknownSymbols is null ? [] : [.. used.Where(References.UnknownSymbols.Include).Except(References.Symbols!)];
+            if (unknown.Length > limit)
+            {
+                found.Add((null, References.UnknownSymbols!.Reason));
+                return found;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal) { Key(References.Symbols!) };
+            foreach (OtherBuild build in References.OtherBuilds.Prepend(new(References.Symbols!, References.UnknownSymbols?.Reason ?? "")))
+            {
+                for (int chosen = 0; chosen < 1 << unknown.Length; chosen++)
+                {
+                    string[] symbols = [.. build.Symbols, .. unknown.Where((_, index) => (chosen & 1 << index) != 0)];
+                    if (seen.Add(Key(symbols)))
+                        found.Add((CSharpSyntaxTree.ParseText(sources[file].Text!, CSharpAssuranceScanner.OptionsFor(symbols), path: file), build.Reason));
+                }
+            }
+
+            return found;
+
+            string Key(IReadOnlyCollection<string> symbols) => string.Join(' ', used.Where(symbols.Contains));
+        }
+
         internal IEnumerable<SyntaxTree>? CompilationTrees() => References.SymbolProblem is null &&
             References.CompileProblem is null && SelectedPaths.All(file => sources[file] is { Text: not null, Usable: true })
             ? SelectedPaths.Select(file => TreeFor(file)!)
@@ -166,6 +293,8 @@ internal sealed partial class Win32PInvoke
         BuildSelection effectiveBuild = build;
         IReadOnlyList<LayoutFileTime>? fileTimes = null;
         bool disablesMarshalling = false;
+        IReadOnlyList<OtherBuild> otherBuilds = [];
+        UnknownSymbols? unknownSymbols = null;
         var symbolImports = new List<LayoutSource>();
         try
         {
@@ -177,7 +306,9 @@ internal sealed partial class Win32PInvoke
             ProjectInputs? inputs = ReadProjectInputs(document, root, full, build, symbolImports, project.Paths, checkFramework, out string? inputProblem);
             if (inputs is null)
             {
-                symbolProblem = inputProblem ?? $"The supported preprocessor properties in '{project.Path}' could not be evaluated.";
+                symbolProblem = inputProblem ?? $"The supported preprocessor properties in '{project.Path}' could not be evaluated." +
+                    (build is { Configuration: not null, Platform: not null, TargetFramework: not null } ? ""
+                        : " Its conditions may need --configuration, --platform or --target-framework.");
                 return Result(false);
             }
 
@@ -188,6 +319,8 @@ internal sealed partial class Win32PInvoke
             referenceProblem = inputs.ReferenceProblem;
             fileTimes = inputs.FileTimes.Count == 0 ? null : inputs.FileTimes;
             disablesMarshalling = inputs.DisablesMarshalling;
+            otherBuilds = inputs.OtherBuilds;
+            unknownSymbols = inputs.UnknownSymbols;
             if (inputs.ProjectReferences is null)
                 return Result(false);
             var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -217,7 +350,7 @@ internal sealed partial class Win32PInvoke
 
         LayoutReferences Result(bool supported) => new(fingerprint, references, supported, effectiveBuild, symbols, symbolProblem,
             symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem)
-            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling };
+            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling, OtherBuilds = otherBuilds, UnknownSymbols = unknownSymbols };
     }
 
     internal static bool IsBuildSelectionName(string value) =>
@@ -271,7 +404,8 @@ internal sealed partial class Win32PInvoke
             {
                 MetadataImage? owner = symbol.ContainingAssembly?.Name == managed.Name ? managed.Image
                     : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
-                if (owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
+                problem ??= project.LayoutDoubt;
+                if (problem is null && owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
                     actual = size => Layout(owner, definitionInOwner, size);
                 else
                     problem ??= $"The covered sources do not declare {managedType.WithoutTrivia()}, so its layout cannot be compared.";

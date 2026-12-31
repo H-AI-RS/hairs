@@ -1553,6 +1553,58 @@ public sealed class Win32PInvokeTests
             Assert.StartsWith(reason, result.Problem);
     }
 
+    // Nobody has selected a configuration, so the real build may have another struct or another handle class.
+    [Theory(Timeout = 600000)]
+    [InlineData("SecurityAttributes*", "public int Inherit;", "\n#if DEBUG\npublic short Flags;\n#endif\npublic int Inherit;", "", true)]
+    [InlineData("SecurityAttributes*", "public unsafe struct", "\n#if DEBUG\n[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]\n#endif\npublic unsafe struct", "", true)]
+    [InlineData("SecurityAttributes*", "int Inherit;", "Flag Inherit;", "\n#if DEBUG\npublic struct Flag { public byte Value; }\n#else\npublic struct Flag { public int Value; }\n#endif\n", true)]
+    [InlineData("SecurityAttributes*", "int Inherit;", "Flag Inherit;", "\n#if DEBUG\nglobal using Flag = byte;\n#else\nglobal using Flag = int;\n#endif\n", true)]
+    [InlineData("SecurityAttributes*", "public unsafe struct", "[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = Other.Packing)] public unsafe struct",
+        "public class Other {\n#if DEBUG\npublic const int Packing = 1;\n#else\npublic const int Packing = 8;\n#endif\n}", true)]
+    [InlineData("SecurityAttributes*", "", "", "public class Other {\n#if DEBUG\nconst bool Tracing = true; static int count; void Log() { }\n#endif\n}\n#if DEBUG\nclass Debugging { }\n#endif\n", false)]
+    [InlineData("SecurityAttributes*", "public int Inherit;", "public int Inherit;\n#if DEBUG\npublic override string ToString() => \"\";\n#endif\n", "", false)]
+    [InlineData("FileHandle", "base(true)", "\n#if !DEBUG\nbase(true)\n#endif\n", "", true)]
+    [InlineData("FileHandle", "Native.CloseHandle(handle)", "Closing.CloseHandle(handle)", "public static class Closing {\n#if DEBUG\n[global::System.Runtime.InteropServices.DllImport(\"other.dll\")]\n#else\n" +
+        "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\")]\n#endif\n[return: global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.Bool)] internal static extern bool CloseHandle(nint handle); }", true)]
+    [InlineData("FileHandle", "=> Native.CloseHandle(handle)", "{\n#if DEBUG\nSystem.Console.WriteLine();\n#endif\nreturn Native.CloseHandle(handle); }", "", null)]
+    [InlineData("FileHandle", "", "", "\n#if DEBUG\npublic struct Flag { public byte Value; }\n#endif\n", false)]
+    public void Types_that_differ_between_the_possible_builds_are_not_compared(string type, string from, string to, string other, bool? affected)
+    {
+        using var component = new TemporaryComponent();
+        bool handle = type == "FileHandle";
+        Win32PInvoke.LayoutProject project = FileProject(handle ? "nint" : type, handle ? type : "nint", other, from, to);
+        project.ResolveReferences = () => new(null, [], true, Symbols: []) { OtherBuilds = [new(["DEBUG"], "Select a configuration.")] };
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, handle ? "CloseHandle" : null);
+        Assert.Equal(affected == false ? "passed" : "incomplete", result.Result);
+        Assert.Equal(affected == true, result.Problem == "Select a configuration.");
+    }
+
+    // The struct can also come from a project that this one uses, and that project can have several frameworks.
+    [Theory(Timeout = 600000)]
+    [InlineData("<TargetFrameworks>net8.0;netstandard2.0</TargetFrameworks>", "NET8_0_OR_GREATER",
+        "The code depends on the target framework, and Types.csproj does not say which one is used. Select one with --target-framework.")]
+    [InlineData("<TargetFrameworks>net8.0;netstandard2.0</TargetFrameworks>", "NETFRAMEWORK", null)]
+    [InlineData("<TargetFramework>net8.0</TargetFramework>", "DEBUG", "The code depends on the configuration. Select one with --configuration.")]
+    public void A_struct_of_another_project_is_read_as_that_project_builds_it(string properties, string symbol, string? reason)
+    {
+        using var component = new TemporaryComponent();
+        component.Write("Probe.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>" +
+            "<ItemGroup><ProjectReference Include=\"Types.csproj\" /></ItemGroup></Project>");
+        component.Write("Types.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{properties}</PropertyGroup></Project>");
+        Win32PInvoke.LayoutProject whole = FileProject("SecurityAttributes*", "nint", "", "int Inherit;", $"\n#if !{symbol}\nint Inherit;\n#else\nbyte Inherit;\n#endif\n");
+        string Source(string file) => whole.TreeFor(file)!.GetText().ToString();
+        var projects = new Dictionary<string, Win32PInvoke.LayoutProject>
+        {
+            ["Probe.csproj"] = new("Probe.csproj", [("Native.cs", Source("Native.cs"), true)]),
+            ["Types.csproj"] = new("Types.csproj", [("Types.cs", Source("Types.cs").Replace("Native.CloseHandle(handle)", "true"), true)]),
+        };
+        Win32PInvoke.LayoutProject project = new Win32PInvoke.LayoutProjectGraph(component.Root, projects).Resolve("Probe.csproj", default)!;
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
+        Assert.Equal((reason is null ? "passed" : "incomplete", reason), (result.Result, result.Problem));
+    }
+
     [Theory(Timeout = 600000)]
     [InlineData("SecurityAttributes*", "Inherit", "public bool Inherit", "The layout of SecurityAttributes cannot be compared. HAIRS reads only structs whose fields are numbers, pointers or such structs.")]
     [InlineData("SecurityAttributes*", "uint Size;", "uint SizeLow; public float SizeHigh;", null)]

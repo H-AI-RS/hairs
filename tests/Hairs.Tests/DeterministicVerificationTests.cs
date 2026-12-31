@@ -152,6 +152,7 @@ public sealed class DeterministicVerificationTests
     [InlineData("public const decimal Limit = 1000.0m;", "public const int Limit = 1000;", "incomplete", "value", "1000", "1000.0")]
     [InlineData("public const char Limit = '\\uFEFF';", "public const ushort Limit = 0xFEFF;", "incomplete", "value", "65279", "'\uFEFF'")]
     [InlineData("public const sbyte Limit = -1;", "public const byte Limit = 255;", "incomplete", "value", "255", "-1")]
+    [InlineData("public const int Limit = -1;", "public const byte Limit = 255;", "failed", "value", "255", "-1")]
     [InlineData("public const int Limit = 'A';", "public const char Limit = 'A';", "incomplete", "value", "'A'", "65")]
     [InlineData("public const string Limit = \"42\";", "public const int Limit = 42;", "failed", "value", "42", "\"42\"")]
     [InlineData("public const decimal Limit = 1.0m;", "public const decimal Limit = 1.00m;", "incomplete", "value", "1.00", "1.0")]
@@ -448,13 +449,14 @@ public sealed class DeterministicVerificationTests
     [InlineData("public const int Limit = 42;\n#if DEBUG\n#endif", "Probe.Constants.Limit", "The file has a directive such as #if, which can change the code.")]
     [InlineData("public const int Limit = 42;", "Probe.Constants.Other", "The file has no declaration with this name.")]
     [InlineData("public const int Limit = 42;", "Probe.Constants.Limit", "The file is not covered or cannot be read.", "Uncovered.cs")]
-    public void An_incomplete_check_says_why(string declaration, string subject, string reason, string file = "Constants.cs")
+    [InlineData("public const int Limit = 42;", "Probe.Constants.Limit", "HAIRS reads this file as part of Probe, but the entry names Other.", "Constants.cs", "Other")]
+    public void An_incomplete_check_says_why(string declaration, string subject, string reason, string file = "Constants.cs", string assembly = "Probe")
     {
         using var project = new TemporaryComponent();
         string members = declaration.Replace("; private", $";\n    {Pending}\n    private");
         JsonObject check = Verify(project, Constants(members), new
         {
-            file, assembly = "Probe", subject, scope = "literal-constant-declaration", locator = "§1", declaration = "public const int Limit = 42;",
+            file, assembly, subject, scope = "literal-constant-declaration", locator = "§1", declaration = "public const int Limit = 42;",
         });
 
         Assert.Equal("incomplete", Single(check)["result"]!.GetValue<string>());
@@ -635,7 +637,7 @@ public sealed class DeterministicVerificationTests
         using var project = new TemporaryComponent();
         PrepareFiveResults(project, signed: true);
         if (unusable)
-            project.Write("verification.json", project.Read("verification.json").Replace("1.2.0", "1.1.0"));
+            project.Write("verification.json", project.Read("verification.json").Replace(DeterministicVerification.RulesetVersion, "1.1.0"));
         Assert.Equal(0, Wizard(project, "--prepare").Exit);
 
         // Everything is signed, so no question would mention these.
@@ -657,7 +659,7 @@ public sealed class DeterministicVerificationTests
     [Theory(Timeout = 600000)]
     [InlineData("Release", "Reference check: passed")]
     [InlineData("Debug", "The file has no method with this name in the selected build.")]
-    [InlineData(null, "The file has no method with this name in the selected build.")]
+    [InlineData(null, "The code depends on the configuration. Select one with --configuration.")]
     public void The_review_wizard_and_status_check_the_selected_build(string? configuration, string expected)
     {
         const string interop = "global::System.Runtime.InteropServices.";
@@ -833,7 +835,7 @@ public sealed class DeterministicVerificationTests
         Assert.Contains("signature.parameter[0]: incomplete (expected HANDLE, found u8*)", output);
     }
 
-    private static object Win32Entry(TemporaryComponent project, string subject)
+    internal static object Win32Entry(TemporaryComponent project, string subject)
     {
         return new
         {
@@ -923,7 +925,7 @@ public sealed class DeterministicVerificationTests
         };
     }
 
-    private static (int Exit, string Output, string Error) Wizard(TemporaryComponent project, string mode, string input = "", string[]? args = null)
+    internal static (int Exit, string Output, string Error) Wizard(TemporaryComponent project, string mode, string input = "", string[]? args = null)
     {
         using var reader = new StringReader(input);
         using var output = new StringWriter();
@@ -933,7 +935,7 @@ public sealed class DeterministicVerificationTests
     }
 
     /// <summary>Writes several catalogs and a policy that approves them.</summary>
-    private static JsonObject Approve(TemporaryComponent project, params (string File, string Reference, int Tier, object[] Entries)[] catalogs)
+    internal static JsonObject Approve(TemporaryComponent project, params (string File, string Reference, int Tier, object[] Entries)[] catalogs)
     {
         foreach (var (file, reference, tier, entries) in catalogs)
             project.Write(file, JsonSerializer.Serialize(new { schema = 1, reference, version = "1", tier, entries }));
@@ -951,9 +953,9 @@ public sealed class DeterministicVerificationTests
 
     private static int Exit(JsonObject check) => check["violationCount"]!.GetValue<int>() == 0 ? 0 : 1;
 
-    private const string Pending = "// Hairs-AI: Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=TBF\n    // Hairs-Human: PENDING";
+    internal const string Pending = "// Hairs-AI: Origin=AI; IP=None; Security=Low; Resources=0; Fingerprint=TBF\n    // Hairs-Human: PENDING";
 
-    private static string Constants(string members, string block = Pending) =>
+    internal static string Constants(string members, string block = Pending) =>
         $"namespace Probe;\n\n    {block}\npublic static class Constants\n{{\n    {block}\n    {members}\n}}\n";
 
     private static object Constant(string declaration, string name = "Limit") =>
@@ -964,11 +966,11 @@ public sealed class DeterministicVerificationTests
         file = "Constants.cs", assembly = "Probe", subject, scope, locator = "test specification, §1", declaration,
     };
 
-    private static JsonNode Single(JsonObject check) =>
+    internal static JsonNode Single(JsonObject check) =>
         Assert.Single(check["deterministicVerification"]!["results"]!.AsArray())!;
 
     /// <summary>Checks one source file under a policy that approves the catalog and this verifier.</summary>
-    private static JsonObject Verify(TemporaryComponent project, string source, object entry, int tier = 1,
+    internal static JsonObject Verify(TemporaryComponent project, string source, object entry, int tier = 1,
         bool signed = false, string namedValues = "reviewed")
     {
         project.Project("Probe.csproj");

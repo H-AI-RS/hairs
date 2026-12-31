@@ -175,7 +175,7 @@ internal sealed partial class Win32PInvoke
                 Parameters: [{ Type: "intptr", Marshalling: "blittable" }] } releaseImport ||
             !IsLibrary("kernel32.dll", releaseImport.Library))
             return null;
-        problem = null;
-        return releaseImport.EntryPoint;
+        problem = project.DoubtAbout(handle) ?? project.DoubtAbout(target);
+        return problem is null ? releaseImport.EntryPoint : null;
     }
 }
