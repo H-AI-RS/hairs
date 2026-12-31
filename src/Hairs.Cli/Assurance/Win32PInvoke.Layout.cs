@@ -435,11 +435,11 @@ internal sealed partial class Win32PInvoke
         if (expected is null || actual is null)
             return "incomplete";
         HashSet<long> native = Bytes(expected.Fields), managed = Bytes(actual.Fields);
-        // A structure may leave a field out or name the padding, if the rest stays in place. That is for a person to judge.
-        // But a field contradicts Windows if it covers only a part of a number, or more than that.
+        // A field contradicts Windows if it covers only a part of a number, or more than that.
         if (expected.Size != actual.Size || expected.Alignment != actual.Alignment || actual.Fields.Except(expected.Fields).Any(IsCut))
             return "failed";
-        return native.SetEquals(managed) && actual.Fields.All(expected.Fields.Contains) ? "passed" : "incomplete";
+        // A structure may leave a field out if it states its size or its offsets. Otherwise, somebody may have forgotten it.
+        return actual.Fields.All(expected.Fields.Contains) && (native.SetEquals(managed) || actual.IsPartial) ? "passed" : "incomplete";
 
         bool IsCut(LayoutField field)
         {
@@ -574,7 +574,11 @@ internal sealed partial class Win32PInvoke
 
     // The description shows the ordering, packing, explicit offsets and declared sizes. The fields
     // are the numbers and pointers in it, wherever they are nested, and are known for one pointer size.
-    private sealed record LayoutStorage(string Description, long Size, int Alignment, IReadOnlyList<LayoutField> Fields);
+    private sealed record LayoutStorage(string Description, long Size, int Alignment, IReadOnlyList<LayoutField> Fields)
+    {
+        /// <summary>Whether it states its size or its offsets, so that nobody expects it to name every field.</summary>
+        internal bool IsPartial { get; init; }
+    }
 
     private enum LayoutKind { Integer, Pointer, Float }
 
@@ -654,7 +658,7 @@ internal sealed partial class Win32PInvoke
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
-        return new LayoutStorage(description, size, alignment, storages);
+        return new LayoutStorage(description, size, alignment, storages) { IsPartial = isExplicit || declaredSize != 0 || fields.Any(field => field.Storage.IsPartial) };
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;

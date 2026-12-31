@@ -339,8 +339,9 @@ internal sealed partial class Win32PInvoke
             .Select(type => type.ToDisplayString()).Order(StringComparer.Ordinal).FirstOrDefault() : null;
         if (actual <= expected)
         {
-            properties.Add(new(MethodCount, implementer is null ? "passed" : "failed", expected.ToString(CultureInfo.InvariantCulture), actual.ToString(CultureInfo.InvariantCulture),
-                implementer is null ? null : $"{implementer} implements the interface, so Windows can call the methods that are missing."));
+            properties.Add(new("methods", implementer is null ? "passed" : "failed", expected.ToString(CultureInfo.InvariantCulture), actual.ToString(CultureInfo.InvariantCulture),
+                implementer is not null ? $"{implementer} implements the interface, so Windows can call the methods that are missing."
+                : actual < expected ? FormattableString.Invariant($"The code declares only {actual} of {expected}. That is fine as long as no C# class implements the interface.") : null));
         }
 
         static IEnumerable<INamedTypeSymbol> TypesOf(INamespaceOrTypeSymbol container) => container.GetMembers().OfType<INamespaceOrTypeSymbol>()
@@ -354,9 +355,6 @@ internal sealed partial class Win32PInvoke
     internal static bool HasOtherName(Property property) => property is { Expected: { } expected, Actual: { } actual } &&
         property.Name.StartsWith("slot[", StringComparison.Ordinal) && !property.Name.EndsWith(".layout", StringComparison.Ordinal) &&
         (expected, actual) is not ("HRESULT", "int") && !IsSameMethod(expected, actual);
-
-    /// <summary>The property that compares how many methods an interface has after those of IUnknown.</summary>
-    internal const string MethodCount = "methods";
 
     /// <summary>
     /// Finds the Windows interface with the name of a C# interface, so that a wrong ID contradicts it. An interface with a name

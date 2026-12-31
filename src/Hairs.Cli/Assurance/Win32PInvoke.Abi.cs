@@ -409,7 +409,9 @@ internal sealed partial class Win32PInvoke
         LayoutStorage? expected = native.Layout(pointerSize), actual = managed.Layout(pointerSize);
         string[] results = [.. PointerSizes(pointerSize).Select(size => CompareStorage(native.Layout(size), managed.Layout(size)))];
         string result = results.Contains("failed") ? "failed" : results.Contains("incomplete") ? "incomplete" : "passed";
-        return new(name, result, expected?.Description, actual?.Description, result != "incomplete" ? null
+        bool isShorter = expected is not null && actual is not null && expected.Fields.Any(field => !actual.Fields.Any(other => other.Offset < field.Offset + field.Size && field.Offset < other.Offset + other.Size));
+        return new(name, result, expected?.Description, actual?.Description, result == "failed" ? null
+            : result == "passed" ? isShorter ? $"{managed.Name} does not name every field of {native.Name}." : null
             : actual is null ? $"HAIRS cannot tell the layout of {managed.Name}. It reads only structs of the project whose fields are numbers, pointers or such structs."
             : expected is null ? $"HAIRS cannot read the layout of {native.Name} in the metadata yet."
             : $"{managed.Name} has the size of {native.Name}, but not the same fields.");

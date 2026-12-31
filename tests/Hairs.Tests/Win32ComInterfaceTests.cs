@@ -44,6 +44,7 @@ public sealed class Win32ComInterfaceTests
             public struct TOKEN { public long value; }
             public struct SCALE { public float value; }
             public unsafe struct PROPVARIANT { public ushort vt; public fixed ushort reserved[3]; public void* value; }
+            public struct TWO { public long first; public int second; public int third; }
             public unsafe struct MIXED { public byte kind; public UNION content; public uint tail; }
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public unsafe struct UNION { [System.Runtime.InteropServices.FieldOffset(0)] public long number; [System.Runtime.InteropServices.FieldOffset(0)] public int part; }
             public struct PROPERTYKEY { public Guid fmtid; public uint pid; }
@@ -78,6 +79,7 @@ public sealed class Win32ComInterfaceTests
         public struct Captured(int x, int y) { public int X = x; public int Y() => y; }
         public struct Triple { public int A; public int B; public int C; }
         public struct Loose { public bool A; public bool B; }
+        public struct Short { public long First; public int Second; }
         public struct Key { public Guid Id; public uint Number; }
         public struct Handle { public IntPtr Value; }
         [NativeMarshalling(typeof(Kind))] public struct Special { public int X; public int Y; }
@@ -325,6 +327,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "Only one of POINT and int is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0)[i4, i4]", null, "HAIRS cannot tell the layout of Loose. It reads only structs of the project whose fields are numbers, pointers or such structs.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Special a)", "incomplete", "parameter[0]", "POINT", "Special", "HAIRS cannot tell yet what Windows gets for this Special.")]
+    // The padding at the end hides that a field is missing.
+    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(in Short a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0)[i8, i4, i4]", "sequential(pack=8, size=0)[i8, i4]", "Short has the size of TWO, but not the same fields.")]
     [InlineData("HRESULT M([In] PROPERTYKEY* a)", "[PreserveSig] int M(in Key a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(in Guid a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(Guid a)", "failed", "parameter[0]", "Guid*", "Guid")]
@@ -346,7 +350,12 @@ public sealed class Win32ComInterfaceTests
     [InlineData("[StructLayout(LayoutKind.Sequential, Size = 32)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "failed")]
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; [FieldOffset(16)] public uint Tail; }", "passed")]
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public double Content; [FieldOffset(16)] public uint Tail; }", "incomplete")]
-    [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; }", "incomplete")]
+    // A struct that states its size or its offsets can leave a field out. Any other one may have forgotten it.
+    [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; }", "passed", true, "Mine does not name every field of MIXED.")]
+    [InlineData("[StructLayout(LayoutKind.Sequential, Size = 24)] public struct Mine { public byte Kind; public long Content; }", "passed", true, "Mine does not name every field of MIXED.")]
+    [InlineData("struct Mine { public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(8)] public long Number; }", "passed", true, "Mine does not name every field of MIXED.")]
+    [InlineData("struct Mine { public byte Kind; public byte Padding; public long Content; public uint Tail; }", "incomplete")]
+    [InlineData("struct Mine { public long Content; public long Second; public uint Tail; }", "failed")]
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(4)] public long Content; [FieldOffset(12)] public uint Tail; }", "failed")]
     [InlineData("[StructLayout(LayoutKind.Auto)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "incomplete", false)]
     [InlineData("struct Mine { public byte Kind; public long Content; [MarshalAs(UnmanagedType.U4)] public uint Tail; }", "incomplete", false)]
@@ -355,11 +364,13 @@ public sealed class Win32ComInterfaceTests
     [InlineData("unsafe struct Mine { public fixed byte Kind[8]; public long Content; public uint Tail; }", "incomplete", false)]
     [InlineData("struct Mine { public Four Kind; public long Content; public uint Tail; } [System.Runtime.CompilerServices.InlineArray(4)] public struct Four { byte first; }", "incomplete", false)]
     [InlineData("partial struct Mine { public byte Kind; public long Content; } public partial struct Mine { public uint Tail; }", "incomplete", false)]
-    public void The_layout_of_a_struct_is_read_from_the_code(string declaration, string result, bool isKnown = true)
+    public void The_layout_of_a_struct_is_read_from_the_code(string declaration, string result, bool isKnown = true, string? note = null)
     {
         Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT M([In] MIXED* a);", "[PreserveSig] int M(ref Mine a);", types: declaration.StartsWith('[') ? declaration : "public " + declaration);
         Win32PInvoke.Property layout = Assert.Single(evidence.Properties, property => property.Name == "slot[3].M.parameter[0].layout");
         Assert.Equal((result, result, isKnown), (evidence.Result, layout.Result, layout.Actual is not null));
+        if (result == "passed")
+            Assert.Equal(note, layout.Reason);
     }
 
     [Theory(Timeout = 600000)]
@@ -379,7 +390,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("void First(int a); void Third();", "failed", "slot[4]", "Second", "Third", "Windows has Third in slot 5.")]
     [InlineData("void First(int a); void Second(in uint a); void Third(); void Fourth();", "failed", "slot[6]", null, "Fourth")]
     // Windows can have more methods, but only as long as nothing in C# implements the interface.
-    [InlineData("void First(int a); void Second(in uint a);", "passed", "methods", "3", "2")]
+    [InlineData("void First(int a); void Second(in uint a);", "passed", "methods", "3", "2", "The code declares only 2 of 3. That is fine as long as no C# class implements the interface.")]
     [InlineData("void First(int a); void Second(in uint a);", "failed", "methods", "3", "2", "Probe.Mine implements the interface, so Windows can call the methods that are missing.",
         "public class Mine : IWidget { public void First(int a) { } public void Second(in uint a) { } }")]
     [InlineData("void First(int a); void Second(in uint a);", "failed", "methods", "3", "2", "Probe.Outer.Mine implements the interface, so Windows can call the methods that are missing.",
@@ -565,10 +576,10 @@ public sealed class Win32ComInterfaceTests
         Assert.Equal(3, questions.Length);
         Assert.StartsWith("failed (Test specification 1, IWidget)", questions[1]);
         Assert.Contains("  Matches: id, slot[3], slot[3].Notify.return, slot[3].Notify.parameter[1], methods", questions[1]);
-        Assert.Contains("  Only the first 1 of 2 methods are declared. That is fine as long as no C# class implements the interface.", questions[1]);
+        Assert.Contains("  methods: The code declares only 1 of 2. That is fine as long as no C# class implements the interface.", questions[1]);
         Assert.StartsWith("failed (Test specification 1, IWidget, slot 3)", questions[2]);
         Assert.Contains("  Matches: slot[3], slot[3].Notify.return, slot[3].Notify.parameter[1]", questions[2]);
-        Assert.DoesNotContain("  Only the first", questions[2]);
+        Assert.DoesNotContain("  methods:", questions[2]);
         Assert.All(questions[1..], question => Assert.Contains("  slot[3].Notify.parameter[0]: failed (expected BSTR, found PWSTR)", question));
         Assert.All(questions[1..], question => Assert.Contains("  Other type, same storage: slot[3].Notify.parameter[1] (int for uint)", question));
     }

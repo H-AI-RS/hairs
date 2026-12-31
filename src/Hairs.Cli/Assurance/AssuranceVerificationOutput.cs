@@ -92,8 +92,8 @@ internal static partial class AssuranceCommand
                 WriteLine(output, $"  Other type, same storage: {string.Join(", ", projected)}");
             if (PropertiesOf(evidence).FirstOrDefault(property => property.Name is "type" or "storage" && Matches(property) && property.Expected != property.Actual) is { } type)
                 WriteLine(output, $"  Other type: {type.Actual} for {type.Expected}");
-            if (PropertiesOf(evidence).FirstOrDefault(property => property.Name == Win32PInvoke.MethodCount && Matches(property) && property.Expected != property.Actual) is { } count)
-                WriteLine(output, $"  Only the first {count.Actual} of {count.Expected} methods are declared. That is fine as long as no C# class implements the interface.");
+            foreach (Win32PInvoke.Property property in PropertiesOf(evidence).Where(property => Matches(property) && property.Reason is not null))
+                WriteLine(output, $"  {property.Name}: {DeterministicVerification.Visible(property.Reason!)}");
             WriteDetails(evidence, "  ", output);
         }
 
