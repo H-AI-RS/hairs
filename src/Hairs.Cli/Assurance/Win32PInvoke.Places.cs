@@ -40,9 +40,9 @@ internal sealed partial class Win32PInvoke
 
         var whole = Named(name => value.Enclosing + name);
         var alone = Named(name => name);
-        // The class completes a single word, so VK.DELETE is not DELETE. A name with an underscore can be complete without it,
-        // as in Key.MOD_SHIFT, although Windows also has a KEYMOD_SHIFT.
-        Place[] places = HasSeveralWords(value.Name) ? [.. whole[true], .. alone[true]] : whole[true].Any() ? [.. whole[true]]
+        // The class completes a single word, so VK.DELETE is not DELETE. Several words can be complete without it, as in
+        // Key.MOD_SHIFT or Key.ModShift, although Windows also has a KEYMOD_SHIFT.
+        Place[] places = IsComplete(image, value.Name) ? [.. whole[true], .. alone[true]] : whole[true].Any() ? [.. whole[true]]
             : [.. alone[true], .. LongerNames(image, value, [.. alone[true]])];
         return places.Length != 0 ? Choose(metadata, places, value)
             : whole[false].Concat(alone[false]).FirstOrDefault() is { } unfit ? new(null, [], unfit.Name) : Nowhere;
@@ -84,10 +84,14 @@ internal sealed partial class Win32PInvoke
     }
 
     private static IEnumerable<Place> LongerNames(MetadataImage image, string name, Place[] places) =>
-        places.Length == 0 || HasSeveralWords(name) || name.Any(char.IsLower) && places.Any(place => HasSeveralWords(place.Member ?? "")) ? []
+        places.Length == 0 || IsComplete(image, name) ? []
             : image.ConstantsEndingWith(Plain(name)).Select(found => PlaceOf(image, found.Type, found.Field)).OfType<Place>()
                 .Where(place => AreOfOneKind(place.Value, places[0].Value) && StartOf(place.Member!, name) is > 0 and var start &&
                     !LeavesNegationOut(place.Member![..start]) && CompareValues(places[0].Value, place.Value) != "passed");
+
+    /// <summary>Whether a C# name has all words of a Windows name, as MOD_SHIFT has, or ModShift in C# style.</summary>
+    private static bool IsComplete(MetadataImage image, string name) => HasSeveralWords(name) || name.Any(char.IsLower) &&
+        image.ConstantsByName[Plain(name)].Any(found => HasSeveralWords(image.Reader.GetString(found.Field.Name)));
 
     // Whether an underscore separates words, and does not only stand at the start, as in _2D.
     private static bool HasSeveralWords(string name) => name.Trim('_').Contains('_');
@@ -224,30 +228,26 @@ internal sealed partial class Win32PInvoke
     // with most of the members counts. If another one has as many with other values, a person has to choose.
     private NamedPlace FindGroup(MetadataImage image, Snapshot metadata, string name, string[] members)
     {
-        var found = members.Where(member => !member.Equals("None", StringComparison.OrdinalIgnoreCase)).Select(member =>
-        {
-            Place[] places = PlacesOf(member);
-            return (Member: member, Places: places, Longer: places.Any(place => Plain(place.Member!) == Plain(member)) ? LongerNames(image, member, places).ToArray() : []);
-        }).ToArray();
+        var found = members.Where(member => !member.Equals("None", StringComparison.OrdinalIgnoreCase)).Select(PlacesOf).ToArray();
         // A few names can be the same by accident.
         int known = found.Count(member => member.Places.Length != 0);
         if (known < 2 || known * 2 <= found.Length)
             return Nowhere;
 
-        var types = found.SelectMany(member => member.Places.Concat(member.Longer).Select(place => (member.Member, place.Type)).Distinct())
+        var types = found.SelectMany(member => member.Places.Concat(member.Others).Select(place => (member.Member, place.Type)).Distinct())
             .GroupBy(place => place.Type).ToDictionary(type => type.Key, type => type.Count());
         string main = found.SelectMany(member => member.Places).Select(place => place.Type).Distinct()
             .OrderByDescending(type => types[type]).ThenBy(type => type, StringComparer.Ordinal).First();
-        string[] others = [.. types.Keys.Where(type => types[type] >= types[main] && found.Any(member => member.Places.Any(place => place.Type == main &&
-            member.Places.Concat(member.Longer).Any(other => other.Type == type && CompareValues(place.Value, other.Value) != "passed")))).Where(type => type != main)];
-        if (others.Length != 0)
-            return new(null, [main, .. others.Order(StringComparer.Ordinal)]);
+        string[] rivals = [.. types.Keys.Where(type => types[type] >= types[main] && found.Any(member => member.Places.Any(place => place.Type == main &&
+            member.Places.Concat(member.Others).Any(other => other.Type == type && CompareValues(place.Value, other.Value) != "passed")))).Where(type => type != main)];
+        if (rivals.Length != 0)
+            return new(null, [main, .. rivals.Order(StringComparer.Ordinal)]);
 
         var names = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (member, everywhere, longer) in found)
+        foreach (var (member, everywhere, others) in found)
         {
             bool isHere = everywhere.Any(place => place.Type == main);
-            Place[] places = isHere ? [.. everywhere.Where(place => place.Type == main)] : longer.Length == 0 ? everywhere : [];
+            Place[] places = isHere ? [.. everywhere.Where(place => place.Type == main)] : others.Length == 0 ? everywhere : [];
             // With several values, a person has to name the right one.
             if (places.Length != 0 && places.All(place => CompareValues(places[0].Value, place.Value) == "passed"))
                 names.Add(member, isHere ? places[0].Member! : places[0].Name);
@@ -255,14 +255,26 @@ internal sealed partial class Win32PInvoke
 
         return Entry(image, metadata, new(main, names, []));
 
-        // The same rules as for a single constant. Alone, one word has to be written exactly as in Windows, in capitals.
-        Place[] PlacesOf(string member)
+        // Where a member can be, and other places with another value that can be meant as well. The rules are those for a single
+        // constant, but without the name of the enum, one word has to be written exactly as in Windows, in capitals.
+        (string Member, Place[] Places, Place[] Others) PlacesOf(string member)
         {
-            Place[] whole = [.. NumbersNamed(image, name + member)];
-            Place[] alone = [.. NumbersNamed(image, member).Where(place => HasSeveralWords(member) || place.Member == member && !member.Any(char.IsLower))];
-            Place[] places = HasSeveralWords(member) ? [.. whole, .. alone] : whole.Length != 0 ? whole : alone;
-            Place[] exact = [.. places.Where(place => IsSpelled(place.Member!, member, name))];
-            return exact.Any(place => HasSeveralWords(place.Member!)) ? exact : places;
+            Place[] whole = [.. NumbersNamed(image, name + member)], alone = [.. NumbersNamed(image, member)];
+            if (HasSeveralWords(member))
+            {
+                Place[] exact = [.. whole.Concat(alone).Where(place => HasSeveralWords(place.Member!) && IsSpelled(place.Member!, member, name))];
+                return (member, exact.Length != 0 ? exact : [.. whole, .. alone], []);
+            }
+
+            if (whole.Length != 0)
+            {
+                Place[] exact = [.. whole.Where(place => IsSpelled(place.Member!, member, name))];
+                whole = exact.Length != 0 ? exact : whole;
+                return (member, whole, IsComplete(image, member) ? [.. alone.Where(place => CompareValues(whole[0].Value, place.Value) != "passed")] : []);
+            }
+
+            Place[] word = [.. alone.Where(place => place.Member == member && !member.Any(char.IsLower))];
+            return (member, word, [.. LongerNames(image, member, word)]);
         }
     }
 

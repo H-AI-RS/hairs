@@ -33,6 +33,11 @@ public sealed class CatalogDraftTests
     [InlineData("public static class Key { public const uint MOD_SHIFT = 1; }", "HOT_KEY_MODIFIERS.MOD_SHIFT")]
     [InlineData("public static class File { public const uint GENERIC_READ = 0x120089; }", "GENERIC_RIGHTS.GENERIC_READ")]
     [InlineData("public static class FILE { public const uint GENERIC_READ = 0x120089; }", "?GENERIC_RIGHTS.GENERIC_READ, FILE_RIGHTS.FILE_GENERIC_READ")]
+    // In C# style, only a person can tell, unless Windows writes the rest as one word. Then the class completes it.
+    [InlineData("public static class Key { public const uint ModShift = 4; }", "?HOT_KEY_MODIFIERS.MOD_SHIFT, KEYMODIFIERS.KEYMOD_SHIFT")]
+    [InlineData("public static class Error { public const int FileNotFound = 2; }", "WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
+    [InlineData("public static class Vk { public const ushort Delete = 46; }", "VIRTUAL_KEY.VK_DELETE")]
+    [InlineData("public static class MB { public const uint ICONERROR = 16; }", "MESSAGEBOX_STYLE.MB_ICONERROR")]
     // In any other class, one word can be short for a longer name, also in capitals.
     [InlineData("public static class VirtualKeys { public const ushort DELETE = 46; }", "?FILE_ACCESS_RIGHTS.DELETE, VIRTUAL_KEY.VK_DELETE")]
     [InlineData("public static class VirtualKeys { public const ushort XBUTTON1 = 1; }", "?MOUSE_DATA.XBUTTON1, VIRTUAL_KEY.VK_XBUTTON1")]
@@ -157,6 +162,8 @@ public sealed class CatalogDraftTests
     [InlineData("public enum Key : uint { MOD_ALT, MOD_SHIFT }", "HOT_KEY_MODIFIERS")]
     // Two places can have all members, also under longer names. Then a person has to choose.
     [InlineData("public enum KEY : uint { MOD_ALT, MOD_SHIFT }", "?HOT_KEY_MODIFIERS, KEYMODIFIERS")]
+    [InlineData("public enum Key : uint { ModAlt, ModShift }", "?KEYMODIFIERS, HOT_KEY_MODIFIERS")]
+    [InlineData("public enum MB : uint { ICONERROR, ICONQUESTION }", "MESSAGEBOX_STYLE")]
     [InlineData("public enum Buttons { XBUTTON1, XBUTTON2 }", "?MOUSE_DATA, VIRTUAL_KEY")]
     [InlineData("public enum TcpState { Closed, Listen }", "?TCPSTATE, MIB_TCP_STATE")]
     [InlineData("public enum TCPSTATE { Closed, Listen }", "TCPSTATE")]

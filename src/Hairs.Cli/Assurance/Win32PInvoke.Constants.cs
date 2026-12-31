@@ -224,7 +224,7 @@ internal sealed partial class Win32PInvoke
             if (Plain(whole) == Plain(native))
             {
                 return IsSpelled(native, managed, enclosing) ? null : Report(Namesake(image, whole, expected, candidates, type, everywhere) ??
-                    (HasSeveralWords(managed) ? Namesake(image, managed, expected, candidates, type, everywhere: true) : null));
+                    (IsComplete(image, managed) ? Namesake(image, managed, expected, candidates, type, everywhere: true) : null));
             }
 
             // VK.DELETE is not DELETE, if there is a VK_DELETE. Key.MOD_SHIFT is MOD_SHIFT, whatever the class is called.
