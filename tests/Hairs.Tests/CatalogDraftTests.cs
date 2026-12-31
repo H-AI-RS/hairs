@@ -57,7 +57,7 @@ public sealed class CatalogDraftTests
     [InlineData("public const int FileNotFound = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
     [InlineData("public const int FileNotFound = 10;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
     [InlineData("public const int FILENOTFOUND = 2;", "STATUS.FileNotFound")]
-    [InlineData("public const int Idle = 1;", "STATUS.Idle")]
+    [InlineData("public const uint Idle = 1;", "STATUS.Idle")]
     [InlineData("public const int Link = 5;", "STATUS.Link")]
     [InlineData("public const int Alone = 5;", "STATUS.ALONE")]
     [InlineData("public static readonly Guid FrameTime = Guid.Empty;", "Apis.FrameTime")]
