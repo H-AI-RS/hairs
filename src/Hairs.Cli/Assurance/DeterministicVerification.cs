@@ -224,7 +224,7 @@ internal sealed partial class DeterministicVerification
             return $"{path} does not name its reference and version.";
         if (catalog.Tier is < 1 or > 2)
             return $"{path} has tier {catalog.Tier}. Only a primary source (tier 1) or an official one derived from it (tier 2) can be used.";
-        if (catalog.Entries is not { Length: > 0 } entries)
+        if (catalog.Entries is not { } entries || entries.Length == 0 && catalog.Unrelated is not { Length: > 0 })
             return $"{path} has no entries.";
         if (catalog.Unrelated?.Any(static entry => string.IsNullOrWhiteSpace(entry?.File) || string.IsNullOrWhiteSpace(entry.Assembly) || string.IsNullOrWhiteSpace(entry.Subject)) == true)
             return $"One of the unrelated declarations in {path} has no file, assembly or subject.";
@@ -423,7 +423,7 @@ internal sealed partial class DeterministicVerification
                 // A GUID or a handle made of literals is a constant in all but name. Some of them are not exempt.
                 string? kind = declaration is EnumDeclarationSyntax ? "enum" : DeclarationFacts.KindOf(declaration) ?? (declaration is not FieldDeclarationSyntax field ? null
                     : unit.Exemption == AssuranceVocabulary.NamedValue || NamedValue.Read(field).Problem is null ? "constant"
-                    : NamedValue.HoldsIdOrHandle(field) ? "unreadable" : null);
+                    : NamedValue.CanBeFromWindows(field) ? "unreadable" : null);
                 if (kind is not null)
                     yield return (file, declaration, unit, kind);
             }

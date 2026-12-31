@@ -167,6 +167,8 @@ internal sealed class AssuranceSourceText
 
             if (expected is not null && !File.ReadAllBytes(path).AsSpan().SequenceEqual(expected))
                 throw new IOException("changed on disk since it was read; nothing was written to it");
+            if (expected is not null && !OperatingSystem.IsWindows())
+                File.SetUnixFileMode(temporary, File.GetUnixFileMode(path));
 
             File.Move(temporary, path, overwrite: expected is not null);
             if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(desired))

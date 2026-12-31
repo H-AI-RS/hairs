@@ -128,8 +128,10 @@ internal sealed partial class Win32PInvoke
             // A #define has no type, so any integer can hold it.
             bool sameKind = type == value.Type || NamedValue.IsInteger(expected!) && actual is not null && NamedValue.IsInteger(actual);
             properties.Add(new Property("type", sameKind ? "passed" : "incomplete", type, value.Type));
+            // Neither the name in C#, alone or with the class around it, nor the one in Windows can stand for another value.
             isExact = type == value.Type && (Plain(name) == Plain(value.Name) || value.Whole is { } whole && Plain(name) == Plain(whole)) &&
-                Namesake(image, name, expected!, candidates, reference.MetadataType!, everywhere: true) is null;
+                new[] { name, value.Name, value.Whole }.OfType<string>().All(other => Namesake(image, other, expected!, candidates, reference.MetadataType!, everywhere: true) is null) &&
+                (Plain(name) != Plain(value.Name) || !LongerNames(image, value, [new(reference.MetadataType!, name, expected!, type)]).Any());
         }
 
         return doubt;
@@ -188,7 +190,7 @@ internal sealed partial class Win32PInvoke
 
         const int limit = 5;
         return unknown.Count == 0 ? doubt : doubt ??
-            $"The metadata has no counterpart for {string.Join(", ", unknown.Take(limit))}{(unknown.Count > limit ? FormattableString.Invariant($" and {unknown.Count - limit} more") : "")}. " +
+            $"HAIRS found no clear counterpart for {string.Join(", ", unknown.Take(limit))}{(unknown.Count > limit ? FormattableString.Invariant($" and {unknown.Count - limit} more") : "")}. " +
             $"Name {(unknown.Count == 1 ? "it" : "them")} in members.";
 
         bool HasZero(Definition candidate) => candidate.Storage is not null && candidate.Constants.Values.Any(constant => IsZero(ReadValue(reader, constant)));
@@ -220,9 +222,13 @@ internal sealed partial class Win32PInvoke
             // With the type, it is the whole name. Then the rest alone can be that of something else.
             string whole = enclosing + managed;
             if (Plain(whole) == Plain(native))
-                return IsSpelled(native, managed, enclosing) ? null : Report(Namesake(image, whole, expected, candidates, type, everywhere));
-            // VK.DELETE is not DELETE, if there is a VK_DELETE.
-            if (Report(Namesake(image, whole, expected, candidates, type, everywhere: true)) is { } other)
+            {
+                return IsSpelled(native, managed, enclosing) ? null : Report(Namesake(image, whole, expected, candidates, type, everywhere) ??
+                    (HasSeveralWords(managed) ? Namesake(image, managed, expected, candidates, type, everywhere: true) : null));
+            }
+
+            // VK.DELETE is not DELETE, if there is a VK_DELETE. Key.MOD_SHIFT is MOD_SHIFT, whatever the class is called.
+            if (!(managed == native && HasSeveralWords(managed)) && Report(Namesake(image, whole, expected, candidates, type, everywhere: true)) is { } other)
                 return other;
         }
 
@@ -453,11 +459,13 @@ internal sealed partial class Win32PInvoke
 
     private static readonly string[] IdWords = ["IID", "CLSID", "GUID", "CLASSID", "INTERFACEID", "ID"];
 
-    // IidIStream, IAudioClientId and MMDeviceEnumeratorClassId without the word that says what the GUID is for. After
-    // IID, a name can also leave out the letter that every interface starts with.
-    private static IEnumerable<string> WithoutIdWords(string name)
+    // IidIStream, IAudioClientId and MMDeviceEnumeratorClassId without the word that says what the GUID is for, and IID_Guid
+    // without both. After IID, a name can also leave out the letter that every interface starts with.
+    private static IEnumerable<string> WithoutIdWords(string name) =>
+        WithoutIdWord(Plain(name)).SelectMany(rest => WithoutIdWord(rest).Prepend(rest)).Distinct();
+
+    private static IEnumerable<string> WithoutIdWord(string plain)
     {
-        string plain = Plain(name);
         foreach (string word in IdWords)
         {
             if (plain.EndsWith(word, StringComparison.Ordinal))

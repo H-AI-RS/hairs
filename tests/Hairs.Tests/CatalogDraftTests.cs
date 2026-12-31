@@ -29,7 +29,17 @@ public sealed class CatalogDraftTests
     // That name comes first, because Windows can have the rest for something else. The value is still not asked.
     [InlineData("public static class VK { public const uint DELETE = 46; }", "VIRTUAL_KEY.VK_DELETE")]
     [InlineData("public static class VK { public const uint DELETE = 65536; }", "VIRTUAL_KEY.VK_DELETE")]
-    [InlineData("public static class Rights { public const uint DELETE = 46; }", "FILE_ACCESS_RIGHTS.DELETE")]
+    // A name with an underscore is complete, unless Windows writes both of them exactly like this.
+    [InlineData("public static class Key { public const uint MOD_SHIFT = 1; }", "HOT_KEY_MODIFIERS.MOD_SHIFT")]
+    [InlineData("public static class File { public const uint GENERIC_READ = 0x120089; }", "GENERIC_RIGHTS.GENERIC_READ")]
+    [InlineData("public static class FILE { public const uint GENERIC_READ = 0x120089; }", "?GENERIC_RIGHTS.GENERIC_READ, FILE_RIGHTS.FILE_GENERIC_READ")]
+    // In any other class, one word can be short for a longer name, also in capitals.
+    [InlineData("public static class VirtualKeys { public const ushort DELETE = 46; }", "?FILE_ACCESS_RIGHTS.DELETE, VIRTUAL_KEY.VK_DELETE")]
+    [InlineData("public static class VirtualKeys { public const ushort XBUTTON1 = 1; }", "?MOUSE_DATA.XBUTTON1, VIRTUAL_KEY.VK_XBUTTON1")]
+    [InlineData("public static class Flags { public const uint ICONERROR = 32513; }", "?IconIdentifier.Icon_Error, MESSAGEBOX_STYLE.MB_ICONERROR")]
+    [InlineData("public static class Folder { public static readonly Guid HomeGroup = Guid.Empty; }", "?HomeGroup, Apis.FOLDERID_HomeGroup")]
+    [InlineData("public static class CLSID { public static readonly Guid HomeGroup = Guid.Empty; }", "HomeGroup")]
+    [InlineData("public static readonly Guid CLSID_HomeGroup = Guid.Empty;", "HomeGroup")]
     [InlineData("public static class MCI { public const uint SETAUDIO = 0x800; }", "Apis.MCI_SETAUDIO")]
     [InlineData("public static class Mci { public const uint SetAudio = 0x800; }", "?Apis.MCI_SETAUDIO, Apis.MCI_SET_AUDIO")]
     // One place with a value for each processor is still one place.
@@ -53,10 +63,11 @@ public sealed class CatalogDraftTests
     [InlineData("public const int WAVE_FORMAT_G726ADPCM = 100;", "WAVE_FORMAT.WAVE_FORMAT_G726ADPCM")]
     [InlineData("public const int WaveFormatG726Adpcm = 100;", "?WAVE_FORMAT.WAVE_FORMAT_G726ADPCM, WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
     [InlineData("public const int Disabled = 1;", "?INPUT_STATE.Disabled, OUTPUT_STATE.Disabled, DEVICE_STATE.DEVICE_STATE_DISABLED")]
-    // Without an underscore, a name in C# style can also be short for a longer one. Capitals are copied from Windows.
+    // The closest names come first. Two words in C# style, as in WmClose, are complete.
     [InlineData("public const int FileNotFound = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
     [InlineData("public const int FileNotFound = 10;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
-    [InlineData("public const int FILENOTFOUND = 2;", "STATUS.FileNotFound")]
+    [InlineData("public const int FILENOTFOUND = 2;", "?STATUS.FileNotFound, WIN32_ERROR.ERROR_FILE_NOT_FOUND")]
+    [InlineData("public const int HTCAPTION = 3;", "Apis.HTCAPTION")]
     [InlineData("public const uint Idle = 1;", "STATUS.Idle")]
     [InlineData("public const int Link = 5;", "STATUS.Link")]
     [InlineData("public const int Alone = 5;", "STATUS.ALONE")]
@@ -69,12 +80,20 @@ public sealed class CatalogDraftTests
     [InlineData("public const string IID_IWiaTransferCallback = \"" + Audio + "\";", "IWiaTransferCallback")]
     [InlineData("public const string IID_IWiaTransferCallback = \"73647561-0000-0010-8000-00aa00389b7\";", "IWiaTransferCallback")]
     [InlineData("public const string WiaTransferCallback = \"text\";", null)]
+    // Text can also look like an ID, although a digit is missing.
+    [InlineData("public const string IWiaTransferCallback = \"73647561-0000-0010-8000-00aa00389b7\";", "IWiaTransferCallback")]
+    [InlineData("public const string IWiaTransferCallback = \"text\";", null)]
+    [InlineData("public struct IShellItem { public static readonly Guid IID_Guid = Guid.Empty; }", "IShellItem")]
+    [InlineData("public struct IShellItem { public static readonly Guid IID = Guid.Empty; }", "IShellItem")]
     [InlineData("public static readonly Guid IID_IWiaTransferCallback = new(\"" + Audio + "0\");", "!'new(\"" + Audio + "0\")' is no GUID or handle made of literals.")]
     [InlineData("public static readonly Guid IID_IWiaTransferCallback = typeof(Constants).GUID;", "!'typeof(Constants).GUID' is no GUID or handle made of literals.")]
-    [InlineData("public static Guid IID_IWiaTransferCallback = new(\"" + Audio + "\");", "!Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public static Guid IID_IWiaTransferCallback = new(\"" + Audio + "\");", "!The field is not readonly, so its value can change.")]
     [InlineData("public static readonly Guid Fresh = Guid.NewGuid();", "-")]
     // Something that HAIRS cannot read is mentioned if Windows has a constant or an ID of the name. A struct is neither.
-    [InlineData("public static nint HWND_TOPMOST = -1;", "!Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public static nint HWND_TOPMOST = -1;", "!The field is not readonly, so its value can change.")]
+    [InlineData("public static readonly HWND HWND_TOPMOST = (HWND)(-1);", "!Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public static readonly HWND Handle = (HWND)(-1);", "-")]
+    [InlineData("private static int _alone = 1;", "-")]
     [InlineData("private static nint handle = -1;", "-")]
     [InlineData("private static Guid handle = Guid.NewGuid();", "-")]
     [InlineData("public const int Handle = Constants.Base + 1;", null)]
@@ -127,10 +146,22 @@ public sealed class CatalogDraftTests
     [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MOUSELEAVE = 3 }", "Apis {CLOSE=WM_CLOSE, MOUSELEAVE=Windows.Win32.UI.Controls.Apis.WM_MOUSELEAVE, QUIT=WM_QUIT}")]
     [InlineData("public enum WM : uint { NONE = 0, CLOSE = 1, QUIT = 2, MISSING = 3 }", "Apis {CLOSE=WM_CLOSE, QUIT=WM_QUIT}")]
     [InlineData("public enum WM : uint { CLOSE = 1, QUIT = 2, MISSING = 3, OTHER = 4 }", null)]
+    // The members can also be whole names. One word has to be written exactly as in Windows then.
+    [InlineData("public enum HitTest { HTCLIENT = 1, HTCAPTION = 3 }", "Apis {HTCAPTION=HTCAPTION, HTCLIENT=HTCLIENT}")]
+    [InlineData("public enum HitTest { Htclient = 1, Htcaption = 3 }", null)]
+    [InlineData("public enum Icons { ICONERROR, ICONQUESTION }", null)]
+    [InlineData("public enum Key : uint { MOD_ALT, MOD_SHIFT }", "HOT_KEY_MODIFIERS")]
+    // Two places can have all members, also under longer names. Then a person has to choose.
+    [InlineData("public enum KEY : uint { MOD_ALT, MOD_SHIFT }", "?HOT_KEY_MODIFIERS, KEYMODIFIERS")]
+    [InlineData("public enum Buttons { XBUTTON1, XBUTTON2 }", "?MOUSE_DATA, VIRTUAL_KEY")]
+    [InlineData("public enum TcpState { Closed, Listen }", "?TCPSTATE, MIB_TCP_STATE")]
+    [InlineData("public enum TCPSTATE { Closed, Listen }", "TCPSTATE")]
+    // Some members of a Windows enum are single constants.
+    [InlineData("public enum Code { Busy, Late, Missing }", "CODE {Late=Windows.Win32.UI.Apis.CODE_LATE}")]
     // MCI_OPEN is also somewhere else, with another value. The other members show which one is meant.
     [InlineData("public enum MCI { OPEN, SETAUDIO, SET_AUDIO }", "Apis {OPEN=MCI_OPEN, SETAUDIO=MCI_SETAUDIO, SET_AUDIO=MCI_SET_AUDIO}")]
     [InlineData("public enum Mci { Open, SetAudio }", "Apis {Open=MCI_OPEN}")]
-    [InlineData("public enum VK { DELETE, RETURN }", "VIRTUAL_KEY {DELETE=VK_DELETE, RETURN=VK_RETURN}")]
+    [InlineData("public enum VK { DELETE, RETURN }", "VIRTUAL_KEY")]
     [InlineData("public enum Numbers { One, Two, Many }", null)]
     [InlineData("public enum WM : uint { CLOSE = 16, MISSING = 2 }", null)]
     [InlineData("public enum WM : uint { CLOSE = 16 }", null)]
@@ -178,7 +209,7 @@ public sealed class CatalogDraftTests
     {
         var nodes = CSharpSyntaxTree.ParseText($"class Constants {{ {declaration} }}").GetRoot().DescendantNodes().OfType<MemberDeclarationSyntax>().Skip(1)
             .Where(node => node is not EnumMemberDeclarationSyntax).ToArray();
-        return nodes is [ClassDeclarationSyntax type, FieldDeclarationSyntax inner] ? $"{type.Identifier.ValueText}.{inner.Declaration.Variables[0].Identifier.ValueText}"
+        return nodes is [TypeDeclarationSyntax type, FieldDeclarationSyntax inner] ? $"{type.Identifier.ValueText}.{inner.Declaration.Variables[0].Identifier.ValueText}"
             : nodes[0] is FieldDeclarationSyntax field ? string.Join(", ", field.Declaration.Variables.Select(variable => variable.Identifier.ValueText))
             : ((BaseTypeDeclarationSyntax)nodes[0]).Identifier.ValueText;
     }
@@ -206,7 +237,7 @@ public sealed class CatalogDraftTests
         Assert.Equal("    value: failed (expected 30026, found 30028)", lines[2]);
         Assert.Matches(@"WAVE_FORMAT_G726ADPCM$", lines[3]);
         Assert.Equal("HAIRS cannot judge these. Complete the entry, or check the declaration yourself:", lines[5]);
-        Assert.Equal("    The metadata has no counterpart for All. Name it in members.", lines[7]);
+        Assert.Equal("    HAIRS found no clear counterpart for All. Name it in members.", lines[7]);
         Assert.Equal("No entry, because Windows does not have the name:", lines[9]);
         Assert.Matches(@"^  Constants\.cs\(\d+\): Probe\.Constants\.MaxItems$", lines[10]);
         Assert.Equal("Results of the new entries: 2 passed, 2 failed, 1 incomplete, 0 ambiguous", lines[11]);
@@ -358,13 +389,18 @@ public sealed class CatalogDraftTests
 
     // The file is written next to the old one and then moved, so a full disk cannot leave half of it.
     [Fact(Timeout = 600000)]
-    public void Nothing_else_is_left_in_the_directory()
+    public void The_file_is_replaced_without_a_trace()
     {
         using var project = new TemporaryComponent();
         Draft(project, SampleSource);
         Assert.Equal(["windows.json"], Directory.EnumerateFileSystemEntries(project.PathOf("references")).Select(path => Path.GetFileName(path)!));
         project.Write("Constants.cs", SampleSource.Replace("MaxItems", "WM_QUIT"));
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(project.PathOf("references/windows.json"), mode);
         Assert.Contains("Wrote 1 entry", Run(project, "--catalog", "references/windows.json").Output);
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(mode, File.GetUnixFileMode(project.PathOf("references/windows.json")));
         Assert.Equal(["windows.json"], Directory.EnumerateFileSystemEntries(project.PathOf("references")).Select(path => Path.GetFileName(path)!));
     }
 
@@ -432,19 +468,50 @@ public sealed class CatalogDraftTests
         Assert.All(catalog["entries"]!.AsArray(), entry => Assert.Null(entry!["win32"]!["metadata"]));
         catalog["entries"]![1]!["win32"]!["metadata"] = new JsonObject { ["file"] = "Missing.winmd", ["version"] = "72", ["fingerprint"] = "sha256:00" };
         project.Write("references/windows.json", catalog.ToJsonString());
+
+        string output = Approve(project, "references/windows.json");
+        Assert.Contains("Probe.Constants.WM_CLOSE [win32-constant] passed", output);
+        Assert.Contains("Probe.Constants.WM_QUIT [win32-constant] incomplete", output);
+        Assert.Contains("J12 references/windows.json cannot be applied in full, so 1 of its entries could not be compared. The pinned file 'Missing.winmd' does not exist.", output);
+    }
+
+    // Whoever follows the output can end up with a catalog that has nothing but unrelated declarations. The others still count.
+    [Fact(Timeout = 600000)]
+    public void A_catalog_can_have_only_unrelated_declarations()
+    {
+        using var project = new TemporaryComponent();
+        Prepare(project, Constants("public const uint WM_CLOSE = 17;"));
+        project.Write("Other.cs", Constants("public const int Idle = 1;").Replace("class Constants", "class Other"));
+        string[] metadata = ["--metadata", "Windows.Win32.winmd", "--metadata-version", "71"];
+        Run(project, ["--catalog", "a.json", "--path", "Constants.cs", .. metadata]);
+        Assert.Contains("Probe.Other.Idle, compared with Windows.Win32.UI.STATUS.Idle", Run(project, ["--catalog", "b.json", "--path", "Other.cs", .. metadata]).Output);
+
+        JsonObject catalog = JsonNode.Parse(project.Read("b.json"))!.AsObject();
+        JsonNode moved = catalog["entries"]![0]!;
+        catalog["entries"] = new JsonArray();
+        project.Write("b.json", catalog.ToJsonString());
+        Assert.Contains("J12 verification.json cannot be applied, so nothing was compared with a reference. b.json has no entries.", Approve(project, "a.json", "b.json"));
+
+        catalog["unrelated"] = new JsonArray(moved.DeepClone());
+        project.Write("b.json", catalog.ToJsonString());
+        string output = Approve(project, "a.json", "b.json");
+        Assert.DoesNotContain("cannot be applied", output);
+        Assert.Contains("J12 Probe.Constants.WM_CLOSE contradicts its approved reference", output);
+        Assert.Contains("Results: 0 passed, 1 failed, 0 incomplete, 0 ambiguous", output);
+    }
+
+    /// <summary>Pins the catalogs in a policy, as a person does, and returns the output of the check.</summary>
+    private static string Approve(TemporaryComponent project, params string[] catalogs)
+    {
         JsonObject policy = new()
         {
             ["schema"] = 1, ["reviewer"] = "Test Reviewer", ["rulesetVersion"] = DeterministicVerification.RulesetVersion, ["verifierFingerprint"] = "",
-            ["referenceFile"] = "references/windows.json", ["referenceFingerprint"] = DeterministicVerification.Fingerprint(project.ReadBytes("references/windows.json")),
+            ["references"] = new JsonArray([.. catalogs.Select(file => new JsonObject { ["file"] = file, ["fingerprint"] = DeterministicVerification.Fingerprint(project.ReadBytes(file)) })]),
         };
         project.Write("verification.json", policy.ToJsonString());
         policy["verifierFingerprint"] = JsonNode.Parse(project.Run("check", "--root", project.Root, "--json", "-").Output)!["deterministicVerification"]!["verifierFingerprint"]!.GetValue<string>();
         project.Write("verification.json", policy.ToJsonString());
-
-        string output = project.Run("check", "--root", project.Root).Output;
-        Assert.Contains("Probe.Constants.WM_CLOSE [win32-constant] passed", output);
-        Assert.Contains("Probe.Constants.WM_QUIT [win32-constant] incomplete", output);
-        Assert.Contains("J12 references/windows.json cannot be applied in full, so 1 of its entries could not be compared. The pinned file 'Missing.winmd' does not exist.", output);
+        return project.Run("check", "--root", project.Root).Output;
     }
 
     private static readonly string[] New = ["--catalog", "references/windows.json", "--metadata", "Windows.Win32.winmd", "--metadata-version", "71"];

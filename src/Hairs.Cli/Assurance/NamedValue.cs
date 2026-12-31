@@ -88,12 +88,17 @@ internal sealed class NamedValue
                 "UIntPtr" or "nuint" => ReadHandle(value) is { } handle ? new(variable.Identifier.ValueText, "nuint", handle) : NoLiterals(value),
                 _ => new(Supported),
             },
+        FieldDeclarationSyntax field when HoldsIdOrHandle(field) && !field.Modifiers.Any(SyntaxKind.ReadOnlyKeyword) => new("The field is not readonly, so its value can change."),
         EnumDeclarationSyntax declaration => ReadEnum(declaration),
         _ => new(Supported),
     };
 
-    /// <summary>Whether a static field has the type of a GUID or a handle, whatever its value is.</summary>
-    internal static bool HoldsIdOrHandle(FieldDeclarationSyntax field) => field.Modifiers.Any(SyntaxKind.StaticKeyword) &&
+    /// <summary>Whether a field can stand for a Windows constant that HAIRS cannot read: by its type, or by a name in the style
+    /// of Windows, as in HWND_TOPMOST or E_FAIL.</summary>
+    internal static bool CanBeFromWindows(FieldDeclarationSyntax field) => HoldsIdOrHandle(field) || field.Modifiers.Any(SyntaxKind.StaticKeyword) &&
+        field.Declaration.Variables.Any(variable => char.IsUpper(variable.Identifier.ValueText.FirstOrDefault()) && variable.Identifier.ValueText.Contains('_'));
+
+    private static bool HoldsIdOrHandle(FieldDeclarationSyntax field) => field.Modifiers.Any(SyntaxKind.StaticKeyword) &&
         SystemType(field.Declaration.Type) is "Guid" or "IntPtr" or "UIntPtr" or "nint" or "nuint";
 
     private static NamedValue NoLiterals(ExpressionSyntax value) => new($"{DeclarationFacts.Quote(value)} is no GUID or handle made of literals.");

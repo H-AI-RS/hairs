@@ -447,12 +447,22 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             .Where(constant => constant.Item2.Attributes.HasFlag(FieldAttributes.Static))
             .ToLookup(constant => Plain(Reader.GetString(constant.Item2.Name)), StringComparer.Ordinal);
 
+        /// <summary>The constants whose names are or end with a name in the form of <see cref="Plain"/>.</summary>
+        internal IEnumerable<(string Type, FieldDefinition Field)> ConstantsEndingWith(string plain)
+        {
+            const int few = 4;
+            endings ??= ConstantsByName.ToLookup(group => group.Key[^Math.Min(few, group.Key.Length)..], StringComparer.Ordinal);
+            return (plain.Length < few ? ConstantsByName : endings[plain[^few..]])
+                .Where(group => group.Key.EndsWith(plain, StringComparison.Ordinal)).SelectMany(group => group);
+        }
+
         /// <summary>The full names of all Windows types, by their simple names in the form of <see cref="Plain"/>.</summary>
         internal ILookup<string, string> TypesByName => typeNames ??= types.Select(named => named.Key)
             .Where(name => !name.StartsWith(Annotations + ".", StringComparison.Ordinal))
             .ToLookup(name => Plain(SimpleName(name)), StringComparer.Ordinal);
 
         private ILookup<string, (string Type, FieldDefinition Field)>? constants;
+        private ILookup<string, IGrouping<string, (string Type, FieldDefinition Field)>>? endings;
         private ILookup<string, string>? typeNames;
 
         internal (MetadataImage Image, TypeDefinition Type)? ResolveLayoutType(EntityHandle handle, int depth = 0)

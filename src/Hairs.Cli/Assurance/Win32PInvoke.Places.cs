@@ -10,13 +10,14 @@ namespace Hairs.Cli.Assurance;
 
 /// <summary>
 /// Finds the place in the metadata that a C# declaration is named after. Its value plays no part, so a wrong one
-/// contradicts the place later, instead of leading to another constant that happens to have it.
+/// contradicts the place later, instead of leading to another constant that happens to have it. If the name can stand
+/// for constants with different values, a person has to choose.
 /// </summary>
 internal sealed partial class Win32PInvoke
 {
     /// <summary>Where the metadata has the name of a declaration.</summary>
     /// <param name="Reference">The place, as an entry names it. Null if there is none, or if a person has to choose.</param>
-    /// <param name="Choices">The places with different values between which a person has to choose.</param>
+    /// <param name="Choices">The places with different values between which a person has to choose, the closest names first.</param>
     /// <param name="Unfit">A place that has the name, although no entry can use it: it is of another kind, or HAIRS cannot read
     /// the declaration.</param>
     internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices, string? Unfit = null);
@@ -25,6 +26,7 @@ internal sealed partial class Win32PInvoke
 
     /// <summary>One place that has the name.</summary>
     /// <param name="Member">The constant in the type, or null for the ID of the type itself.</param>
+    /// <param name="Declared">The type that the metadata declares, as C# writes it.</param>
     private sealed record Place(string Type, string? Member, object Value, string? Declared)
     {
         internal string Name => Member is null ? Type : Type + "." + Member;
@@ -36,18 +38,17 @@ internal sealed partial class Win32PInvoke
         if (value.Holds == "enum")
             return FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).ToArray());
 
-        // A class can complete the name, as WM does for CLOSE. That name comes first, because the rest can mean something else.
-        Place? unfit = null;
-        foreach (string name in value.Names.SelectMany(name => value.Enclosing is { } enclosing ? [enclosing + name, name] : new[] { name }))
-        {
-            var found = PlacesNamed(image, name, value).ToLookup(found => found.Fits, found => found.Place);
-            Place[] places = [.. found[true]];
-            if (places.Length != 0)
-                return Choose(metadata, [.. places, .. LongerNames(image, name, places)], value);
-            unfit ??= found[false].FirstOrDefault();
-        }
+        var whole = Named(name => value.Enclosing + name);
+        var alone = Named(name => name);
+        // The class completes a single word, so VK.DELETE is not DELETE. A name with an underscore can be complete without it,
+        // as in Key.MOD_SHIFT, although Windows also has a KEYMOD_SHIFT.
+        Place[] places = HasSeveralWords(value.Name) ? [.. whole[true], .. alone[true]] : whole[true].Any() ? [.. whole[true]]
+            : [.. alone[true], .. LongerNames(image, value, [.. alone[true]])];
+        return places.Length != 0 ? Choose(metadata, places, value)
+            : whole[false].Concat(alone[false]).FirstOrDefault() is { } unfit ? new(null, [], unfit.Name) : Nowhere;
 
-        return unfit is null ? Nowhere : new(null, [], unfit.Name);
+        ILookup<bool, Place> Named(Func<string, string> read) => value.Names.SelectMany(name => PlacesNamed(image, read(name), value))
+            .Distinct().ToLookup(found => found.Fits, found => found.Place);
     }
 
     private static NamedPlace Choose(Snapshot metadata, Place[] places, NamedValue value)
@@ -55,7 +56,7 @@ internal sealed partial class Win32PInvoke
         // The exact name decides within a type. It decides everywhere if it has an underscore, because then it is copied from
         // Windows. Without one, ErrorResourceNotFound can be C# for ERROR_RESOURCE_NOT_FOUND, although an enum has the same.
         Place[] exact = [.. places.Where(place => place.Member is { } member && IsSpelled(member, value.Name, value.Enclosing))];
-        if (exact.Any(place => place.Member!.Contains('_')))
+        if (exact.Any(place => HasSeveralWords(place.Member!)))
             places = exact;
         else
             places = [.. places.Where(place => exact.Contains(place) || exact.All(other => other.Type != place.Type))];
@@ -70,41 +71,45 @@ internal sealed partial class Win32PInvoke
         return new(new(metadata, chosen.Type, null, null, chosen.Member), []);
     }
 
-    // FileNotFound is a member of an unrelated enum, but in C# it is just as well short for ERROR_FILE_NOT_FOUND. A name in
-    // capitals or with an underscore is copied from Windows, so it leaves no such doubt. Only another value matters here.
-    private static IEnumerable<Place> LongerNames(MetadataImage image, string name, Place[] places)
+    /// <summary>
+    /// The places with another value whose names can be meant as well. One word is often short for a longer name: XBUTTON1
+    /// for VK_XBUTTON1, or FileNotFound for ERROR_FILE_NOT_FOUND. Two words, as in WmClose or WM_CLOSE, are complete.
+    /// </summary>
+    /// <param name="places">The places that have exactly this word.</param>
+    private static IEnumerable<Place> LongerNames(MetadataImage image, NamedValue value, Place[] places)
     {
-        string plain = Plain(name);
-        return !name.Any(char.IsLower) || places.Any(place => place.Member is null || place.Member.Contains('_')) ? []
-            : image.ConstantsByName.Where(group => group.Key.EndsWith(plain, StringComparison.Ordinal)).SelectMany(group => group)
-                .Select(found => new Place(found.Type, image.Reader.GetString(found.Field.Name), ReadValue(image.Reader, found.Field)!, null))
-                .Where(place => place.Value is not null && AreOfOneKind(place.Value, places[0].Value) &&
-                    StartOf(place.Member!, name) is > 0 and var start && !LeavesNegationOut(place.Member![..start]) &&
-                    CompareValues(places[0].Value, place.Value) != "passed");
+        // The word for an ID says what is meant, in CLSID_HomeGroup as well as in CLSID.HomeGroup.
+        bool isId = places.Any(place => place.Value is Guid);
+        return isId && (value.IsForInterface is not null || WithoutIdWords(value.Name).Any()) ? [] : LongerNames(image, value.Name, places);
     }
+
+    private static IEnumerable<Place> LongerNames(MetadataImage image, string name, Place[] places) =>
+        places.Length == 0 || HasSeveralWords(name) || name.Any(char.IsLower) && places.Any(place => HasSeveralWords(place.Member ?? "")) ? []
+            : image.ConstantsEndingWith(Plain(name)).Select(found => PlaceOf(image, found.Type, found.Field)).OfType<Place>()
+                .Where(place => AreOfOneKind(place.Value, places[0].Value) && StartOf(place.Member!, name) is > 0 and var start &&
+                    !LeavesNegationOut(place.Member![..start]) && CompareValues(places[0].Value, place.Value) != "passed");
+
+    // Whether an underscore separates words, and does not only stand at the start, as in _2D.
+    private static bool HasSeveralWords(string name) => name.Trim('_').Contains('_');
 
     // Every place that has the name, and whether it can be compared with the value. A number is no text, and neither is an ID.
     // More than that, the search does not know about the value.
     private IEnumerable<(Place Place, bool Fits)> PlacesNamed(MetadataImage image, string name, NamedValue value)
     {
-        MetadataReader reader = image.Reader;
-        // Text can be a mistyped ID. Then its name says so.
-        bool isId = value.Holds == "Guid" || IsId(value.Value) ||
+        // Text is also an ID if a digit is missing or if its name says so.
+        bool isId = value.Holds == "Guid" || value.Value is string text && (Guid.TryParse(text, out _) || LooksLikeId(text)) ||
             value.Holds == "string" && (IsForInterface(name) is not null || Plain(name).StartsWith("GUID", StringComparison.Ordinal));
         foreach (string plain in isId ? IdNames(name) : [Plain(name)])
         {
             foreach (var (type, field) in image.ConstantsByName[plain])
             {
-                object? native = ReadValue(reader, field);
-                bool areIds = isId && IsId(native);
-                // Without the word for an ID, a number has another name.
-                if (native is null || !areIds && plain != Plain(name))
+                if (PlaceOf(image, type, field) is not { } place)
                     continue;
-
-                string member = reader.GetString(field.Name);
-                yield return (new(type, member, native is string text && Guid.TryParse(text, out Guid id) ? id : native, DeclaredType(image, field)),
-                    value.Value is not null && (areIds ? CanMeanTheSame(value.IsForInterface, IsForInterface(member))
-                        : AreOfOneKind(native, value.Value)));
+                bool areIds = isId && place.Value is Guid;
+                // Without the word for an ID, a number has another name.
+                if (areIds || plain == Plain(name))
+                    yield return (place, value.Value is not null && (areIds ? CanMeanTheSame(value.IsForInterface, IsForInterface(place.Member!))
+                        : AreOfOneKind(ReadValue(image.Reader, field)!, value.Value)));
             }
 
             foreach (string type in isId ? image.TypesByName[plain] : [])
@@ -122,79 +127,144 @@ internal sealed partial class Win32PInvoke
     private static IEnumerable<string> IdNames(string name) => new[] { Plain(name) }
         .Concat(WithoutIdWords(name).Where(rest => rest.Length != 0).SelectMany(rest => IdWords.Select(word => word + rest).Prepend(rest))).Distinct();
 
-    private static bool IsId(object? value) => value is Guid || Guid.TryParse(value as string, out _);
+    // Text with an ID is one. Null if HAIRS cannot read the value.
+    private static Place? PlaceOf(MetadataImage image, string type, FieldDefinition field) => ReadValue(image.Reader, field) is not { } value ? null
+        : new(type, image.Reader.GetString(field.Name), Guid.TryParse(value as string, out Guid id) ? id : value, DeclaredType(image, field));
 
     private static bool AreOfOneKind(object one, object other) => one is string == other is string && one is Guid == other is Guid;
+
+    /// <summary>What a Windows enum has for the members of a C# enum.</summary>
+    /// <param name="Found">How many members have at least one counterpart.</param>
+    /// <param name="Names">The counterparts by member, wherever one of them is clear.</param>
+    private sealed record Counterparts(string Type, int Found, SortedDictionary<string, string> Names);
 
     /// <param name="members">The names of the members, or null if HAIRS cannot read them.</param>
     private NamedPlace FindEnum(MetadataImage image, Snapshot metadata, string name, string[]? members)
     {
-        string[] types = [.. image.TypesByName[Plain(name)].Where(type => DefinitionsOf(image, type).Any(definition => definition.Storage is not null))];
+        string[] types = [.. image.TypesByName[Plain(name)].Where(IsEnum)];
         if (members is null)
             return new(null, [], types.FirstOrDefault());
 
-        var enums = types.Select(type => (Type: type, Found: NameMembers(image, type, members, out var named), Named: named)).ToArray();
+        Counterparts[] all = [.. types.Select(type => CounterpartsOf(image, type, members))];
         // Windows has thousands of enums, so a name can be the same by accident. Then no member has a counterpart.
-        if (enums.All(candidate => candidate.Found == 0))
-            return FindConstantsOf(image, metadata, name, members);
-        enums = [.. enums.Where(candidate => candidate.Found == enums.Max(other => other.Found))];
-        return enums is [var only] ? new(new(metadata, only.Type, null, null, null, only.Named.Count == 0 ? null : only.Named), [])
-            : new(null, [.. enums.Select(candidate => candidate.Type).Order(StringComparer.Ordinal)]);
+        if (all.All(type => type.Found == 0))
+            return FindGroup(image, metadata, name, members);
+
+        Counterparts[] best = [.. all.Where(type => type.Found == all.Max(other => other.Found)).OrderBy(type => type.Type, StringComparer.Ordinal)];
+        // As with single words, TcpState can also be short for MIB_TCP_STATE. In capitals, the name is copied from Windows.
+        if (name.Any(char.IsLower) && !HasSeveralWords(name))
+        {
+            best = [.. best, .. image.TypesByName.Where(group => group.Key.EndsWith(Plain(name), StringComparison.Ordinal)).SelectMany(group => group)
+                .Where(type => StartOf(SimpleName(type), name) > 0 && IsEnum(type)).Select(type => CounterpartsOf(image, type, members))
+                .Where(longer => longer.Found >= best[0].Found && members.Any(member => Differ(best[0], longer, member)))
+                .OrderBy(longer => SimpleName(longer.Type).Length).ThenBy(longer => longer.Type, StringComparer.Ordinal)];
+        }
+
+        if (best is not [var only])
+            return new(null, [.. best.Select(type => type.Type)]);
+        // Windows can have some members beside its enum, as SECPKG_ATTR_CIPHER_INFO for SECPKG_ATTR.
+        foreach (string member in members.Where(member => !only.Names.ContainsKey(member)))
+        {
+            Place[] beside = [.. NumbersNamed(image, name + member)];
+            if (beside.Length != 0 && beside.All(place => CompareValues(beside[0].Value, place.Value) == "passed"))
+                only.Names.Add(member, beside[0].Name);
+        }
+
+        return Entry(image, metadata, only);
+
+        bool IsEnum(string type) => DefinitionsOf(image, type).Any(definition => definition.Storage is not null);
+        bool Differ(Counterparts one, Counterparts other, string member) => ValueOf(one, member) is { } first && ValueOf(other, member) is { } second && CompareValues(first, second) != "passed";
+        object? ValueOf(Counterparts counterparts, string member) => counterparts.Names.TryGetValue(member, out string? native) &&
+            Find(image.Reader, DefinitionsOf(image, counterparts.Type), counterparts.Type, native, out object? value) is null ? value : null;
     }
 
-    // How many members have a counterpart, and the names of those that the check does not find by itself. Such a Windows name
-    // has to end with the C# name.
-    private int NameMembers(MetadataImage image, string type, string[] members, out SortedDictionary<string, string> named)
+    // An entry names only the members that the check does not find by itself.
+    private NamedPlace Entry(MetadataImage image, Snapshot metadata, Counterparts counterparts)
+    {
+        Definition[] definitions = DefinitionsOf(image, counterparts.Type);
+        var named = new SortedDictionary<string, string>(counterparts.Names.Where(member => MatchOf(image.Reader, definitions, counterparts.Type, member.Key) != member.Value)
+            .ToDictionary(), StringComparer.Ordinal);
+        return new(new(metadata, counterparts.Type, null, null, null, named.Count == 0 ? null : named), []);
+    }
+
+    // The check finds a member by its name, without the words that all members share. Any other Windows name has to end with
+    // the C# name.
+    private Counterparts CounterpartsOf(MetadataImage image, string type, string[] members)
     {
         Definition[] definitions = DefinitionsOf(image, type);
         ILookup<string, (string Name, int Start)> endings = definitions.SelectMany(definition => definition.Constants.Keys).Distinct(StringComparer.Ordinal)
             .SelectMany(native => StartsOf(native).Where(start => !LeavesNegationOut(native[..start])).Select(start => (Name: native, Start: start)))
             .ToLookup(native => Plain(native.Name[native.Start..]), StringComparer.Ordinal);
-        var fitting = members.Where(member => MatchOf(image.Reader, definitions, type, member) is null)
-            .Select(member => (Member: member, Natives: endings[Plain(member)].DistinctBy(native => native.Name).ToArray())).ToArray();
+        var names = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var fitting = new List<(string Member, (string Name, int Start)[] Natives)>();
+        foreach (string member in members)
+        {
+            if (MatchOf(image.Reader, definitions, type, member) is { } match)
+                names.Add(member, match);
+            else if (endings[Plain(member)].DistinctBy(native => native.Name).ToArray() is { Length: > 0 } natives)
+                fitting.Add((member, natives));
+        }
+
         // Cs fits WHvX64RegisterCs and WHvX64RegisterSysenterCs. Then the start counts that most other members leave out.
         string? usual = fitting.Where(member => member.Natives.Length == 1).GroupBy(member => member.Natives[0].Name[..member.Natives[0].Start])
             .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal).FirstOrDefault()?.Key;
-        named = new(StringComparer.Ordinal);
+        int found = names.Count + fitting.Count;
         foreach (var (member, natives) in fitting)
         {
             if ((natives.Length == 1 ? natives : [.. natives.Where(native => native.Name[..native.Start] == usual)]) is [var native])
-                named.Add(member, native.Name);
+                names.Add(member, native.Name);
         }
 
-        return members.Length - fitting.Count(member => member.Natives.Length == 0);
+        return new(type, found, names);
     }
 
-    // Windows has many groups of constants that are an enum only in C#, such as WM with a member CLOSE for WM_CLOSE. A group can
-    // be in several places, so an entry names the place of each member that is not where most of them are.
-    private NamedPlace FindConstantsOf(MetadataImage image, Snapshot metadata, string name, string[] members)
+    // Windows has many groups of constants that are an enum only in C#, such as WM with a member CLOSE for WM_CLOSE. The place
+    // with most of the members counts. If another one has as many with other values, a person has to choose.
+    private NamedPlace FindGroup(MetadataImage image, Snapshot metadata, string name, string[] members)
     {
-        var found = members.Where(member => !member.Equals("None", StringComparison.OrdinalIgnoreCase))
-            .Select(member => (Member: member, Places: NumbersNamed(name + member).ToArray() is { Length: > 0 } whole ? whole
-                // Without the name of the enum, one word is too little.
-                : [.. NumbersNamed(member).Where(place => place.Member!.Contains('_'))])).ToArray();
+        var found = members.Where(member => !member.Equals("None", StringComparison.OrdinalIgnoreCase)).Select(member =>
+        {
+            Place[] places = PlacesOf(member);
+            return (Member: member, Places: places, Longer: places.Any(place => Plain(place.Member!) == Plain(member)) ? LongerNames(image, member, places).ToArray() : []);
+        }).ToArray();
         // A few names can be the same by accident.
         int known = found.Count(member => member.Places.Length != 0);
         if (known < 2 || known * 2 <= found.Length)
             return Nowhere;
 
-        string main = found.SelectMany(member => member.Places.Select(place => place.Type).Distinct()).GroupBy(type => type)
-            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal).First().Key;
-        var named = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (member, everywhere) in found)
+        var types = found.SelectMany(member => member.Places.Concat(member.Longer).Select(place => (member.Member, place.Type)).Distinct())
+            .GroupBy(place => place.Type).ToDictionary(type => type.Key, type => type.Count());
+        string main = found.SelectMany(member => member.Places).Select(place => place.Type).Distinct()
+            .OrderByDescending(type => types[type]).ThenBy(type => type, StringComparer.Ordinal).First();
+        string[] others = [.. types.Keys.Where(type => types[type] >= types[main] && found.Any(member => member.Places.Any(place => place.Type == main &&
+            member.Places.Concat(member.Longer).Any(other => other.Type == type && CompareValues(place.Value, other.Value) != "passed")))).Where(type => type != main)];
+        if (others.Length != 0)
+            return new(null, [main, .. others.Order(StringComparer.Ordinal)]);
+
+        var names = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (member, everywhere, longer) in found)
         {
-            Place[] places = everywhere.Any(place => place.Type == main) ? [.. everywhere.Where(place => place.Type == main)] : everywhere;
-            if (places.Any(place => IsSpelled(place.Member!, member, name)))
-                places = [.. places.Where(place => IsSpelled(place.Member!, member, name))];
+            bool isHere = everywhere.Any(place => place.Type == main);
+            Place[] places = isHere ? [.. everywhere.Where(place => place.Type == main)] : longer.Length == 0 ? everywhere : [];
             // With several values, a person has to name the right one.
             if (places.Length != 0 && places.All(place => CompareValues(places[0].Value, place.Value) == "passed"))
-                named.Add(member, places[0].Type == main ? places[0].Member! : places[0].Name);
+                names.Add(member, isHere ? places[0].Member! : places[0].Name);
         }
 
-        return new(new(metadata, main, null, null, null, named), []);
+        return Entry(image, metadata, new(main, known, names));
 
-        IEnumerable<Place> NumbersNamed(string wanted) => image.ConstantsByName[Plain(wanted)]
-            .Select(place => new Place(place.Type, image.Reader.GetString(place.Field.Name), ReadValue(image.Reader, place.Field)!, null))
-            .Where(place => place.Value is not (null or Guid or string)).OrderBy(place => place.Name, StringComparer.Ordinal);
+        // The same rules as for a single constant. Alone, one word has to be written exactly as in Windows, in capitals.
+        Place[] PlacesOf(string member)
+        {
+            Place[] whole = [.. NumbersNamed(image, name + member)];
+            Place[] alone = [.. NumbersNamed(image, member).Where(place => HasSeveralWords(member) || place.Member == member && !member.Any(char.IsLower))];
+            Place[] places = HasSeveralWords(member) ? [.. whole, .. alone] : whole.Length != 0 ? whole : alone;
+            Place[] exact = [.. places.Where(place => IsSpelled(place.Member!, member, name))];
+            return exact.Any(place => HasSeveralWords(place.Member!)) ? exact : places;
+        }
     }
+
+    private static IEnumerable<Place> NumbersNamed(MetadataImage image, string name) => image.ConstantsByName[Plain(name)]
+        .Select(found => PlaceOf(image, found.Type, found.Field)).OfType<Place>().Where(place => place.Value is not (Guid or string))
+        .OrderBy(place => place.Name, StringComparer.Ordinal);
 }
