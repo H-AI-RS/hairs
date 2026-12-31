@@ -203,7 +203,8 @@ internal sealed partial class Win32PInvoke
                 return new AbiPointer(ManagedType(item, [], isBuiltIn ? new(null) : marshalling, NumberOf(marshalAs, "ArraySubType") is { } number and not 0 ? (Form)number : null));
             case IArrayTypeSymbol when form is Form.SafeArray || form is null && isBuiltIn:
                 return new AbiPointer(BuiltIn("SAFEARRAY"));
-            case { TypeKind: TypeKind.Interface } when form is null or Form.Interface && IsComInterface(type):
+            // Neither of the two ways to use COM knows the interfaces of the other one.
+            case INamedTypeSymbol { TypeKind: TypeKind.Interface, IsComImport: var isImported } when form is null or Form.Interface && (isBuiltIn ? isImported : IsGenerated(type)):
                 return new AbiObject(name, IdOf(type));
             case { TypeKind: TypeKind.Struct } when type.ToDisplayString() == GuidName:
                 return form is Form.LPStruct && isBuiltIn ? new AbiPointer(new AbiStruct(name, static _ => GuidStorage))
@@ -348,21 +349,23 @@ internal sealed partial class Win32PInvoke
             (AbiNumber { IsRaw: true }, not AbiNumber { Code: "i1" or "u1" }) or (not AbiNumber { Code: "i1" or "u1" }, AbiNumber { IsRaw: true }) =>
                 Undecided($"One pointer leads to bytes, and those can be anything, also {(native is AbiNumber { IsRaw: true } ? managed : native).Name}."),
             // An array of numbers can stand for the fields of a struct.
-            (AbiStruct, _) or (_, AbiStruct) => Undecided($"Only one of {native.Name} and {managed.Name} is a struct."),
+            (AbiStruct, AbiNumber) or (AbiNumber, AbiStruct) when CompareWithStruct(native, managed, pointerSize) != Same => Undecided($"Only one of {native.Name} and {managed.Name} is a struct."),
             _ => Compare(image, native, managed, pointerSize, isInput),
         };
 
-    // A struct in place of a number, or the other way around. Many handles are a struct around one field.
+    // A struct in place of a number or a pointer, or the other way around. Around a single field, it takes up what that does.
     private static Comparison CompareWithStruct(Abi native, Abi managed, int pointerSize)
     {
         var sizes = PointerSizes(pointerSize).Select(size => (Native: SizeOf(native, size), Managed: SizeOf(managed, size))).ToArray();
         if (sizes.Any(size => size.Native is null || size.Managed is null))
             return Undecided($"HAIRS cannot tell the size of {(sizes[0].Managed is null ? managed.Name : native.Name)}.");
         // A pointer cannot stand for several fields, even if they have the same size.
-        bool isWrapper = (native as AbiStruct ?? (AbiStruct)managed).Layout(pointerSize)?.Fields is [{ Kind: not LayoutKind.Float }];
-        if (sizes.All(size => size.Native != size.Managed) || !isWrapper && (native is not (AbiStruct or AbiNumber) || managed is not (AbiStruct or AbiNumber)))
+        var (value, other) = native is AbiStruct wanted ? (wanted, managed) : ((AbiStruct)managed, native);
+        bool isWrapper = value.Layout(pointerSize)?.Fields is [{ Kind: not LayoutKind.Float }], isUntyped = other is AbiNumber or AbiPointer { Target: null };
+        if (sizes.All(size => size.Native != size.Managed) || !isWrapper && !isUntyped)
             return Contradiction;
-        return sizes.All(size => size.Native == size.Managed) && managed is AbiStruct && isWrapper
+        // Nobody says what a pointer in the struct leads to. If the struct is from Windows, the C# code should not claim it.
+        return sizes.All(size => size.Native == size.Managed) && isWrapper && (isUntyped || managed is AbiStruct)
             ? Same : Undecided($"{managed.Name} can have the size of {native.Name}, but only one of them is a struct.");
 
         static long? SizeOf(Abi abi, int size) => abi switch

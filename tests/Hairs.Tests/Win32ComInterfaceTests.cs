@@ -42,6 +42,7 @@ public sealed class Win32ComInterfaceTests
             [NativeTypedef] public unsafe struct PSTR { public byte* Value; }
             public struct POINT { public int x; public int y; }
             public struct TOKEN { public long value; }
+            public struct SCALE { public float value; }
             public struct PROPERTYKEY { public Guid fmtid; public uint pid; }
             public unsafe struct VARIANT { public ushort vt; public short reserved; public int more; public void* value; public void* record; }
             public unsafe struct SAFEARRAY { public ushort dimensions; public void* data; }
@@ -209,6 +210,10 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] PWSTR* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] a)", Old, "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPStruct)] Guid a)", Old, "passed")]
     [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M(IOtherOld a)", Old, "passed")]
+    [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M(IOther a)", Old, "incomplete", "IOther*", "IOther", "HAIRS cannot tell yet what Windows gets for this IOther.")]
+    [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M(IOtherOld a)", Generated, "incomplete", "IOther*", "IOtherOld", "HAIRS cannot tell yet what Windows gets for this IOtherOld.")]
+    [InlineData("HRESULT M([In] uint language, [In] int a)", "[PreserveSig, LCIDConversion(0)] int M(int a)", Old, "passed")]
+    [InlineData("HRESULT M([In] int a, [In] uint language)", "[PreserveSig, LCIDConversion(1)] int M(int a)", Old, "passed")]
     [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(Action a)", Old, "incomplete", "WNDPROC", "Action", "HAIRS cannot tell yet what Windows gets for this Action.")]
     // The source generator needs a word on each of them.
     [InlineData("HRESULT M([In] VARIANT a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Struct)] object a)", Generated, "passed")]
@@ -289,8 +294,17 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(in Point a)", "failed", "parameter[0]", "POINT", "Point*")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(IntPtr a)", "incomplete", "parameter[0]", "POINT", "nint", "nint can have the size of POINT, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Handle a)", "passed")]
+    // Around a single field, a struct takes up what that does, by value and behind a pointer.
+    [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(long a)", "passed")]
+    [InlineData("HRESULT M([Out] TOKEN* a)", "[PreserveSig] int M(out long a)", "passed")]
+    [InlineData("HRESULT M([Out] HWND* a)", "[PreserveSig] int M(out Handle a)", "passed")]
+    [InlineData("HRESULT M([Out] IOther* a)", "[PreserveSig] int M(out Handle a)", "passed")]
+    [InlineData("HRESULT M([Out] IOther* a)", "[PreserveSig] int M(out Point a)", "failed", "parameter[0]", "IOther**", "Point*")]
+    [InlineData("HRESULT M([Out] POINT* a)", "[PreserveSig] int M(out IOther a)", "failed", "parameter[0]", "POINT*", "IOther**")]
+    [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(int a)", "failed", "parameter[0]", "TOKEN", "int")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(void* a)", "incomplete", "parameter[0]", "TOKEN", "void*", "void* can have the size of TOKEN, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(in long a)", "incomplete", "parameter[0]", "TOKEN", "long*", "long* can have the size of TOKEN, but only one of them is a struct.")]
+    [InlineData("HRESULT M([In] SCALE a)", "[PreserveSig] int M(int a)", "incomplete", "parameter[0]", "SCALE", "int", "int can have the size of SCALE, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Triple a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0)[i4, i4]", "sequential(pack=8, size=0)[i4, i4, i4]")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "Only one of POINT and int is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0)[i4, i4]", null, "HAIRS cannot tell the layout of Loose. It reads only structs of the project whose fields are numbers, pointers or such structs.")]

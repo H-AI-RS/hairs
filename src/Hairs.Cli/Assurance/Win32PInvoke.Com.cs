@@ -269,6 +269,10 @@ internal sealed partial class Win32PInvoke
             returned = new AbiNumber("HRESULT", "i4") { IsConverted = true };
         }
 
+        // .NET adds a number for the language in front of this parameter.
+        if (InteropAttribute(managed.GetAttributes(), "LCIDConversionAttribute")?.ConstructorArguments is [var position] && NumberOf(position) is { } language && language >= 0 && language <= parameters.Count)
+            parameters.Insert(language, (new AbiNumber("uint", "u4"), null, null));
+
         Add(name + ".return", signature.ReturnType, returned, isInput: false);
         // For a method of an object, C has another way to return a struct than to return a number.
         if (properties[^1] is { Result: not "failed" } last && signature.ReturnType is AbiStruct != returned is AbiStruct)
