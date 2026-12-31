@@ -185,7 +185,8 @@ internal sealed partial class DeterministicVerification
         var reader = new Utf8JsonReader(before.AsSpan(start));
         while (end < 0 && reader.Read())
         {
-            if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 1 || !reader.ValueTextEquals("entries"u8) ||
+            // A catalog is read strictly, so nothing else in it is a list with this name.
+            if (reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals("entries"u8) ||
                 !reader.Read() || reader.TokenType != JsonTokenType.StartArray)
                 continue;
             end = start + (int)reader.BytesConsumed;

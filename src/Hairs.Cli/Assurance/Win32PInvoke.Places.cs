@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Reflection.Metadata;
 
 namespace Hairs.Cli.Assurance;
@@ -107,10 +106,9 @@ internal sealed partial class Win32PInvoke
             yield break;
         foreach (string type in image.TypesByName[Plain(name)])
         {
-            foreach (TypeDefinition definition in image.TypesNamed(type))
+            foreach (Definition definition in DefinitionsOf(image, type))
             {
-                if (ReadGuid(reader, definition.GetCustomAttributes()) is { } id &&
-                    CanMeanTheSame(forInterface, definition.Attributes.HasFlag(TypeAttributes.Interface)))
+                if (definition.Id is { } id && CanMeanTheSame(forInterface, definition.IsInterface))
                     yield return new(type, null, id, null);
             }
         }

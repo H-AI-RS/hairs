@@ -26,8 +26,9 @@ internal sealed partial class Win32PInvoke
     /// <summary>One definition of a metadata type. Some types have one for each processor, with other values.</summary>
     /// <param name="Processors">1 for x86, 2 for x64 and 4 for ARM64, added up.</param>
     /// <param name="Id">The GUID of an interface or a class.</param>
+    /// <param name="IsInterface">Whether the GUID is that of an interface.</param>
     /// <param name="Storage">The type of an enum's members, or null if this is no enum.</param>
-    private sealed record Definition(int Processors, Guid? Id, string? Storage, IReadOnlyDictionary<string, FieldDefinition> Constants)
+    private sealed record Definition(int Processors, Guid? Id, bool IsInterface, string? Storage, IReadOnlyDictionary<string, FieldDefinition> Constants)
     {
         /// <summary>The words at the start of a name that all constants share. An enum can leave them out in C#.</summary>
         internal string Shared => shared ??= SharedWords([.. Constants.Keys]);
@@ -109,7 +110,9 @@ internal sealed partial class Win32PInvoke
         else if (actual is Guid && Guid.TryParse(expected as string, out parsed))
             expected = parsed;
 
-        string? doubt = NameDoubt(image, value.Name, name, expected!, candidates, reference.MetadataType!, everywhere: true);
+        // The name of an ID can say that it is for a class or for an interface.
+        bool canMeanTheSame = expected is not Guid || CanMeanTheSame(IsForInterface(value.Name), reference.Member is null ? candidates[0].IsInterface : IsForInterface(name));
+        string? doubt = canMeanTheSame ? NameDoubt(image, value.Name, name, expected!, candidates, reference.MetadataType!, everywhere: true) : OtherName(value.Name, name);
         properties.Add(new Property("name", doubt is null ? "passed" : "incomplete", name, value.Name));
         properties.Add(new Property("value", CompareValues(expected!, actual), Shown(expected), Shown(actual)));
         if (expected is not Guid)
@@ -210,11 +213,13 @@ internal sealed partial class Win32PInvoke
             start = fitting is null ? -1 : StartOf(native, fitting);
         }
 
-        if (start < 0 || LeavesNegationOut(native[..start]) || expected is Guid && !CanMeanTheSame(IsForInterface(managed), IsForInterface(native)))
-            return $"The names {managed} and {native} differ. Check that both mean the same.";
+        if (start < 0 || LeavesNegationOut(native[..start]))
+            return OtherName(managed, native);
         return Namesake(image, fitting!, expected, candidates, type, everywhere) is { } other
             ? $"Windows also has {other}, with another value. Check which one is meant." : null;
     }
+
+    private static string OtherName(string managed, string native) => $"The names {managed} and {native} differ. Check that both mean the same.";
 
     private static bool LeavesNegationOut(string left) => Words(left).Any(word => Negations.Contains(word, StringComparer.OrdinalIgnoreCase));
 
@@ -292,7 +297,7 @@ internal sealed partial class Win32PInvoke
             MetadataReader reader = image.Reader;
             found = [.. image.TypesNamed(type).Select(definition => new Definition(
                 AttributeValue(reader, definition.GetCustomAttributes(), Annotations, "SupportedArchitectureAttribute")?.ReadInt32() ?? EveryProcessor,
-                ReadGuid(reader, definition.GetCustomAttributes()),
+                ReadGuid(reader, definition.GetCustomAttributes()), definition.Attributes.HasFlag(TypeAttributes.Interface),
                 IsBasedOn(reader, definition, "Enum") && EnumStorage(reader, definition) is { } storage ? InCSharp(storage) : null,
                 definition.GetFields().Select(reader.GetFieldDefinition).Where(field => field.Attributes.HasFlag(FieldAttributes.Static))
                     .ToDictionary(field => reader.GetString(field.Name), StringComparer.Ordinal)))];

@@ -180,6 +180,12 @@ public sealed class Win32ConstantTests
     [InlineData("public const int POINT_TO_POINT = 3;", "IF_ACCESS", "IF_ACCESS_POINTTOPOINT", "passed", "name", "IF_ACCESS_POINTTOPOINT", "POINT_TO_POINT")]
     [InlineData("public const int PointToPoint = 3;", "IF_ACCESS", "IF_ACCESS_POINT_TO_POINT", "passed", "name", "IF_ACCESS_POINT_TO_POINT", "PointToPoint")]
     [InlineData("public const uint Tag = 5;", "Apis", "VENDOR_TAG", "passed", "name", "VENDOR_TAG", "Tag")]
+    // An ID can end with the word for it, and leave out the letter of an interface. One for a class is none for an interface.
+    [InlineData("static readonly Guid IWiaTransferCallbackId = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "passed", "name", "IWiaTransferCallback", "IWiaTransferCallbackId")]
+    [InlineData("static readonly Guid IidWiaTransferCallback = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "passed", "name", "IWiaTransferCallback", "IidWiaTransferCallback")]
+    [InlineData("static readonly Guid ClsidIWiaTransferCallback = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "incomplete", "name", "IWiaTransferCallback", "ClsidIWiaTransferCallback")]
+    [InlineData("static readonly Guid ImagingFactoryClassId = new(\"00000001-0002-0003-0405-060708090a0b\");", "Apis", "CLSID_ImagingFactory", "passed", "name", "CLSID_ImagingFactory", "ImagingFactoryClassId")]
+    [InlineData("static readonly Guid IidImagingFactory = new(\"00000001-0002-0003-0405-060708090a0b\");", "Apis", "CLSID_ImagingFactory", "incomplete", "name", "CLSID_ImagingFactory", "IidImagingFactory")]
     // Words that say the opposite cannot be left out.
     [InlineData("public const uint ERROR = 0;", "Apis", "NO_ERROR", "incomplete", "name", "NO_ERROR", "ERROR")]
     [InlineData("public const uint NoError = 0;", "Apis", "NO_ERROR", "passed", "name", "NO_ERROR", "NoError")]
