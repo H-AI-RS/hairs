@@ -16,6 +16,8 @@ internal static partial class AssuranceCommand
     private const string WizardUsage =
         "Usage: hairs review wizard (--preview | --prepare | --review | --finalize) [--root <dir>]\n" +
         "  --assessments <file>  Assessment input for preview or preparation.\n" +
+        "  --configuration <name>, --platform <name>, --target-framework <tfm>\n" +
+        "                        Build to compare with references during review and finalization.\n" +
         "  --editor <program>    Editor executable for interactive review.\n" +
         "  --revisit             Reopen findings, questions, and deferred items during review.";
 
@@ -41,9 +43,11 @@ internal static partial class AssuranceCommand
         try
         {
             string[] modes = ["--preview", "--prepare", "--review", "--finalize"];
-            Options options = Parse(["wizard", .. args], ["--root", "--assessments", "--editor"], [.. modes, "--revisit"]);
+            Options options = Parse(["wizard", .. args], ["--root", "--assessments", "--editor", .. BuildOptions], [.. modes, "--revisit"]);
             if (modes.Count(options.Has) != 1)
                 throw new UsageException("specify exactly one wizard mode");
+            if ((options.Has("--preview") || options.Has("--prepare")) && BuildOptions.Any(option => options.Value(option) is not null))
+                throw new UsageException($"{string.Join(", ", BuildOptions)} require --review or --finalize");
             if (options.Has("--review"))
             {
                 if (options.Value("--assessments") is not null)

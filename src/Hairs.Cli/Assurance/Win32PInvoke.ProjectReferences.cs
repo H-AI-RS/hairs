@@ -29,6 +29,7 @@ internal sealed partial class Win32PInvoke
             return false;
         }
         private readonly Dictionary<string, FileInfo?> referenceTimestampFiles = new(PathComparer);
+        internal List<LayoutFileTime> FileTimes { get; } = [];
         private sealed record ReferencePath(string Path, string Identity, string RecursiveDir,
             string DefiningProjectFullPath, LocalWildcard? IncludeWildcard = null, string? EscapedIdentity = null);
         private sealed record MetadataOrigin(string File, string Operation, string Expression);
@@ -407,14 +408,14 @@ internal sealed partial class Win32PInvoke
                 "FULLPATH" => path is null ? null : FullReference(path.Path, fullRoot),
                 "ROOTDIR" => path is null ? null : Path.GetPathRoot(FullReference(path.Path, fullRoot)),
                 "DIRECTORY" => path is null ? null : ReferenceDirectoryWithoutRoot(FullReference(path.Path, fullRoot)),
-                "MODIFIEDTIME" => path is null ? null : ReferenceTime(path.Path, file => file.LastWriteTime),
-                "CREATEDTIME" => path is null ? null : ReferenceTime(path.Path, file => file.CreationTime),
-                "ACCESSEDTIME" => path is null ? null : ReferenceTime(path.Path, file => file.LastAccessTime),
+                "MODIFIEDTIME" => path is null ? null : ReferenceTime(path.Path, "ModifiedTime", file => file.LastWriteTime),
+                "CREATEDTIME" => path is null ? null : ReferenceTime(path.Path, "CreatedTime", file => file.CreationTime),
+                "ACCESSEDTIME" => path is null ? null : ReferenceTime(path.Path, "AccessedTime", file => file.LastAccessTime),
                 _ => IsStructuralReferenceMetadata(name) ? null : metadata.GetValueOrDefault(name, ""),
             };
         }
 
-        private string ReferenceTime(string path, Func<FileInfo, DateTime> select)
+        private string ReferenceTime(string path, string metadata, Func<FileInfo, DateTime> select)
         {
             if (!referenceTimestampFiles.TryGetValue(path, out FileInfo? info))
             {
@@ -433,7 +434,14 @@ internal sealed partial class Win32PInvoke
                 referenceTimestampFiles.Add(path, info);
             }
 
-            return info is null ? "" : select(info).ToString("yyyy-MM-dd HH:mm:ss.fffffff", CultureInfo.InvariantCulture);
+            if (info is null)
+                return "";
+
+            string value = select(info).ToString("yyyy-MM-dd HH:mm:ss.fffffff", CultureInfo.InvariantCulture);
+            var used = new LayoutFileTime(path, metadata, value);
+            if (!FileTimes.Contains(used))
+                FileTimes.Add(used);
+            return value;
         }
 
         // Item-spec metadata and build controls outside the modeled reference

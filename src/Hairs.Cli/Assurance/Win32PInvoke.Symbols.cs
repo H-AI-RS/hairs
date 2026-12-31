@@ -14,7 +14,8 @@ namespace Hairs.Cli.Assurance;
 internal sealed partial class Win32PInvoke
 {
     private sealed record ProjectInputs(IReadOnlyList<string> Symbols, IReadOnlySet<string>? CompileFiles,
-        string? CompileProblem, IReadOnlyList<LayoutReference>? ProjectReferences, string? ReferenceProblem, BuildSelection EffectiveBuild);
+        string? CompileProblem, IReadOnlyList<LayoutReference>? ProjectReferences, string? ReferenceProblem, BuildSelection EffectiveBuild,
+        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling);
 
     private static ProjectInputs? ReadProjectInputs(XDocument document, string root, string projectFile,
         BuildSelection build, List<LayoutSource> imports, IEnumerable<string> candidates, bool checkFramework, out string? problem)
@@ -103,7 +104,9 @@ internal sealed partial class Win32PInvoke
         }
 
         return new ProjectInputs([.. symbols.Order(StringComparer.Ordinal)], compileFiles, compileProblem,
-            evaluator.SelectProjectReferences(), evaluator.ReferenceProblem, effective);
+            evaluator.SelectProjectReferences(), evaluator.ReferenceProblem, effective, evaluator.FileTimes,
+            // The SDK turns this property into an attribute. A value that cannot be read may be true.
+            DisablesMarshalling: !evaluator.TrySwitch("DisableRuntimeMarshalling", out bool disabled) || disabled);
 
         bool ReadProperties(SymbolProperties properties, out int implicitStart)
         {

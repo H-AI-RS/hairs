@@ -5,7 +5,7 @@
 // --------------------
 // Relevant units:   15
 // Annotated:        15/15
-// Exempt:           0
+// Exempt:           1
 // Human-reviewed:   0/15
 // IP risk:          Low
 // Security risk:    High
@@ -188,7 +188,8 @@ public static class AssuranceChecks
             plan.Files.Select(static file => new AssuranceManifestFile(file.Source.RelativePath, file.FileFingerprint)),
             plan.UnitsAfter,
             manifest.Current,
-            generate));
+            generate,
+            AssuranceManifestExclusions.Of(plan.Context.Excluded)));
 
         violations.AddRange(ReviewClaims(plan, options.SourcesOnly));
 

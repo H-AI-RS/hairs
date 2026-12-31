@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   35
-// Annotated:        0/35
+// Relevant units:   36
+// Annotated:        0/36
 // Exempt:           0
-// Human-reviewed:   0/35
+// Human-reviewed:   0/36
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       35
+// Unverified:       36
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -40,10 +40,11 @@ internal static partial class AssuranceCommand
     private static readonly string[] InsertFlags = ["--dry-run"];
     private static readonly string[] GenerateOptions = ["--root"];
     private static readonly string[] GenerateFlags = ["--dry-run", "--adopt"];
+    private static readonly string[] BuildOptions = ["--configuration", "--platform", "--target-framework"];
     private static readonly string[] CheckOptions =
-        ["--root", "--config", "--configuration", "--platform", "--target-framework", "--json", "--annotation-prefix", "--annotation-limit"];
+        ["--root", "--config", .. BuildOptions, "--json", "--annotation-prefix", "--annotation-limit"];
     private static readonly string[] CheckFlags = ["--release", "--sources-only"];
-    private static readonly string[] StatusOptions = ["--root", "--config"];
+    private static readonly string[] StatusOptions = ["--root", "--config", .. BuildOptions];
     private static readonly string[] PruneOptions = ["--root", "--json"];
     private static readonly string[] PruneFlags = ["--dry-run"];
 
@@ -330,11 +331,11 @@ internal static partial class AssuranceCommand
     {
         string path = Path.Combine(root, AssuranceComponentConfig.FileName);
         if (File.Exists(path))
-            return Named(AssuranceComponentConfig.Parse(File.ReadAllText(path)), root);
+            return Named(AssuranceComponentConfig.Read(File.ReadAllBytes(path)), root);
 
         string legacyPath = Path.Combine(root, "assurance.config.json");
         if (File.Exists(legacyPath))
-            return Named(AssuranceComponentConfig.Parse(File.ReadAllText(legacyPath)), root);
+            return Named(AssuranceComponentConfig.Read(File.ReadAllBytes(legacyPath)), root);
 
         return null;
     }
@@ -451,6 +452,7 @@ internal static partial class AssuranceCommand
                                  [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
                                  [--annotation-prefix <path>] [--annotation-limit <n>]
           hairs assurance status --root <dir> [--config <file>]
+                                 [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
           hairs assurance prune  --root <dir> [--dry-run] [--json <out>|-]
           hairs assurance migrate --root <dir> [--dry-run]
 
@@ -475,15 +477,18 @@ internal static partial class AssuranceCommand
                 unless --adopt is given.
         check   Computes what generate would write and reports every difference, and every
                 annotation rule the tree breaks, as ::error lines (J1-J7, J9, J10; J11 with
-                --release). --sources-only compares only the covered files and the manifest's
+                --release). With a verification policy it also compares declarations with their
+                approved references, and reports a contradiction and a policy that cannot be
+                applied (J12). --sources-only compares only the covered files and the manifest's
                 arrays, for a component whose own tooling owns the prose. --config reads the
                 configuration from elsewhere, for a component that has none.
-                --configuration, --platform and --target-framework select the build
-                properties used for conditional project references in Win32 layout checks.
+                --configuration, --platform and --target-framework select the build that
+                references are compared with. It decides which code behind #if counts, how
+                large a pointer is, and which conditional project references are active.
                 --annotation-prefix puts a path before every file= (the component's directory,
                 when the workflow runs from a parent); --annotation-limit caps the ::error lines
                 per rule and counts the rest.
-        status  A short summary of units, annotations and states.
+        status  A short summary of units, annotations, states and reference checks.
         prune   Removes the annotation lines the rubric no longer asks for: the whole block above
                 a unit the exemption predicate exempts (a named value, once "namedValues" is
                 "watched"), and the Hairs-Falsified-If line of a block assessed Security=None,

@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   8
-// Annotated:        0/8
+// Relevant units:   9
+// Annotated:        0/9
 // Exempt:           6
-// Human-reviewed:   0/8
+// Human-reviewed:   0/9
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       8
+// Unverified:       9
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -122,7 +122,11 @@ internal sealed class ComponentCorpus
 
         var corpus = new AssuranceCorpus(
             files,
-            [.. set.Excluded.Select(static excluded => new AssuranceExcludedSource(excluded.RelativePath, excluded.Reason))],
+            [.. set.Excluded.Select(excluded => new AssuranceExcludedSource(excluded.RelativePath, excluded.Reason)
+            {
+                // Another tool that writes the manifest does not know this record.
+                Content = config.Mode == AssuranceMode.Owned ? ContentOf(excluded, problems) : null,
+            })],
             [.. set.Projects.Select(static project => project.AssemblyName).Distinct(StringComparer.Ordinal)],
             current)
         {
@@ -130,6 +134,23 @@ internal sealed class ComponentCorpus
         };
 
         return new ComponentCorpus(corpus, set, sources, artefacts, problems);
+    }
+
+    private static string? ContentOf(ComponentExcludedFile excluded, List<AssuranceViolation> problems)
+    {
+        if (excluded.FullPath is not { } path)
+            return null;
+
+        try
+        {
+            return ReviewContentHash.Compute(File.ReadAllBytes(path), excluded.RelativePath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            problems.Add(new AssuranceViolation("IO", excluded.RelativePath, null,
+                $"{excluded.RelativePath} is excluded, and its content cannot be recorded: {exception.Message}"));
+            return null;
+        }
     }
 
     internal static void CheckWritable(string root, string relative, string full)

@@ -88,7 +88,7 @@ $cli = Join-Path $cliOutput 'Hairs.Cli.dll'
 @{
     schema = 1
     reviewer = 'Local verifier validation fixture'
-    rulesetVersion = '1.1.0'
+    rulesetVersion = '1.2.0'
     referenceFile = 'reference.json'
     referenceFingerprint = $catalogPin
     verifierFingerprint = $VerifierFingerprint

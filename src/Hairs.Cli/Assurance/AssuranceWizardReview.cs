@@ -22,6 +22,7 @@ internal static partial class AssuranceCommand
         Func<string?, string, TextWriter, bool> openEditor)
     {
         string root = RootOf(options);
+        Win32PInvoke.BuildSelection build = BuildSelectionOf(options);
         AssuranceComponentConfig config = OwnedConfig(root, "review wizard");
         string path = Path.Combine(root, WizardSessionPath);
         using var sessionLock = LockWizardSession(root, path);
@@ -70,6 +71,10 @@ internal static partial class AssuranceCommand
             SaveWizardSession(root, path, session, replace: true);
             configurationChanged = false;
 
+            DeterministicVerification? verification = VerificationOf(root, config, plan, corpus, build);
+            if (verification is not null)
+                WriteVerificationOverview(verification, output);
+
             bool refresh = false;
             for (int index = 0; index < queue.Length; index++)
             {
@@ -96,6 +101,8 @@ internal static partial class AssuranceCommand
                 int last = Math.Min(lines.Count - 1, unit.Candidate.Unit.EndLine + 2);
                 for (int line = first; line <= last; line++)
                     output.WriteLine($"{line + 1,5} {lines[line]}");
+                if (verification is not null)
+                    WriteReferenceChecks(unit, verification, output);
 
                 while (true)
                 {

@@ -36,7 +36,7 @@ public sealed class Win32PInvokeTests
 
     // Emit ECMA-335 metadata with the same import and typedef shapes as the
     // catalog expects. The resulting image is read as data and never loaded.
-    private static readonly Lazy<byte[]> Metadata = new(() =>
+    internal static readonly Lazy<byte[]> Metadata = new(() =>
     {
         const string sdk = """
             using System.Runtime.InteropServices;
@@ -45,11 +45,27 @@ public sealed class Win32PInvokeTests
                 public struct BOOL { public int Value; }
                 public unsafe struct HANDLE { public void* Value; }
                 public unsafe struct PWSTR { public char* Value; }
+                public unsafe struct HWND { public void* Value; }
+                public struct LPARAM { public nint Value; }
                 public static class Apis
                 {
                     [DllImport("kernel32.dll", SetLastError = true)]
                     public static extern BOOL CloseHandle(HANDLE handle);
+
+                    [DllImport("kernel32.dll", SetLastError = true)]
+                    public static extern BOOL ProbeA(HANDLE handle);
+
+                    [DllImport("kernel32.dll", SetLastError = true)]
+                    public static extern unsafe BOOL Slots(HWND window, LPARAM value, void* any, byte* bytes, uint* number, nuint size, nuint* written);
+
+                    [DllImport("kernel32.dll", SetLastError = true)]
+                    public static extern unsafe BOOL Save([In, Metadata.MemorySize(BytesParamIndex = 1)] byte* data, uint size);
                 }
+            }
+            namespace Windows.Win32.Foundation.Metadata
+            {
+                public sealed class RAIIFreeAttribute : global::System.Attribute { public RAIIFreeAttribute(string release) { } }
+                public sealed class MemorySizeAttribute : global::System.Attribute { public short BytesParamIndex; }
             }
             namespace Windows.Win32.Security
             {
@@ -89,6 +105,7 @@ public sealed class Win32PInvokeTests
                 public static unsafe class Apis
                 {
                     [DllImport("kernel32.dll", SetLastError = true)]
+                    [return: Windows.Win32.Foundation.Metadata.RAIIFree("CloseHandle")]
                     public static extern HANDLE CreateFileW([In] PWSTR name, uint access, FileMode share,
                         SECURITY_ATTRIBUTES* security, FileMode disposition, FileMode flags, HANDLE template);
 
@@ -122,6 +139,43 @@ public sealed class Win32PInvokeTests
     [InlineData("ReadFile", "passed", null, null, null)]
     [InlineData("ReadFile", "failed", "signature.parameter[3]", "uint* read", "ulong* read")]
     [InlineData("ReadFile", "incomplete", "marshalling.parameter[4]", "void* overlapped", "out nint overlapped")]
+    [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "nint buffer")]
+    [InlineData("ReadFile", "passed", "marshalling.parameter[1]", "byte* buffer", "nint buffer")]
+    [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "void* buffer")]
+    [InlineData("ReadFile", "passed", "signature.parameter[3]", "uint* read", "int* read")]
+    [InlineData("ReadFile", "passed", "signature.parameter[2]", "uint count", "int count")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "nint name")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "ushort* name")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "char* name")]
+    [InlineData("CreateFileW", "failed", "marshalling.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "string name")]
+    [InlineData("CreateFileW", "passed", "marshalling.parameter[0]", "string name", "string? name")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "byte* name")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "uint* name")]
+    [InlineData("CreateFileW", "passed", "library", "Kernel32.dll", "kernel32")]
+    [InlineData("CreateFileW", "failed", "library", "Kernel32.dll", "kernel32.drv")]
+    [InlineData("CreateFileW", "passed", "marshalling.parameter[0]", "LPWStr", "LPTStr")]
+    [InlineData("CreateFileW", "passed", "marshalling.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U4)] uint access")]
+    [InlineData("CreateFileW", "failed", "marshalling.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U2)] uint access")]
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
+    [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
+    [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public ulong Offset;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public float Offset; public uint OffsetHigh;")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "nuint buffer")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[0]", "nint file", "long file")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(2)] public struct Pair { public uint First; }")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(3)] public struct Pair { public uint First; }")]
+    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public struct Offsets { public uint Low; public uint High; }", "public unsafe struct Offsets { public fixed uint Both[2]; }")]
+    [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "uint buffer")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[1]", "byte* buffer", "ushort* buffer")]
+    [InlineData("ReadFile", "failed", "signature.parameter[2]", "uint count", "nint count")]
     [InlineData("ReadFile", "failed", "setLastError", "SetLastError = true", "SetLastError = false")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null)]
     [InlineData("ReadFile", "failed", "layout.parameter[4]", "FieldOffset(0)] public void* Pointer;", "FieldOffset(4)] public void* Pointer;")]
@@ -1161,7 +1215,8 @@ public sealed class Win32PInvokeTests
             Assert.Contains(offsets, layout.Expected);
             if (!create)
                 Assert.EndsWith(x86 ? "16:pointer-sized]" : "24:pointer-sized]", layout.Expected);
-            Assert.Equal(layout.Expected, layout.Actual);
+            if (from is null)
+                Assert.Equal(layout.Expected, layout.Actual);
         }
         if (property is not null)
             Assert.Contains(result.Properties, item => item.Name == property && item.Result == outcome);
@@ -1195,17 +1250,19 @@ public sealed class Win32PInvokeTests
     [InlineData("EnumWindows", "signature.parameter[0]", "passed")]
     [InlineData("EnumWindows", "signature.parameter[0]", "failed", "unmanaged[Stdcall]", "unmanaged[Cdecl]")]
     [InlineData("EnumWindows", "signature.parameter[0]", "failed", "<nint, nint, int>", "<nint, nint, byte>")]
+    [InlineData("EnumWindows", "signature.parameter[0]", "passed", "delegate* unmanaged[Stdcall]<nint, nint, int> callback", "nint callback")]
     [InlineData("WriteFile", "marshalling.parameter[1]", "passed")]
     [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "SizeParamIndex = 2", "SizeParamIndex = 3")]
-    [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "UnmanagedType.U1", "UnmanagedType.I1")]
+    [InlineData("WriteFile", "marshalling.parameter[1]", "passed", "UnmanagedType.U1", "UnmanagedType.I1")]
     [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "InteropServices.In]", "InteropServices.Out]")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "passed")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "failed", "Native.FindCloseChangeNotification(handle)", "Native.CloseHandle(handle)")]
-    [InlineData("FindFirstChangeNotificationW", "ownership.release", "failed", "extern ChangeNotificationHandle", "extern nint")]
+    [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", "extern ChangeNotificationHandle", "extern nint")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", ": base(true)", ": base(false)")]
     [InlineData("FindFirstChangeNotificationW", "ownership.referenceAgreement", "incomplete", "release-pin")]
     [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "passed")]
-    [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "failed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(nuint")]
+    [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "passed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(nuint")]
+    [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "failed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(uint")]
     [InlineData("EnumWindows", null, "incomplete", "missing-doc")]
     public void Representative_apis_match_pinned_signatures(string export, string? property, string outcome,
         string? from = null, string? to = null)
@@ -1261,6 +1318,318 @@ public sealed class Win32PInvokeTests
             using var reader = new StreamReader(stream);
             return reader.ReadToEnd();
         }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("[I.LibraryImport(\"kernel32.dll\")] static partial int CloseHandle(nint handle);", "LibraryImport cannot be compared yet.")]
+    [InlineData("[DllImport(\"kernel32.dll\")] static extern int CloseHandle(nint handle);", "DllImport has to be written as global::System.Runtime.InteropServices.DllImport.")]
+    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "The library name has to be a string literal.")]
+    [InlineData("[I.DllImport(\"kernel32.dll\", CharSet = I.CharSet.Unicode)] static extern int CloseHandle(nint handle);", "The DllImport argument 'CharSet = global::System.Runtime.InteropServices.CharSet.Unicode' cannot be compared yet.")]
+    [InlineData("[I.DllImport(\"kernel32.dll\", PreserveSig = false)] static extern int CloseHandle(nint handle);", "The DllImport argument 'PreserveSig = false' cannot be compared yet.")]
+    [InlineData("[I.DllImport(\"kernel32.dll\")] [System.Obsolete] static extern int CloseHandle(nint handle);", "The attribute 'System.Obsolete' cannot be compared yet.")]
+    [InlineData("[System.Obsolete] static extern int CloseHandle(nint handle);", "Only a static extern method with a DllImport attribute can be compared.")]
+    [InlineData("static int CloseHandle(nint handle) => 0;", "Only a static extern method with a DllImport attribute can be compared.")]
+    public void An_import_that_cannot_be_read_says_why(string declaration, string reason)
+    {
+        using var component = new TemporaryComponent();
+        string source = "static partial class Native { " + declaration.Replace("I.", "global::System.Runtime.InteropServices.") + " }";
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
+            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
+        Assert.Equal(("incomplete", reason), (result.Result, result.Problem));
+    }
+
+    // A difference fails only if the bytes cannot be the same. What stands behind a name of other code is not known.
+    [Theory(Timeout = 600000)]
+    [InlineData(0, "nint", "passed")]
+    [InlineData(0, "void*", "passed")]
+    [InlineData(0, "nuint", "passed")]
+    [InlineData(0, "int*", "incomplete")]
+    [InlineData(0, "uint", "failed")]
+    [InlineData(1, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "incomplete", "incomplete")]
+    [InlineData(1, "byte[]", "incomplete", "incomplete")]
+    [InlineData(2, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "passed", "incomplete")]
+    [InlineData(2, "byte[]", "passed", "incomplete")]
+    [InlineData(2, "[global::System.Runtime.InteropServices.In] byte[]", "passed", "incomplete")]
+    [InlineData(2, "ExitCode*", "passed")]
+    [InlineData(2, "uint*", "passed")]
+    [InlineData(2, "delegate* unmanaged[Stdcall]<nint, int>", "passed")]
+    [InlineData(2, "int", "failed")]
+    [InlineData(3, "byte[]", "passed", "incomplete")]
+    [InlineData(3, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPStr)] string", "incomplete", "incomplete")]
+    [InlineData(3, "sbyte*", "passed")]
+    [InlineData(3, "ushort*", "incomplete")]
+    [InlineData(3, "uint", "failed")]
+    [InlineData(3, "delegate* unmanaged[Stdcall]<nint, int>", "incomplete")]
+    [InlineData(4, "global::System.UInt32*", "passed")]
+    [InlineData(4, "int*", "passed")]
+    [InlineData(4, "nuint", "passed")]
+    [InlineData(4, "void*", "passed")]
+    [InlineData(4, "ExitCode*", "incomplete")]
+    [InlineData(4, "i8*", "incomplete")]
+    [InlineData(4, "u4*", "incomplete")]
+    [InlineData(4, "ulong*", "failed")]
+    [InlineData(4, "byte[]", "incomplete", "incomplete")]
+    [InlineData(4, "byte*", "incomplete")]
+    [InlineData(5, "nint", "passed")]
+    [InlineData(5, "Size", "incomplete", "incomplete")]
+    [InlineData(5, "nuint?", "incomplete", "incomplete")]
+    [InlineData(3, "byte[]?", "passed", "incomplete")]
+    [InlineData(5, "double", "failed")]
+    [InlineData(6, "nint*", "passed")]
+    [InlineData(6, "uint*", "failed")]
+    [InlineData(6, "uint*", "incomplete", "passed", "x86")]
+    [InlineData(6, "uint*", "failed", "passed", "x64")]
+    [InlineData(6, "ulong*", "incomplete", "passed", "x64")]
+    [InlineData(6, "ulong*", "incomplete")]
+    [InlineData(6, "ulong*", "failed", "passed", "x86")]
+    public void A_parameter_fails_only_if_its_storage_differs(int index, string type, string signature, string marshalling = "passed", string? platform = null)
+    {
+        string[] types = ["nint", "nint", "void*", "byte*", "uint*", "nuint", "nuint*"];
+        types[index] = type;
+        using var component = new TemporaryComponent();
+        string source = "using i8 = System.SByte; using Size = System.UIntPtr; enum ExitCode : uint { } struct u4 { long Value; } static unsafe class Native { " +
+            "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] static extern int Slots(" +
+            string.Join(", ", types.Select((text, position) => $"{text} p{position}")) + "); }";
+        var project = new Win32PInvoke.LayoutProject("Probe.csproj", []) { ResolveReferences = () => new(null, [], true, new("Release", platform, "net10.0")) };
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "Slots",
+            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project);
+
+        Assert.All(result.Properties.Where(item => !item.Name.EndsWith($"parameter[{index}]")), item => Assert.Equal("passed", item.Result));
+        Assert.Equal((signature, marshalling), (Result("signature"), Result("marshalling")));
+        bool named = type is "ExitCode*" or "i8*" or "u4*";
+        Assert.Equal(result.Result != "incomplete" ? null
+            : named ? $"HAIRS cannot tell what {type} leads to, because other code defines the type." : "HAIRS cannot judge every difference.", result.Problem);
+        string Result(string name) => Assert.Single(result.Properties, item => item.Name == $"{name}.parameter[{index}]").Result;
+    }
+
+    // What counts is what the function gets, not how the attribute is written.
+    [Theory(Timeout = 600000)]
+    [InlineData("[I.In, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = I1, SizeParamIndex = 1)]", "passed")]
+    [InlineData("[I.In, I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "incomplete")]
+    [InlineData("", "incomplete")]
+    [InlineData("[I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "failed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 0)]", "failed")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U2, SizeParamIndex = 1)]", "failed")]
+    public void An_input_array_is_compared_by_what_it_passes(string attributes, string expected)
+    {
+        using var component = new TemporaryComponent();
+        string list = attributes.Replace("LPArray", "I.UnmanagedType.LPArray").Replace(" = U", " = I.UnmanagedType.U").Replace(" = I1", " = I.UnmanagedType.I1")
+            .Replace("I.", "global::System.Runtime.InteropServices.");
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "Save",
+            Assert.IsType<MethodDeclarationSyntax>(SyntaxFactory.ParseMemberDeclaration(
+                "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] " +
+                $"static extern int Save({list} byte[] data, uint size);")));
+        Assert.Equal(expected, Assert.Single(result.Properties, item => item.Name == "marshalling.parameter[0]").Result);
+        Assert.Equal(expected, result.Result);
+    }
+
+    // Both attributes count for a whole project, and the SDK writes the second one if the project file asks for it.
+    [Theory(Timeout = 600000)]
+    [InlineData("", "", "passed")]
+    [InlineData("[module: System.Runtime.InteropServices.DefaultCharSet(System.Runtime.InteropServices.CharSet.Unicode)]", "", "incomplete")]
+    [InlineData("[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]", "", "incomplete")]
+    [InlineData("", "<DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>", "incomplete")]
+    [InlineData("", "<DisableRuntimeMarshalling>false</DisableRuntimeMarshalling>", "passed")]
+    public void A_project_can_change_how_text_and_bool_are_passed(string attribute, string property, string expected)
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        using var component = new TemporaryComponent();
+        component.Write("Probe.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>{property}</PropertyGroup></Project>");
+        string native = $"static class Native {{ [{interop}DllImport(\"kernel32.dll\", SetLastError = true)] " +
+            $"[return: {interop}MarshalAs({interop}UnmanagedType.Bool)] static extern bool CloseHandle(nint handle); }}";
+        var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject>
+        {
+            ["Probe.csproj"] = new("Probe.csproj", [("Native.cs", native, true), ("Assembly.cs", attribute, true)]),
+        });
+        Win32PInvoke.LayoutProject project = graph.Resolve("Probe.csproj", new("Release", "x64", "net10.0"))!;
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project);
+
+        Assert.Equal(expected, result.Result);
+        Assert.Equal((expected, expected), (Result("signature.return"), Result("marshalling.return")));
+        Assert.Equal("passed", Result("signature.parameter[0]"));
+        Assert.Equal(expected == "passed" ? null
+            : "The project uses DefaultCharSet or DisableRuntimeMarshalling, which change how .NET passes text and bool.", result.Problem);
+        string Result(string name) => Assert.Single(result.Properties, item => item.Name == name).Result;
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_raw_handle_does_not_say_who_releases_it()
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject("nint", "nint", "");
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, "CloseHandle");
+        Assert.Equal(new Win32PInvoke.Property("ownership.release", "incomplete", "CloseHandle", "raw handle"),
+            Assert.Single(result.Properties, item => item.Name == "ownership.release"));
+        Assert.Equal(("incomplete", "A raw handle does not say who releases it."), (result.Result, result.Problem));
+    }
+
+    // .NET can make a bool of four bytes, of two or of one, so it has to say which.
+    [Theory(Timeout = 600000)]
+    [InlineData("int", "", "passed", "passed")]
+    [InlineData("uint", "", "passed", "passed")]
+    [InlineData("bool", "Bool", "passed", "passed")]
+    [InlineData("bool", "", "passed", "passed")]
+    [InlineData("bool", "U1", "failed", "failed")]
+    [InlineData("bool", "VariantBool", "failed", "failed")]
+    [InlineData("byte", "", "failed", "passed")]
+    [InlineData("float", "", "failed", "passed")]
+    public void A_BOOL_takes_four_bytes(string type, string marshalling, string signature, string expected)
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        using var component = new TemporaryComponent();
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
+            Assert.IsType<MethodDeclarationSyntax>(SyntaxFactory.ParseMemberDeclaration($"[{interop}DllImport(\"kernel32.dll\", SetLastError = true)] " +
+                (marshalling.Length == 0 ? "" : $"[return: {interop}MarshalAs({interop}UnmanagedType.{marshalling})] ") +
+                $"static extern {type} CloseHandle(nint handle);")));
+        Assert.Equal((signature, expected), (Result("signature.return"), Result("marshalling.return")));
+        string Result(string name) => Assert.Single(result.Properties, item => item.Name == name).Result;
+    }
+
+    // Without exact spelling, .NET finds the function with an A as well.
+    [Theory(Timeout = 600000)]
+    [InlineData("ProbeA", "", "passed", "passed")]
+    [InlineData("Probe", "", "passed", "passed")]
+    [InlineData("Probe", ", ExactSpelling = true", "failed", "failed")]
+    [InlineData("ProbeW", "", "failed", "failed")]
+    [InlineData("Renamed", ", EntryPoint = \"Probe\"", "passed", "passed")]
+    [InlineData("ProbeA", ", EntryPoint = \"#12\"", "incomplete", "incomplete")]
+    public void An_entry_point_may_leave_out_the_letter_that_the_runtime_adds(string method, string options, string outcome, string entryPoint)
+    {
+        using var component = new TemporaryComponent();
+        string source = "static class Native { [global::System.Runtime.InteropServices.DllImport(\"kernel32\", SetLastError = true" + options +
+            ")] static extern int " + method + "(nint handle); }";
+        var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "ProbeA",
+            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
+        Assert.Equal((outcome, entryPoint), (result.Result, Assert.Single(result.Properties, item => item.Name == "entryPoint").Result));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("SecurityAttributes*", "nint", "layout.parameter[3]")]
+    [InlineData("nint", "FileHandle", "ownership.release")]
+    public void A_project_that_does_not_compile_names_the_first_errors(string security, string handle, string property)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject(security, handle, "public class Other { public List<int> Items; public Absent Field; }");
+        CultureInfo previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            // The report reads the same on every machine, whatever its language.
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("de-DE");
+            var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+                project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, handle == "FileHandle" ? "CloseHandle" : null);
+
+            Assert.Equal("incomplete", result.Result);
+            Assert.Equal("incomplete", Assert.Single(result.Properties, item => item.Name == property).Result);
+            Assert.NotNull(result.LayoutInputs);
+            Assert.StartsWith("HAIRS cannot compile Probe.csproj. It uses only the source files of the project, without packages, " +
+                "source generators and implicit usings. 2 errors: Other.cs(1,29): CS0246 The type or namespace name 'List<>'", result.Problem);
+            Assert.Contains("; Other.cs(1,53): CS0246 The type or namespace name 'Absent'", result.Problem);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("base(true)", "base(true)", "passed", null)]
+    [InlineData("base(true)", "base(false)", "incomplete", "The class FileHandle cannot be compared.")]
+    [InlineData("SafeHandleMinusOneIsInvalid", "SafeHandleZeroOrMinusOneIsInvalid", "incomplete", "The class FileHandle cannot be compared.")]
+    public void A_handle_class_that_cannot_be_read_says_what_is_supported(string from, string to, string outcome, string? reason)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject("nint", "FileHandle", "", from, to);
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, "CloseHandle");
+        Assert.Equal(outcome, result.Result);
+        Assert.NotNull(result.LayoutInputs);
+        if (reason is null)
+            Assert.Null(result.Problem);
+        else
+            Assert.StartsWith(reason, result.Problem);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("SecurityAttributes*", "Inherit", "public bool Inherit", "The layout of SecurityAttributes cannot be compared. HAIRS reads only structs whose fields are numbers, pointers or such structs.")]
+    [InlineData("SecurityAttributes*", "uint Size;", "uint SizeLow; public float SizeHigh;", null)]
+    [InlineData("System.Guid*", "", "", "The covered sources do not declare System.Guid, so its layout cannot be compared.")]
+    public void A_layout_that_cannot_be_compared_says_why(string security, string from, string to, string? reason)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject(security, "nint", "", from == "Inherit" ? "public int Inherit" : from, to);
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
+        Assert.Equal((reason is null ? "failed" : "incomplete", reason), (result.Result, result.Problem));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void File_times_used_in_a_project_are_recorded()
+    {
+        using var component = new TemporaryComponent();
+        component.Write("Layouts.csproj", "<Project />");
+        component.Write("Probe.csproj", """
+            <Project><ItemGroup><ProjectReference Include="Layouts.csproj">
+              <ReferenceOutputAssembly Condition="'%(ModifiedTime)' == '2000-01-01 00:00:00.0000000'">false</ReferenceOutputAssembly>
+            </ProjectReference></ItemGroup></Project>
+            """);
+        File.SetLastWriteTime(component.PathOf("Layouts.csproj"), new DateTime(2020, 2, 3, 4, 5, 6));
+        var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject>
+        {
+            ["Probe.csproj"] = new("Probe.csproj", []),
+            ["Layouts.csproj"] = new("Layouts.csproj", []),
+        });
+        Win32PInvoke.LayoutProject project = graph.Resolve("Probe.csproj", default)!;
+
+        Assert.Equal("Layouts.csproj", Assert.Single(project.References.Projects).Path);
+        Assert.Equal(new Win32PInvoke.LayoutFileTime("Layouts.csproj", "ModifiedTime", "2020-02-03 04:05:06.0000000"),
+            Assert.Single(project.Inputs.FileTimes!));
+        Assert.Null(graph.Resolve("Layouts.csproj", default)!.Inputs.FileTimes);
+    }
+
+    /// <summary>A project whose import returns a handle and takes a structure.</summary>
+    private static Win32PInvoke.LayoutProject FileProject(string security, string handle, string other, string from = "", string to = "")
+    {
+        const string interop = "global::System.Runtime.InteropServices.";
+        string native = $$"""
+            public static class Native
+            {
+                [{{interop}}DllImport("kernel32.dll", SetLastError = true)]
+                internal static extern unsafe {{handle}} CreateFileW(
+                    [{{interop}}MarshalAs({{interop}}UnmanagedType.LPWStr)] string name,
+                    uint access, uint share, {{security}} security, uint disposition, uint flags, nint template);
+
+                [{{interop}}DllImport("kernel32.dll", SetLastError = true)]
+                [return: {{interop}}MarshalAs({{interop}}UnmanagedType.Bool)]
+                internal static extern bool CloseHandle(nint handle);
+            }
+            """;
+        string types = """
+            public unsafe struct SecurityAttributes { public uint Size; public void* Descriptor; public int Inherit; }
+            public sealed class FileHandle : Microsoft.Win32.SafeHandles.SafeHandleMinusOneIsInvalid
+            {
+                public FileHandle() : base(true) { }
+                protected override bool ReleaseHandle() => Native.CloseHandle(handle);
+            }
+            """;
+        return new("Probe.csproj", [("Native.cs", native, true),
+            ("Types.cs", from.Length == 0 ? types : types.Replace(from, to), true), ("Other.cs", other, true)]);
+    }
+
+    private static Win32PInvoke.Evidence CheckTestMetadata(TemporaryComponent component, string type, string export,
+        MethodDeclarationSyntax method, Win32PInvoke.LayoutProject? project = null, string? release = null)
+    {
+        component.WriteBytes("Windows.Win32.winmd", Metadata.Value);
+        component.Write("docs.md", "Test snapshot: last error is available on failure.");
+        var reference = new Win32PInvoke.Reference(new("Windows.Win32.winmd", "test", Pin("Windows.Win32.winmd")), type, export,
+            new("docs.md", "test", Pin("docs.md"), "docs.md#-returns", true, release));
+        using var verifier = new Win32PInvoke(component.Root);
+        return verifier.Check(method, reference, project);
+
+        string Pin(string path) => DeterministicVerification.Fingerprint(component.ReadBytes(path));
     }
 
     [Theory]
@@ -1409,6 +1778,14 @@ public sealed class Win32PInvokeTests
 
         JsonNode check = Check();
         Assert.Equal(2, check["rules"]!["J11"]!.GetValue<int>());
+        bool changed = property is "documentation pin" or "metadata pin";
+        Assert.Equal(outcome == "failed" || changed ? 1 : null, check["rules"]!["J12"]?.GetValue<int>());
+        if (changed)
+        {
+            JsonNode violation = Assert.Single(check["violations"]!.AsArray(), item => item!["rule"]!.GetValue<string>() == "J12")!;
+            Assert.Equal("reference.json", violation["file"]!.GetValue<string>());
+            Assert.Contains(property == "metadata pin" ? metadataFile : docsFile, violation["message"]!.GetValue<string>());
+        }
         JsonNode evidence = Assert.Single(check["deterministicVerification"]!["results"]!.AsArray())!;
         Assert.True(evidence["humanReviewRequired"]!.GetValue<bool>());
         Assert.Equal(outcome, evidence["result"]!.GetValue<string>());

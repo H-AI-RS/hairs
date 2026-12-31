@@ -32,7 +32,7 @@ namespace Hairs.Assurance;
 public static class AssuranceComponentReport
 {
     /// <summary>The report for <paramref name="units"/>, the post-generation units of every covered file.</summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=2BDD4C
+    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=9C781E
     // Hairs-Falsified-If: the report's count of decided units exceeds the number of relevant units whose human line binds a decision to their current fingerprint
     // Hairs-Human:        PENDING
     public static string Render(AssuranceReportContext context, IReadOnlyList<AssuranceCorpusUnit> units)
@@ -180,6 +180,12 @@ public static class AssuranceComponentReport
             report.Append($"record. They carry no generated header, no unit of theirs is in `{paths.Manifest}`, and\n");
             report.Append("no figure in this report counts them. A path ending in `/` is a directory the tool does not\n");
             report.Append("enter, and none of its files is covered.\n\n");
+            if (context.Excluded.Any(static excluded => excluded.Content is not null))
+            {
+                report.Append($"`{paths.Manifest}` records the content of the files that the configuration excludes, so\n");
+                report.Append("a change to one of them is reported.\n\n");
+            }
+
             report.Append("| File | Reason |\n|---|---|\n");
             foreach (AssuranceExcludedSource excluded in context.Excluded)
                 report.Append($"| `{excluded.RelativePath}` | {excluded.Reason} |\n");
@@ -219,6 +225,14 @@ public static class AssuranceComponentReport
         report.Append(
             $"| Release | `{context.CheckCommand} --release` | The check, and additionally every relevant unit left in a " +
             "state that blocks a release. |\n\n");
+        if (context.HasVerificationPolicy)
+        {
+            report.Append("The check also compares declarations with the references of the component's verification policy\n");
+            report.Append("and reports every contradiction. A constant that matches its reference needs no decision for\n");
+            report.Append("a release if its IP and security risks are `None` or `Low`. The results are in the output of\n");
+            report.Append("the check. They can depend on the machine, so this file does not repeat them.\n\n");
+        }
+
         report.Append("The fingerprint is six hex characters - 24 bits - of SHA-256 over the declaration's token\n");
         report.Append("texts, joined by single spaces. Trivia is excluded because a token's text is its own\n");
         report.Append("characters and never the comments or whitespace around it, so `dotnet format` moves no\n");

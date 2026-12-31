@@ -61,10 +61,11 @@ public static class AssuranceManifest
     private const string FilesArrayOpening = "\n  \"files\": [";
 
     /// <summary>The <c>$comment</c> lines, naming this component's commands.</summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=2; Fingerprint=628000
+    // Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=2; Fingerprint=F53D13
     // Hairs-Falsified-If: the comment for a single covered assembly speaks of '1 covered assemblies'
     // Hairs-Human:        PENDING
-    public static IReadOnlyList<string> Comment(string generateCommand, string checkCommand, int assemblies)
+    public static IReadOnlyList<string> Comment(
+        string generateCommand, string checkCommand, int assemblies, bool recordsExcludedFiles = false)
     {
         ArgumentNullException.ThrowIfNull(generateCommand);
         ArgumentNullException.ThrowIfNull(checkCommand);
@@ -95,6 +96,11 @@ public static class AssuranceManifest
             "check compares byte for byte, so the change appears in a diff and fails an unregenerated",
             $"tree. `{checkCommand}` holds this file to the tree - every unit and every covered file",
             "present, no extras, every fingerprint current.",
+            .. recordsExcludedFiles
+                ? (string[])[string.Empty,
+                    $"The '{AssuranceManifestExclusions.Property}' array holds a hash of every file that the configuration excludes. No other rule",
+                    "reads such a file, so a change to one shows only here."]
+                : [],
         ];
     }
 
@@ -115,13 +121,14 @@ public static class AssuranceManifest
     }
 
     /// <summary>The manifest as it is written to disk. Deterministic, LF, no trailing whitespace.</summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=07AA9A
-    // Hairs-Falsified-If: a manifest rendered from files and units does not read back through the unit and file readers to the same names, files and fingerprints
+    // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=4; Fingerprint=013A0D
+    // Hairs-Falsified-If: a manifest rendered from files, units and excluded files does not read back through their readers to the same names, files, fingerprints and contents
     // Hairs-Human:        PENDING
     public static string Render(
         IReadOnlyList<string> comment,
         IEnumerable<AssuranceManifestFile> files,
-        IEnumerable<AssuranceCorpusUnit> units)
+        IEnumerable<AssuranceCorpusUnit> units,
+        IReadOnlyList<AssuranceManifestExclusion>? excluded = null)
     {
         ArgumentNullException.ThrowIfNull(comment);
         ArgumentNullException.ThrowIfNull(files);
@@ -161,7 +168,7 @@ public static class AssuranceManifest
             json.Append(index == entries.Count - 1 ? "\n" : ",\n");
         }
 
-        json.Append("  ]\n}\n");
+        json.Append("  ]").Append(AssuranceManifestExclusions.Render(excluded ?? [])).Append("\n}\n");
         return json.ToString();
     }
 
@@ -185,22 +192,24 @@ public static class AssuranceManifest
     /// <summary>
     /// Every disagreement between a manifest text and the tree: missing,
     /// extra, stale and duplicate unit and file entries, and anything at the
-    /// top of the manifest beside its three properties.
+    /// top of the manifest beside its properties.
     /// </summary>
     /// <param name="manifestPath">The manifest, for messages.</param>
     /// <param name="files">The covered files and their fingerprints.</param>
     /// <param name="units">Every unit of the tree.</param>
     /// <param name="manifestText">The manifest as it is on disk; empty when it does not exist.</param>
     /// <param name="remedy">The command that rewrites the manifest, for every violation it resolves.</param>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=5; Fingerprint=4AFDF1
-    // Hairs-Falsified-If: a manifest entry whose fingerprint differs from the one its unit computes now produces no J7 violation
+    /// <param name="excluded">The excluded files whose content the manifest has to record.</param>
+    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=5; Fingerprint=F115CB
+    // Hairs-Falsified-If: a manifest entry whose fingerprint differs from the one its unit computes now, or an excluded file whose content differs from the recorded one, produces no J7 violation
     // Hairs-Human:        PENDING
     public static IReadOnlyList<AssuranceViolation> Violations(
         string manifestPath,
         IEnumerable<AssuranceManifestFile> files,
         IEnumerable<AssuranceCorpusUnit> units,
         string manifestText,
-        string? remedy = null)
+        string? remedy = null,
+        IReadOnlyList<AssuranceManifestExclusion>? excluded = null)
     {
         ArgumentNullException.ThrowIfNull(manifestPath);
         ArgumentNullException.ThrowIfNull(files);
@@ -279,14 +288,15 @@ public static class AssuranceManifest
             }
         }
 
-        foreach ((string? file, string message) in FileViolations(manifestPath, files, manifestText))
+        foreach ((string? file, string message) in FileViolations(manifestPath, files, manifestText)
+            .Concat(AssuranceManifestExclusions.Violations(manifestPath, excluded ?? [], manifestText)))
         {
             violations.Add(file is null
                 ? Whole(message)
                 : new AssuranceViolation("J7", file, null, message) { Remedy = remedy });
         }
 
-        violations.AddRange(ShapeViolations(manifestPath, manifestText).Select(Whole));
+        violations.AddRange(ShapeViolations(manifestPath, manifestText, excluded is { Count: > 0 }).Select(Whole));
         return violations;
     }
 
@@ -297,13 +307,14 @@ public static class AssuranceManifest
         new(unit.Name, unit.File, unit.IsExempt, unit.Exemption, unit.Fingerprint);
 
     /// <summary>
-    /// Anything at the top of the manifest but its three properties, in their
-    /// order, and a <c>$comment</c> that is not an array of strings.
+    /// Anything at the top of the manifest but its three properties, and the
+    /// excluded files if there are any, in their order, and a <c>$comment</c>
+    /// that is not an array of strings.
     /// </summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=4; Fingerprint=0489BC
-    // Hairs-Falsified-If: a manifest with a fourth top-level property, or with its three properties in another order, yields no shape message
+    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=4; Fingerprint=ED9915
+    // Hairs-Falsified-If: a manifest with a top-level property that the generator would not write, or with its properties in another order, yields no shape message
     // Hairs-Human:        PENDING
-    private static IEnumerable<string> ShapeViolations(string manifestPath, string text)
+    private static IEnumerable<string> ShapeViolations(string manifestPath, string text, bool recordsExcludedFiles)
     {
         JsonDocument document;
         try
@@ -321,7 +332,8 @@ public static class AssuranceManifest
                 yield break;
 
             string[] names = [.. document.RootElement.EnumerateObject().Select(static property => property.Name)];
-            string[] layout = ["$comment", "files", "units"];
+            string[] layout = recordsExcludedFiles
+                ? ["$comment", "files", "units", AssuranceManifestExclusions.Property] : ["$comment", "files", "units"];
             if (!names.SequenceEqual(layout, StringComparer.Ordinal))
             {
                 yield return $"{manifestPath} carries the top-level properties {string.Join(", ", names)}; " +

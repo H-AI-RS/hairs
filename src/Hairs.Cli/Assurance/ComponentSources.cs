@@ -38,7 +38,13 @@ internal sealed record ComponentSourceFile(string RelativePath, string FullPath,
 /// A file under a covered project, or compiled into one, that is not covered,
 /// and why. A path ending in <c>/</c> is a directory the tool does not enter.
 /// </summary>
-internal sealed record ComponentExcludedFile(string RelativePath, string Reason);
+/// <param name="RelativePath">The file or directory, relative to the component root, forward slashes.</param>
+/// <param name="Reason">Why it is not covered.</param>
+/// <param name="FullPath">
+/// Where the file is, if the configuration excludes it. Null for what the tool cannot cover, such as files in
+/// build output directories.
+/// </param>
+internal sealed record ComponentExcludedFile(string RelativePath, string Reason, string? FullPath = null);
 
 /// <summary>A path a <c>--files</c> list or an insert names that is not a covered file, and why.</summary>
 internal sealed record ComponentUnknownPath(string Path, string Reason);
@@ -130,7 +136,26 @@ internal static class ComponentSources
         var excluded = new Dictionary<string, ComponentExcludedFile>(StringComparer.Ordinal);
         bool anyDepth = config?.ExcludeBuildOutputAtAnyDepth ?? true;
 
-        void Exclude(string relative, string reason) => excluded.TryAdd(relative, new ComponentExcludedFile(relative, reason));
+        void Exclude(string relative, string reason, string? fullPath = null) =>
+            excluded.TryAdd(relative, new ComponentExcludedFile(relative, reason, fullPath));
+
+        // The compiler reads what is behind a link. Outside the root and in build output, that differs between machines.
+        string? ExcludedLink(string relative, string path)
+        {
+            if (config?.ExclusionFor(relative) is null)
+                return null;
+
+            try
+            {
+                return File.ResolveLinkTarget(path, returnFinalTarget: true) is { Exists: true } target && IsUnder(target.FullName, fullRoot) &&
+                    !Relative(fullRoot, target.FullName).Split('/').Any(part => BuildOutput.Contains(part, StringComparer.OrdinalIgnoreCase)) ? path : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Two links can lead to each other. The compiler cannot read such a file either.
+                return null;
+            }
+        }
 
         foreach ((ComponentProject project, _) in projects)
         {
@@ -142,13 +167,13 @@ internal static class ComponentSources
             {
                 if (entry.Skipped is { } reason)
                 {
-                    Exclude(entry.RelativePath, reason);
+                    Exclude(entry.RelativePath, reason, ExcludedLink(entry.RelativePath, entry.FullPath));
                     continue;
                 }
 
                 if (config?.ExclusionFor(entry.RelativePath) is { } exclusion)
                 {
-                    Exclude(entry.RelativePath, exclusion.Reason);
+                    Exclude(entry.RelativePath, exclusion.Reason, entry.FullPath);
                     continue;
                 }
 
@@ -188,13 +213,13 @@ internal static class ComponentSources
 
                 if (IsLink(item.FullPath))
                 {
-                    Exclude(relative, $"{origin}, and a symbolic link, which the tool does not write through");
+                    Exclude(relative, $"{origin}, and a symbolic link, which the tool does not write through", ExcludedLink(relative, item.FullPath));
                     continue;
                 }
 
                 if (config?.ExclusionFor(relative) is { } exclusion)
                 {
-                    Exclude(relative, exclusion.Reason);
+                    Exclude(relative, exclusion.Reason, item.FullPath);
                     continue;
                 }
 

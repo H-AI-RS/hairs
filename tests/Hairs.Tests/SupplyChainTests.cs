@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Hairs.Assurance;
 using Hairs.Storage;
 using Hairs.SupplyChain;
 using Xunit;
@@ -379,6 +380,89 @@ public sealed class SupplyChainTests
         Assert.False(report.IsCompliant);
     }
 
+    private const string Policy = """{"schema":1,"references":[{"file":"references/limits.json"},{"file":"references/windows.json"}]}""";
+
+    private const string WindowsCatalog = """
+        {"schema":1,"entries":[
+          {"file":"Native.cs","win32":{"metadata":{"file":"references/Windows.Win32.winmd"},"documentation":{"file":"references/CloseHandle.md"}}},
+          {"file":"Native.cs","win32":{"metadata":{"file":"references/Windows.Win32.winmd"},"documentation":{"file":"references/Missing.md"}}}
+        ]}
+        """;
+
+    [Theory]
+    [InlineData("hairs.config.json", "")]
+    [InlineData("components/native/hairs.config.json", "components/native/")]
+    [InlineData("components/native/assurance.config.json", "components/native/")]
+    public async Task An_Audit_Covers_Everything_A_Verification_Policy_Relies_On(string configuration, string component)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write(configuration, """{"schema":1,/* comments are allowed */"projects":["Probe.csproj"],"verificationPolicy":"policies/verification.json",}""");
+        repository.Write(component + "policies/verification.json", Policy);
+        repository.Write(component + "references/limits.json", """{"schema":1,"entries":[{"file":"Limits.cs","declaration":"const int Limit = 1;"}]}""");
+        repository.Write(component + "references/windows.json", WindowsCatalog);
+        repository.WriteBytes(component + "references/Windows.Win32.winmd", [0x4D, 0x5A, 0xFF, 0x00]);
+        repository.Write(component + "references/CloseHandle.md", "# CloseHandle");
+        repository.Write(component + "references/unrelated.json", "{}");
+
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+
+        Assert.Equal(
+            new (string, string)[]
+            {
+                (configuration, "Repository security, assurance, or environment configuration"),
+                (component + "policies/verification.json", "Deterministic verification policy"),
+                (component + "references/CloseHandle.md", "Pinned source of a reference catalog"),
+                (component + "references/Windows.Win32.winmd", "Pinned source of a reference catalog"),
+                (component + "references/limits.json", "Reference catalog of a verification policy"),
+                (component + "references/windows.json", "Reference catalog of a verification policy"),
+            }.OrderBy(asset => asset.Item1, StringComparer.Ordinal),
+            report.Assets.Select(asset => (asset.Path, asset.Description)).OrderBy(asset => asset.Path, StringComparer.Ordinal));
+        Assert.All(report.Assets, asset => Assert.Equal((SupplyChainAssetType.Configuration, ReviewStatus.Unreviewed), (asset.AssetType, asset.Status)));
+
+        // A review of a pinned file ends when the file changes.
+        string pinned = component + "references/Windows.Win32.winmd";
+        await RecordAsync(repository, new FileReview
+        {
+            Path = pinned, Status = ReviewStatus.Reviewed, Reviewer = "Alice", ReviewedAt = Stamp,
+            ReviewedContentHash = ReviewContentHash.Compute(repository.ReadBytes(pinned), pinned),
+        });
+        Assert.True((await AuditAsync(repository, configuration)).Assets.Single(asset => asset.Path == pinned).IsFresh);
+        repository.WriteBytes(pinned, [0x4D, 0x5A, 0xFF, 0x01]);
+        Assert.False((await AuditAsync(repository, configuration)).Assets.Single(asset => asset.Path == pinned).IsFresh);
+    }
+
+    [Fact]
+    public async Task The_Short_Policy_Form_Is_Followed_And_No_File_Is_Listed_Twice()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("hairs.config.json", """{"schema":1,"projects":["Probe.csproj"],"verificationPolicy":"vendor/verification.json"}""");
+        repository.Write("vendor/verification.json", """{"schema":1,"referenceFile":"reference.json","referenceFingerprint":"sha256:0"}""");
+        repository.Write("reference.json", """{"schema":1,"entries":[{"win32":{"metadata":{"file":"vendor/verification.json"}}}]}""");
+
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Equal(["hairs.config.json", "reference.json", "vendor/verification.json"], report.Assets.Select(asset => asset.Path).Order(StringComparer.Ordinal));
+        Assert.Equal(SupplyChainAssetType.ThirdPartyCode, report.Assets.Single(asset => asset.Path.StartsWith("vendor/", StringComparison.Ordinal)).AssetType);
+    }
+
+    [Theory]
+    [InlineData("""{"verificationPolicy":"missing.json"}""", null)]
+    [InlineData("""{"verificationPolicy":"../outside.json"}""", null)]
+    [InlineData("""{"verificationPolicy":7}""", null)]
+    [InlineData("not json", null)]
+    [InlineData("[]", null)]
+    [InlineData("""{"verificationPolicy":"policy.json"}""", "not json")]
+    [InlineData("""{"verificationPolicy":"policy.json"}""", """{"referenceFile":"a\u0000b.json","references":[{"file":"\ud800.json"},{"file":"a\nb.json"}]}""")]
+    [InlineData("""{"verificationPolicy":"policy.json"}""", """{"references":[7,{"file":8},{"file":"/etc/hostname"},{"file":"missing.json"}],"referenceFile":{}}""")]
+    public async Task Inputs_That_Cannot_Be_Followed_Do_Not_Stop_An_Audit(string configuration, string? policy)
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("hairs.config.json", configuration.Replace("{\"", "{\"projects\":[\"Probe.csproj\"],\""));
+        if (policy is not null)
+            repository.Write("policy.json", policy);
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Equal(policy is null ? ["hairs.config.json"] : ["hairs.config.json", "policy.json"], report.Assets.Select(asset => asset.Path));
+    }
+
     [Fact]
     public void Markdown_And_Json_Reports_Render_Properly()
     {
@@ -409,6 +493,37 @@ public sealed class SupplyChainTests
         Assert.Contains("\"verified\": 1", json);
         Assert.Contains("\"stale\": 1", json);
         Assert.Contains("\"coveragePercent\": 33.33", json);
+    }
+
+    [Fact]
+    public async Task A_Policy_In_Another_Encoding_Does_Not_Stop_An_Audit()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("hairs.config.json", """{"projects":["Probe.csproj"],"verificationPolicy":"policy.json"}""");
+        repository.WriteBytes("policy.json", Encoding.Latin1.GetBytes("""{"referenceFile":"prüfung.json"}"""));
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Equal(["hairs.config.json", "policy.json"], report.Assets.Select(asset => asset.Path));
+    }
+
+    // If only the check could read a configuration, nobody would notice a changed reference.
+    [Theory]
+    [InlineData("us-ascii", "policy.json")]
+    [InlineData("iso-8859-1", "policy.json")]
+    [InlineData("utf-8", "policy.json")]
+    [InlineData("utf-16", "policy.json")]
+    [InlineData("us-ascii", " policy.json")]
+    [InlineData("us-ascii", "\\tpolicy.json ")]
+    public async Task An_Audit_Reads_A_Configuration_As_The_Check_Does(string encoding, string policy)
+    {
+        using var repository = new TemporaryComponent();
+        Encoding format = Encoding.GetEncoding(encoding);
+        string json = $$"""{"projects":["Probe.csproj"],"verificationPolicy":"{{policy}}"} // geprüft""";
+        repository.WriteBytes("hairs.config.json", [.. format.GetPreamble(), .. format.GetBytes(json)]);
+        repository.Write("policy.json", "{}");
+
+        Assert.Equal("policy.json", AssuranceComponentConfig.Parse(System.IO.File.ReadAllText(repository.PathOf("hairs.config.json"))).VerificationPolicy);
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Equal(["hairs.config.json", "policy.json"], report.Assets.Select(asset => asset.Path));
     }
 
     private static async Task RecordAsync(TemporaryComponent repository, FileReview review) =>

@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   15
-// Annotated:        0/15
+// Relevant units:   16
+// Annotated:        0/16
 // Exempt:           0
-// Human-reviewed:   0/15
+// Human-reviewed:   0/16
 // IP risk:          not assessed
 // Security risk:    not assessed
 // Criteria:         0/0
 // Resource impact:  not assessed
-// Unverified:       15
+// Unverified:       16
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -117,15 +117,7 @@ internal static partial class AssuranceCommand
     {
         string root = RootOf(options);
         string? jsonPath = options.Value("--json");
-        string? configuration = options.Value("--configuration");
-        if (configuration is not null && !Win32PInvoke.IsBuildSelectionName(configuration))
-            throw new UsageException("--configuration needs a build configuration name such as Debug or Release");
-        string? platform = options.Value("--platform");
-        if (platform is not null && !Win32PInvoke.IsBuildSelectionName(platform))
-            throw new UsageException("--platform needs a build platform name such as x64 or AnyCPU");
-        string? targetFramework = options.Value("--target-framework");
-        if (targetFramework is not null && !Win32PInvoke.IsBuildSelectionName(targetFramework))
-            throw new UsageException("--target-framework needs a target framework moniker such as net10.0");
+        Win32PInvoke.BuildSelection build = BuildSelectionOf(options);
 
         PrepareOut(jsonPath);
 
@@ -147,41 +139,21 @@ internal static partial class AssuranceCommand
 
         bool release = options.Has("--release");
         bool sourcesOnly = options.Has("--sources-only");
-        DeterministicVerification? verification = config.VerificationPolicy is { } policy
-            ? DeterministicVerification.Run(root, policy, plan, loaded.Set, new(configuration, platform, targetFramework))
-            : null;
+        DeterministicVerification? verification = VerificationOf(root, config, plan, loaded, build);
         var checkOptions = new AssuranceCheckOptions(
             release, sourcesOnly, ComponentCorpus.AdrRecords(root, config.AdrDirectory))
         {
             DeterministicallyVerified = verification?.ReleaseCredits,
         };
 
-        List<AssuranceViolation> violations = [.. loaded.Problems, .. AssuranceChecks.Run(plan, config, checkOptions)];
+        List<AssuranceViolation> violations =
+            [.. loaded.Problems, .. AssuranceChecks.Run(plan, config, checkOptions), .. verification?.Violations() ?? []];
         string component = ComponentName(root, config);
 
         TextWriter annotations = jsonPath == "-" ? error : output;
         if (verification is not null)
-        {
-            annotations.WriteLine($"Deterministic verification {DeterministicVerification.Ruleset} {DeterministicVerification.RulesetVersion}");
-            annotations.WriteLine($"  Verifier fingerprint: {verification.VerifierFingerprint ?? "unavailable"}");
-            annotations.WriteLine($"  Reference fingerprint: {verification.ReferenceFingerprint ?? "unavailable"}");
-            if (verification.Problem is { } problem)
-                annotations.WriteLine($"  Human review fallback: {problem}");
+            WriteVerification(verification, annotations);
 
-            foreach (DeterministicVerification.Evidence evidence in verification.Results)
-            {
-                annotations.WriteLine($"  {evidence.File}: {evidence.Subject} [{evidence.Scope}] {evidence.Result}" +
-                    (evidence.HumanReviewRequired ? " (human review path)" : " (deterministic release evidence)"));
-                if (evidence.Win32?.Problem is { } problemDetail)
-                    annotations.WriteLine($"    {problemDetail}");
-                if (evidence.Win32 is { } win32)
-                {
-                    foreach (Win32PInvoke.Property property in win32.Properties.Where(property => property.Result != "passed"))
-                        annotations.WriteLine($"    {property.Name}: {property.Result} " +
-                            $"(expected {property.Expected ?? "unsupported"}, found {property.Actual ?? "unsupported"})");
-                }
-            }
-        }
         var shown = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (AssuranceViolation violation in violations)
         {
@@ -211,6 +183,7 @@ internal static partial class AssuranceCommand
     private static int Status(Options options, TextWriter output, TextWriter error)
     {
         string root = RootOf(options);
+        Win32PInvoke.BuildSelection build = BuildSelectionOf(options);
         AssuranceComponentConfig config = ReadableConfig(root, options, "status");
         RequireSpdx(config);
 
@@ -237,6 +210,15 @@ internal static partial class AssuranceCommand
         output.WriteLine("  Security:        " + string.Join(", ", AssuranceVocabulary.SecurityRiskValues.Select(value =>
             Invariant($"{value} {assessed.Count(annotation => annotation.Field("Security") == value)}"))) +
             Invariant($", not assessed {summary.Relevant - summary.Annotated}"));
+
+        if (VerificationOf(root, config, plan, loaded, build) is { } verification)
+        {
+            output.WriteLine("  References:      " + (verification.Problem is null
+                ? ResultCounts(verification)
+                : $"not compared, because {config.VerificationPolicy} cannot be applied ('check' says why)"));
+            if (verification.Problem is null)
+                output.WriteLine($"  No reference:    {MissingReferences(verification)}");
+        }
 
         int changes = plan.Changes.Count();
         int refusals = loaded.Problems.Count + plan.Problems.Count;
@@ -273,7 +255,7 @@ internal static partial class AssuranceCommand
             if (!File.Exists(path))
                 throw new UsageException($"--config: '{path}' does not exist");
 
-            return Named(AssuranceComponentConfig.Parse(File.ReadAllText(path)), root);
+            return Named(AssuranceComponentConfig.Read(File.ReadAllBytes(path)), root);
         }
 
         return LoadConfig(root)

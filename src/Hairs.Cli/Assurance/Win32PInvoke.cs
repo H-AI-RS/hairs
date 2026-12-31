@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -18,7 +19,7 @@ namespace Hairs.Cli.Assurance;
 internal sealed partial class Win32PInvoke(string root) : IDisposable
 {
     private const string Interop = "global::System.Runtime.InteropServices.";
-    private readonly Dictionary<string, (byte[] Bytes, string Fingerprint)> snapshots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (byte[] Bytes, string[] Pins)> snapshots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MetadataImage> images = new(StringComparer.Ordinal);
 
     internal sealed record Snapshot(string? File, string? Version, string? Fingerprint);
@@ -27,11 +28,16 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseMethod = null);
     internal sealed record Reference(Snapshot? Metadata, string? MetadataType, string? EntryPoint,
         Documentation? Documentation);
-    internal sealed record Property(string Name, string Result, string? Expected, string? Actual);
+    internal sealed record Property(string Name, string Result, string? Expected, string? Actual)
+    {
+        /// <summary>Whether <see cref="Actual"/> is a type name from the code. It can look like a code for storage.</summary>
+        internal bool IsNamed { get; init; }
+    }
     internal sealed record Evidence(string Result, Reference Reference, IReadOnlyList<Property> Properties, string? Problem,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayoutInputs? LayoutInputs = null);
 
-    internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project = null)
+    /// <param name="missing">Why there is no <paramref name="method"/>, if there is none.</param>
+    internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project = null, string? missing = null)
     {
         var properties = new List<Property>();
         LayoutInputs? layoutInputs = null;
@@ -67,14 +73,22 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 return Incomplete("The SDK import flag and reviewed documentation fact disagree on SetLastError.");
             }
 
-            ManagedImport? managed = ReadImport(method);
-            if (managed is null)
-                return Incomplete(project?.References.Problem ??
-                    "The C# declaration is unavailable or uses an unsupported DllImport form or attribute argument.");
+            if (method is null)
+                return Incomplete(project?.References.Problem ?? missing ?? "The declaration was not found.");
+            if (ReadImport(method, out string? unsupported) is not { } managed)
+                return Incomplete(unsupported!);
+            if (managed.Parameters.Append(managed.Return).Any(IsConverted) && project?.MarshallingDoubt is { } doubt)
+            {
+                layoutProblem = doubt;
+                managed = managed with { Return = WithoutForm(managed.Return), Parameters = [.. managed.Parameters.Select(WithoutForm)] };
+            }
 
             string module = reader.GetString(reader.GetModuleReference(import.Module).Name);
-            Add("library", module, managed.Library, string.Equals(module, managed.Library, StringComparison.OrdinalIgnoreCase));
-            Add("entryPoint", reader.GetString(import.Name), managed.EntryPoint);
+            Add("library", module, managed.Library, IsLibrary(module, managed.Library));
+            string export = reader.GetString(import.Name);
+            // Without exact spelling, .NET also looks for the name with an A. An ordinal is no name.
+            Add("entryPoint", export, managed.EntryPoint.StartsWith('#') ? null : managed.EntryPoint,
+                export == managed.EntryPoint || !managed.ExactSpelling && export == managed.EntryPoint + "A");
             string? convention = (import.Attributes & MethodImportAttributes.CallingConventionMask) switch
             {
                 MethodImportAttributes.CallingConventionWinApi or MethodImportAttributes.CallingConventionStdCall => "StdCall",
@@ -111,9 +125,9 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                 CompareSlot(image, FormattableString.Invariant($"parameter[{index}]"), nativeParameters[index + 1],
                     NativeType(image, ref signature), managed.Parameters[index]);
 
-            string result = properties.Any(property => property.Result == "failed") ? "failed"
-                : properties.Any(property => property.Result == "incomplete") ? "incomplete" : "passed";
-            return new Evidence(result, reference, properties, layoutProblem, layoutInputs);
+            string result = Overall(properties);
+            return new Evidence(result, reference, properties,
+                layoutProblem ?? (result == "incomplete" ? "HAIRS cannot judge every difference." : null), layoutInputs);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or BadImageFormatException)
         {
@@ -121,6 +135,17 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         }
 
         Evidence Incomplete(string problem) => new("incomplete", reference, properties, problem, layoutInputs);
+
+        // .NET converts text and bool, so what crosses the border is not what the code has.
+        static bool IsConverted(Slot slot) => slot.Type is "bool" or "string";
+        static Slot WithoutForm(Slot slot) => IsConverted(slot) ? slot with { Type = null, Marshalling = null } : slot;
+
+        // What a compiled result depends on, whether it passes or not.
+        void CaptureInputs()
+        {
+            if (project is not null)
+                layoutInputs ??= CaptureLayoutInputs(project, ReferencesFor(project.References.Build.TargetFramework).Pack);
+        }
 
         void Add(string name, string? expected, string? actual, bool? equal = null) =>
             properties.Add(new Property(name, expected is null || actual is null ? "incomplete"
@@ -131,58 +156,197 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             string? managedType = slot.Type;
             bool ownedReturn = name == "return" && expected == "HANDLE" &&
                 reference.Documentation?.ReleaseMethod is not null;
-            if (ownedReturn && managedType is null && slot.Syntax is NameSyntax handleType &&
-                ReadSafeHandleRelease(project, handleType) is { } release)
+            if (ownedReturn && managedType is null && slot.Syntax is NameSyntax handleType)
             {
-                managedType = "SafeHandle";
+                CaptureInputs();
+                string? release = ReadSafeHandleRelease(project, handleType, out string? handleProblem);
+                managedType = release is null ? null : "SafeHandle";
+                layoutProblem ??= handleProblem;
                 Add("ownership.release", reference.Documentation!.ReleaseMethod, release);
             }
             else if (ownedReturn)
             {
-                Add("ownership.release", reference.Documentation!.ReleaseMethod,
-                    managedType is "intptr" or "void*" ? "raw handle" : null);
+                properties.Add(new Property("ownership.release", "incomplete", reference.Documentation!.ReleaseMethod, "raw handle"));
+                layoutProblem ??= "A raw handle does not say who releases it.";
             }
 
             int? byteCountIndex = expected == "u1*" && managedType == "u1[]"
                 ? ReadByteCountIndex(image.Reader, metadataParameters) : null;
-            bool structPointer = expected is SecurityAttributesPointer or OverlappedPointer;
-            bool typedPointer = structPointer && slot.Pointee is not null;
-            bool compatible = expected == managedType || byteCountIndex is not null || (ownedReturn && managedType == "SafeHandle") ||
-                (expected, managedType) is ("BOOL", "i4" or "bool") or ("HANDLE", "intptr" or "void*")
-                    or ("PWSTR", "string" or "char*") ||
-                structPointer && (typedPointer || managedType is "void*" or "intptr");
-            Add($"signature.{name}", expected, managedType, compatible);
+            bool typedPointer = expected is SecurityAttributesPointer or OverlappedPointer && slot.Pointee is not null;
+            bool ownedHandle = ownedReturn && managedType == "SafeHandle";
+            // What a bool takes up depends on how it is passed.
+            string? storage = managedType != "bool" ? managedType : slot.Marshalling switch
+            {
+                null or "Bool" => "BOOL",
+                "U1" or "I1" => "u1",
+                "VariantBool" => "u2",
+                _ => null,
+            };
+            string signature = typedPointer || ownedHandle ? "passed" : CompareStorage(expected, storage, PointerSize(project));
+            properties.Add(new Property($"signature.{name}", signature, expected, slot.Shown) { IsNamed = slot.Pointee is not null });
+            if (signature == "incomplete" && expected is not null && slot.Pointee is not null)
+                layoutProblem ??= $"HAIRS cannot tell what {slot.Shown} leads to, because other code defines the type.";
+
             bool output = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.Out));
             bool documentedInput = metadataParameters.Any(parameter => parameter.Attributes.HasFlag(ParameterAttributes.In));
-            bool rawPointer = managedType?.EndsWith('*') == true || structPointer && managedType == "intptr";
-            string? expectedMarshal = metadataParameters.Any(parameter => !parameter.GetMarshallingDescriptor().IsNil)
-                || (output && !rawPointer) ? null : expected switch
-            {
-                null => null,
-                "BOOL" when managedType == "bool" => "Bool",
-                "PWSTR" when managedType == "string" => documentedInput && !output ? "LPWStr" : null,
-                _ => "blittable",
-            };
-            if (byteCountIndex is { } index)
-            {
-                expectedMarshal = documentedInput && !output ? ByteArrayMarshalling("In", "U1", index) : null;
-            }
-            if (ownedReturn && managedType == "SafeHandle")
-                expectedMarshal = "SafeHandle";
-            Add($"marshalling.{name}", expectedMarshal,
-                ownedReturn && managedType == "SafeHandle" && !slot.HasAttributes ? "SafeHandle" : slot.Marshalling);
+            bool rawPointer = managedType?.EndsWith('*') == true || IsPointer(expected) && managedType is "intptr" or "uintptr";
+            string? marshalling = ownedHandle && !slot.HasAttributes ? "SafeHandle" : slot.Marshalling;
+            // Null if the metadata does not say how .NET has to pass such a type.
+            string? expectedMarshal = ownedHandle ? "SafeHandle"
+                : byteCountIndex is { } index ? documentedInput && !output && marshalling != DefaultArray ? ByteArrayMarshalling("In", "U1", index) : null
+                : metadataParameters.Any(parameter => !parameter.GetMarshallingDescriptor().IsNil) || output && !rawPointer ? null
+                : (expected, managedType) switch
+                {
+                    (null, _) => null,
+                    ("BOOL", "bool") => "Bool",
+                    ("PWSTR", "string") => documentedInput ? "LPWStr" : null,
+                    (_, "bool" or "string" or "u1[]") => null,
+                    _ => "blittable",
+                };
+            // .NET passes an array to the function unless told otherwise, and a signed byte is still a byte.
+            string? passed = byteCountIndex is null ? marshalling
+                : marshalling?.Replace("(implicit,", "(In,", StringComparison.Ordinal).Replace(" I1,", " U1,", StringComparison.Ordinal);
+            if (expectedMarshal is not null && passed != expectedMarshal &&
+                passed?.Replace("(In, Out,", "(In,", StringComparison.Ordinal) == expectedMarshal)
+                // Copying an input array back as well does no harm, but it may not be what was meant.
+                properties.Add(new Property($"marshalling.{name}", "incomplete", expectedMarshal, marshalling));
+            else
+                Add($"marshalling.{name}", expectedMarshal, marshalling, expectedMarshal == passed ||
+                    expectedMarshal == "blittable" && IsDefaultMarshalling(managedType, marshalling) ||
+                    (expectedMarshal, marshalling) is ("LPWStr", "LPTStr"));
             if (typedPointer)
             {
-                if (project is not null)
-                {
-                    FrameworkReferences framework = ReferencesFor(project.References.Build.TargetFramework);
-                    layoutInputs = CaptureLayoutInputs(project, framework.Pack);
-                }
-
-                var (nativeLayout, managedLayout) = CompareLayouts(image, expected![..^1], slot.Pointee!, project, out string? problem);
+                CaptureInputs();
+                string? problem = CompareLayouts(image, expected![..^1], slot.Pointee!, project, $"layout.{name}", out Property layout);
                 layoutProblem ??= problem;
-                Add($"layout.{name}", nativeLayout, managedLayout);
+                properties.Add(layout);
             }
+        }
+    }
+
+    /// <summary>One contradiction decides. Otherwise one property that could not be judged does.</summary>
+    internal static string Overall(IReadOnlyCollection<Property> properties) =>
+        properties.Any(property => property.Result == "failed") ? "failed"
+        : properties.Any(property => property.Result == "incomplete") ? "incomplete" : "passed";
+
+    /// <summary>
+    /// Whether a C# type can hold what the metadata has. A match needs the same bytes in the same place: an integer
+    /// may have the other sign, and an untyped pointer or a native integer can stand for any pointer. Two types
+    /// contradict each other only if their bytes cannot be the same. Everything else is for a person to judge.
+    /// </summary>
+    /// <param name="pointerSize">The size of a pointer in the selected build, or 0 if no build is selected.</param>
+    private static string CompareStorage(string? expected, string? actual, int pointerSize)
+    {
+        if (expected is null || actual is null)
+            return "incomplete";
+        if (Unsigned(expected) == Unsigned(actual) || (expected, actual) is ("BOOL", "i4" or "u4") or ("i4" or "u4", "BOOL"))
+            return "passed";
+
+        if (IsPointerSized(expected) && IsPointerSized(actual))
+        {
+            if (IsUntyped(actual) || expected == "void*" || (expected, actual) is ("PWSTR", "string"))
+                return "passed";
+            if (IsCallback(expected) && IsCallback(actual))
+                return "failed";
+            return (Pointee(expected), Pointee(actual)) switch
+            {
+                (null, _) or (_, null) => "incomplete",
+                // A pointer to bytes often stands for memory of any content.
+                ("u1", not "u1") or (not "u1", "u1") => "incomplete",
+                var (wanted, found) => CompareStorage(wanted, found, pointerSize),
+            };
+        }
+
+        // A long can hold a pointer wherever pointers have eight bytes, and an int only in a build for x86.
+        string other = IsPointerSized(expected) ? actual : expected;
+        return (IsPointerSized(expected) || IsPointerSized(actual)) &&
+            (Unsigned(other), pointerSize) is ("u4", 4) or ("u8", not 4) ? "incomplete" : "failed";
+    }
+
+    private static int PointerSize(LayoutProject? project) => project?.References.Build.Platform?.ToUpperInvariant() switch
+    {
+        "X86" => 4,
+        "X64" or "ARM64" => 8,
+        _ => 0,
+    };
+
+    private static bool IsPointer(string? native) =>
+        native is not null && (native == "PWSTR" || native.EndsWith('*') || IsCallback(native));
+
+    private static bool IsCallback(string type) => type.StartsWith("unmanaged[", StringComparison.Ordinal);
+
+    private static bool IsPointerSized(string type) => IsUntyped(type) || IsPointer(type) || type is "string" or "u1[]";
+
+    private static bool IsUntyped(string type) => type is "intptr" or "uintptr" or "void*" or "HANDLE";
+
+    // What a pointer leads to, if it is a number. A character is two bytes, as a string and behind a pointer.
+    private static string? Pointee(string type) => type switch
+    {
+        "PWSTR" or "char*" => "u2",
+        "u1[]" => "u1",
+        "void*" or UnknownPointer => null,
+        _ when type.EndsWith('*') && !type.Contains('.') => Unsigned(type[..^1]),
+        _ => null,
+    };
+
+    /// <summary>A code for storage, or several in a layout, as C# writes it: <c>u4*</c> is <c>uint*</c>.</summary>
+    internal static string InCSharp(string storage) => StorageCode.Replace(storage, match => match.Value switch
+    {
+        "i1" => "sbyte",
+        "u1" => "byte",
+        "i2" => "short",
+        "u2" => "ushort",
+        "i4" => "int",
+        "u4" => "uint",
+        "i8" => "long",
+        "u8" => "ulong",
+        "r4" => "float",
+        "r8" => "double",
+        "intptr" => "nint",
+        _ => "nuint",
+    });
+
+    private static readonly Regex StorageCode = new(@"\b(?:[iu][1248]|r[48]|u?intptr)\b", RegexOptions.CultureInvariant);
+
+    // Also inside the signature of a callback.
+    private static string Unsigned(string type) => SignedInteger.Replace(type, match => match.Value == "intptr" ? "uintptr" : "u" + match.Value[1..]);
+
+    private static readonly Regex SignedInteger = new(@"\b(?:i[1248]|intptr)\b", RegexOptions.CultureInvariant);
+
+    // Windows adds the extension to a name that has none.
+    private static bool IsLibrary(string expected, string actual) =>
+        string.Equals(expected, actual.Contains('.') ? actual : actual + ".dll", StringComparison.OrdinalIgnoreCase);
+
+    // Stating what .NET does anyway changes nothing.
+    private static bool IsDefaultMarshalling(string? type, string? marshalling) => (type, marshalling) is
+        ("i1" or "u1", "I1" or "U1") or ("i2" or "u2", "I2" or "U2") or ("i4" or "u4", "I4" or "U4") or ("i8" or "u8", "I8" or "U8") or
+        ("intptr" or "uintptr", "SysInt" or "SysUInt") or ("r4", "R4") or ("r8", "R8");
+
+    /// <summary>Why the files that an entry pins are no longer the approved ones, one reason for each.</summary>
+    internal IEnumerable<string> ChangedSnapshots(Reference reference)
+    {
+        foreach (var (file, version, fingerprint) in new[]
+        {
+            (reference.Metadata?.File, reference.Metadata?.Version, reference.Metadata?.Fingerprint),
+            (reference.Documentation?.File, reference.Documentation?.Version, reference.Documentation?.Fingerprint),
+        })
+        {
+            string? problem = null;
+            try
+            {
+                ReadSnapshot(file, version, fingerprint);
+            }
+            catch (ChangedSnapshotException exception)
+            {
+                problem = exception.Message;
+            }
+            catch (ArgumentException)
+            {
+                // The entry itself is incomplete, and its result says so.
+            }
+
+            if (problem is not null)
+                yield return problem;
         }
     }
 
@@ -193,16 +357,31 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
 
         if (!snapshots.TryGetValue(path, out var snapshot))
         {
-            byte[] bytes = File.ReadAllBytes(DeterministicVerification.LocalSnapshot(root, path));
-            snapshot = (bytes, DeterministicVerification.Fingerprint(bytes));
+            byte[] bytes;
+            try
+            {
+                bytes = File.ReadAllBytes(DeterministicVerification.LocalSnapshot(root, path));
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw new ChangedSnapshotException($"The pinned file '{path}' does not exist.");
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                throw new ChangedSnapshotException($"The pinned file '{path}' cannot be read. {exception.Message}");
+            }
+
+            snapshot = (bytes, DeterministicVerification.Pins(bytes));
             snapshots.Add(path, snapshot);
         }
 
-        if (!string.Equals(expected, snapshot.Fingerprint, StringComparison.Ordinal))
-            throw new ArgumentException($"Snapshot '{path}' differs from its pin (observed {snapshot.Fingerprint}).");
+        if (!snapshot.Pins.Contains(expected))
+            throw new ChangedSnapshotException($"The pinned file '{path}' differs from its pin. Its fingerprint is {snapshot.Pins[0]}, and the pin is {expected}.");
 
         return snapshot.Bytes;
     }
+
+    private sealed class ChangedSnapshotException(string message) : IOException(message);
 
     public void Dispose()
     {
@@ -453,33 +632,49 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         _ => null,
     };
 
+    // A pointer to a type that other code defines. Its name says nothing, even if it looks like one of the codes here.
+    private const string UnknownPointer = "?*";
+    private const string DefaultArray = "default array";
+
+    /// <param name="Type">A code for the storage, such as u4, intptr or u4*. Null if HAIRS does not know the type.</param>
+    /// <param name="Pointee">What a pointer leads to, if other code defines it.</param>
     private sealed record Slot(string? Type, string? Marshalling, TypeSyntax? Pointee = null,
-        TypeSyntax? Syntax = null, bool HasAttributes = false);
-    private sealed record ManagedImport(string Library, string EntryPoint, string Convention,
+        TypeSyntax? Syntax = null, bool HasAttributes = false)
+    {
+        internal string? Shown => Pointee is null ? Type : DeclarationFacts.Join(Pointee) + "*";
+    }
+
+    private sealed record ManagedImport(string Library, string EntryPoint, bool ExactSpelling, string Convention,
         bool SetLastError, Slot Return, Slot[] Parameters);
 
-    private static ManagedImport? ReadImport(MethodDeclarationSyntax? method)
+    private static ManagedImport? ReadImport(MethodDeclarationSyntax method, out string? problem)
     {
-        if (method is not { Body: null, ExpressionBody: null, TypeParameterList: null } ||
-            !method.Modifiers.Any(SyntaxKind.StaticKeyword) || !method.Modifiers.Any(SyntaxKind.ExternKeyword))
-            return null;
-
-        var imports = method.AttributeLists.Where(list => list.Target is null)
+        var attributes = method.AttributeLists.Where(list => list.Target is null)
             .SelectMany(list => list.Attributes).ToArray();
-        if (imports is not [var attribute] || !AttributeName(attribute, "DllImport") ||
-            attribute.ArgumentList?.Arguments is not { Count: > 0 } arguments ||
+        if (attributes.Any(candidate => DeclarationFacts.AttributeName(candidate) == "LibraryImport"))
+            return Unsupported("LibraryImport cannot be compared yet.", out problem);
+        if (method is not { Body: null, ExpressionBody: null, TypeParameterList: null } ||
+            !method.Modifiers.Any(SyntaxKind.StaticKeyword) || !method.Modifiers.Any(SyntaxKind.ExternKeyword) ||
+            attributes.FirstOrDefault(candidate => DeclarationFacts.AttributeName(candidate) == "DllImport") is not { } attribute)
+            return Unsupported("Only a static extern method with a DllImport attribute can be compared.", out problem);
+        if (!AttributeName(attribute, "DllImport"))
+            return Unsupported($"DllImport has to be written as {Interop}DllImport.", out problem);
+        if (attributes.FirstOrDefault(candidate => candidate != attribute) is { } other)
+            return Unsupported($"The attribute {DeclarationFacts.Quote(other.Name)} cannot be compared yet.", out problem);
+        if (attribute.ArgumentList?.Arguments is not { Count: > 0 } arguments ||
             arguments[0] is not { NameEquals: null, NameColon: null } ||
             arguments[0].Expression is not LiteralExpressionSyntax library || !library.IsKind(SyntaxKind.StringLiteralExpression))
-            return null;
+            return Unsupported("The library name has to be a string literal.", out problem);
 
         string entryPoint = method.Identifier.ValueText;
         string convention = "StdCall";
         bool lastError = false;
+        bool exactSpelling = false;
         var options = new HashSet<string>(StringComparer.Ordinal);
         foreach (AttributeArgumentSyntax argument in arguments.Skip(1))
         {
             if (argument.NameEquals?.Name.Identifier.ValueText is not { } name || !options.Add(name))
-                return null;
+                return Unsupported("The arguments of DllImport cannot be read.", out problem);
 
             switch (name, argument.Expression)
             {
@@ -496,27 +691,37 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
                     lastError = value.IsKind(SyntaxKind.TrueLiteralExpression);
                     break;
                 case ("ExactSpelling", var value) when IsBoolean(value):
-                case ("PreserveSig", var value2) when value2.IsKind(SyntaxKind.TrueLiteralExpression):
+                    exactSpelling = value.IsKind(SyntaxKind.TrueLiteralExpression);
+                    break;
+                case ("PreserveSig", var value) when value.IsKind(SyntaxKind.TrueLiteralExpression):
                     break;
                 default:
-                    return null;
+                    return Unsupported($"The DllImport argument {DeclarationFacts.Quote(argument)} cannot be compared yet.", out problem);
             }
         }
 
         var returns = method.AttributeLists.Where(list => list.Target?.Identifier.ValueText == "return");
-        if (method.AttributeLists.Any(list => list.Target is not null && list.Target.Identifier.ValueText != "return"))
-            return null;
+        if (method.AttributeLists.FirstOrDefault(list => list.Target is not null && list.Target.Identifier.ValueText != "return") is { } target)
+            return Unsupported($"The attribute {DeclarationFacts.Quote(target)} cannot be compared yet.", out problem);
 
-        return new ManagedImport(library.Token.ValueText, entryPoint, convention, lastError,
+        problem = null;
+        return new ManagedImport(library.Token.ValueText, entryPoint, exactSpelling, convention, lastError,
             ReadSlot(method.ReturnType, returns),
             method.ParameterList.Parameters.Select(parameter =>
                 parameter.Modifiers.Count == 0 && parameter.Default is null
                     ? ReadSlot(parameter.Type, parameter.AttributeLists)
                     : new Slot(null, null)).ToArray());
+
+        static ManagedImport? Unsupported(string reason, out string? problem)
+        {
+            problem = reason;
+            return null;
+        }
     }
 
     private static Slot ReadSlot(TypeSyntax? type, IEnumerable<AttributeListSyntax> lists)
     {
+        type = type is null ? null : DeclarationFacts.WithoutAnnotation(type);
         string? scalar = type switch
         {
             FunctionPointerTypeSyntax callback => ReadManagedCallback(callback),
@@ -531,13 +736,14 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         TypeSyntax? pointee = null;
         if (scalar is null && type is PointerTypeSyntax { ElementType: NameSyntax named })
         {
-            scalar = named.WithoutTrivia().ToString() + "*";
+            scalar = UnknownPointer;
             pointee = named;
         }
 
         string? marshalling = attributes switch
         {
-            [] when scalar is not null and not ("bool" or "string") => "blittable",
+            // What .NET does without an attribute. A CharSet would change it for text, and is not supported here.
+            [] when scalar is not null => scalar switch { "bool" => "Bool", "string" => "LPStr", _ => "blittable" },
             [var attribute] when AttributeName(attribute, "MarshalAs") &&
                 attribute.ArgumentList?.Arguments is [{ NameEquals: null, NameColon: null } argument] =>
                 EnumMember(argument.Expression, "UnmanagedType"),
@@ -551,20 +757,20 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
     private static string? Scalar(TypeSyntax? type) => type?.WithoutTrivia().ToString() switch
     {
         "void" => "void",
-        "bool" => "bool",
-        "string" => "string",
-        "sbyte" => "i1",
-        "byte" => "u1",
-        "short" => "i2",
-        "ushort" => "u2",
-        "int" => "i4",
-        "uint" => "u4",
-        "long" => "i8",
-        "ulong" => "u8",
+        "bool" or "global::System.Boolean" => "bool",
+        "string" or "global::System.String" => "string",
+        "sbyte" or "global::System.SByte" => "i1",
+        "byte" or "global::System.Byte" => "u1",
+        "short" or "global::System.Int16" => "i2",
+        "ushort" or "global::System.UInt16" => "u2",
+        "int" or "global::System.Int32" => "i4",
+        "uint" or "global::System.UInt32" => "u4",
+        "long" or "global::System.Int64" => "i8",
+        "ulong" or "global::System.UInt64" => "u8",
         "nint" or "global::System.IntPtr" => "intptr",
         "nuint" or "global::System.UIntPtr" => "uintptr",
-        "float" => "r4",
-        "double" => "r8",
+        "float" or "global::System.Single" => "r4",
+        "double" or "global::System.Double" => "r8",
         _ => null,
     };
 

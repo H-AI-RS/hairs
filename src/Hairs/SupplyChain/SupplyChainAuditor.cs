@@ -168,14 +168,33 @@ public static class SupplyChainAuditor
         var audited = new List<SupplyChainAsset>();
         var paths = candidatePaths ?? await DiscoverAssetsAsync(storage, audited, cancellationToken).ConfigureAwait(false);
 
-        foreach (string path in paths)
+        // What a verification policy relies on has no telling name, so follow the configuration to it.
+        var inputs = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string configuration in paths.Where(VerificationInputs.IsConfiguration))
+        {
+            foreach ((string input, string description) in await VerificationInputs.FindAsync(storage, configuration, cancellationToken).ConfigureAwait(false))
+                inputs.TryAdd(input, description);
+        }
+
+        foreach (string path in paths.Concat(inputs.Keys.Except(paths, StringComparer.Ordinal)))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            bool isInput = inputs.TryGetValue(path, out string? inputDescription);
             if (!TryClassify(path, out SupplyChainAssetType type, out string desc))
-                continue;
+            {
+                if (!isInput)
+                    continue;
+
+                (type, desc) = (SupplyChainAssetType.Configuration, inputDescription!);
+            }
 
             StorageResult<byte[]> read = await storage.ReadBytesAsync(path, cancellationToken).ConfigureAwait(false);
+
+            // There is nothing to review in an input that does not exist. The assurance check reports it.
+            if (isInput && read.Failure?.Kind == StorageFailureKind.NotFound)
+                continue;
+
             string? currentHash = null;
             StorageFailure? readFailure = null;
             if (read.Succeeded && read.Value is not null)

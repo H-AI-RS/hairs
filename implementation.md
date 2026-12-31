@@ -83,6 +83,7 @@ Audits repository assets critical to software supply chain security and release 
 | `SupplyChainAsset` | [SupplyChainAsset.cs](src/Hairs/SupplyChain/SupplyChainAsset.cs) | Immutable record representing a supply chain asset and its review freshness. |
 | `SupplyChainAuditReport` | [SupplyChainAuditReport.cs](src/Hairs/SupplyChain/SupplyChainAuditReport.cs) | Audit results with totals, compliance checks, and Markdown/JSON reporting. |
 | `SupplyChainAuditor` | [SupplyChainAuditor.cs](src/Hairs/SupplyChain/SupplyChainAuditor.cs) | Discovers and audits workflows, build scripts, CPM manifests, and configs. |
+| `VerificationInputs` | [VerificationInputs.cs](src/Hairs/SupplyChain/VerificationInputs.cs) | Follows a configuration to its verification policy, reference catalogs, and pinned files. |
 
 ### 4. Declaration Code Assurance Engine (`Hairs.Assurance`)
 
@@ -102,6 +103,7 @@ In-source annotation parsing, state machines, rubric rules, and artifact generat
 | Component Report | [AssuranceComponentReport.cs](src/Hairs/Assurance/AssuranceComponentReport.cs) | Renders `CODE-ASSURANCE.md`. |
 | Human Review Record | [AssuranceHumanReviewRecord.cs](src/Hairs/Assurance/AssuranceHumanReviewRecord.cs) | Renders `HUMAN_REVIEW.md`. |
 | Manifest | [AssuranceManifest.cs](src/Hairs/Assurance/AssuranceManifest.cs) | Renders `hairs.manifest.json` and compares it with the tree (J7). |
+| Excluded Files | [AssuranceManifestExclusions.cs](src/Hairs/Assurance/AssuranceManifestExclusions.cs) | The part of the manifest that records the content of excluded files. |
 | Report Context | [AssuranceReportContext.cs](src/Hairs/Assurance/AssuranceReportContext.cs) | Component facts and command names shared by the renderers. |
 | Review Claims | [AssuranceReviewClaims.cs](src/Hairs/Assurance/AssuranceReviewClaims.cs) | Finds generated text that claims a review nobody made (J9). |
 | Consistency Checks (J1–J7, J9–J11) | [AssuranceChecks.cs](src/Hairs/Assurance/AssuranceChecks.cs) | Rule validator verifying annotations, headers, manifests, and release gates. |
@@ -146,14 +148,16 @@ The command-line interface packed as `hairs`.
 
 ### 7. Deterministic and P/Invoke Verification (`Hairs.Cli.Assurance`)
 
-Runs inside `assurance check` when `hairs.config.json` names a `verificationPolicy`. It works from local files and never runs the component's build. See the [verification workflow](workflow.md#deterministic-verification).
+Runs inside `assurance check`, `assurance status` and the review wizard when `hairs.config.json` names a `verificationPolicy`. It works from local files and never runs the component's build. See the [verification workflow](workflow.md#deterministic-verification).
 
 | Concern | Source | Purpose |
 |---|---|---|
-| Policy & Evidence | [DeterministicVerification.cs](src/Hairs.Cli/Assurance/DeterministicVerification.cs) | Checks the approved fingerprints, compares constants and native declarations, and decides which evidence counts for J11. |
+| Policy & Evidence | [DeterministicVerification.cs](src/Hairs.Cli/Assurance/DeterministicVerification.cs) | Checks the approved fingerprints, compares each catalog entry, reports J12, and decides which evidence counts for J11. |
+| Constants & Native Declarations | [DeclarationFacts.cs](src/Hairs.Cli/Assurance/DeclarationFacts.cs) | Reads what a C# declaration means, and tells a contradiction from a difference that cannot be judged. |
+| Output | [AssuranceVerificationOutput.cs](src/Hairs.Cli/Assurance/AssuranceVerificationOutput.cs) | Shows the results in `check`, `status` and the wizard. |
 | Import Check | [Win32PInvoke.cs](src/Hairs.Cli/Assurance/Win32PInvoke.cs) | Compares a `DllImport` with the pinned Windows metadata: library, entry point, calling convention, signature, and marshalling. |
 | Callbacks, Buffers, Handles | [Win32PInvoke.Interop.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Interop.cs) | Function pointers, byte arrays, and `SafeHandle` release methods. |
-| Struct Layout | [Win32PInvoke.Layout.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Layout.cs) | Compiles the covered sources in memory and compares field offsets, packing, and sizes. |
+| Struct Layout | [Win32PInvoke.Layout.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Layout.cs) | Compiles the covered sources in memory and compares sizes, alignment, and the bytes that each field covers. |
 | Reference Assemblies | [Win32PInvoke.Framework.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Framework.cs) | Finds the reference pack for the selected target framework. |
 | Project Evaluation | [Win32PInvoke.Symbols.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Symbols.cs), [Win32PInvoke.Imports.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Imports.cs), [Win32PInvoke.CompileItems.cs](src/Hairs.Cli/Assurance/Win32PInvoke.CompileItems.cs), [Win32PInvoke.ProjectReferences.cs](src/Hairs.Cli/Assurance/Win32PInvoke.ProjectReferences.cs), [Win32PInvoke.Conditions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Conditions.cs) | Evaluates MSBuild properties, imports, items, references, and conditions without running MSBuild. |
 | Expressions | [Win32PInvoke.PropertyFunctions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.PropertyFunctions.cs), [Win32PInvoke.StringFunctions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.StringFunctions.cs) | MSBuild property functions and string functions. |
@@ -162,12 +166,12 @@ Runs inside `assurance check` when `hairs.config.json` names a `verificationPoli
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 270 test methods, which expand to 654 test cases. 15 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
+The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 326 test methods, which expand to 1,004 test cases. 16 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.
 - `ReviewCoverageTests`: Coverage arithmetic and bucket calculations.
-- `SupplyChainTests`: Asset classification, audit reports, staleness detection, and Markdown/JSON serialization.
+- `SupplyChainTests`: Asset classification, the inputs of a verification policy, audit reports, staleness detection, and Markdown/JSON serialization.
 - `NoteAnchoringTests`: Relocation of notes across multiline code modifications.
 - `AssuranceScannerTests`: Roslyn AST unit extraction and fingerprint reproducibility.
 - `AssuranceFileScannerTests`: Line-level mapping of trivia and declarations.
@@ -181,9 +185,9 @@ The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 2
 - `AssuranceInsertTests`: Idempotent insertion of assessments and CRLF/BOM preservation.
 - `AssurancePruneCommandTests`: Safe pruning of obsolete rubric entries.
 - `AssuranceDiscoveryTests`: Project evaluation, linked file exclusions, and file discovery.
-- `AssuranceGenerateCommandTests`: CLI-level testing of `generate`, `check`, `status`, and GitHub actions formatting.
+- `AssuranceGenerateCommandTests`: CLI-level testing of `generate`, `check`, `status`, the record of excluded files, and GitHub actions formatting.
 - `AssuranceWizardTests`: Preview, preparation and retry, scripted review, invalidated approvals, and finalization.
-- `DeterministicVerificationTests`: Which evidence counts for a release, and which falls back to human review.
+- `DeterministicVerificationTests`: What counts for a release, what fails the check (J12), what needs a person, and how check, status and the wizard show it.
 - `Win32PInvokeTests`: Signatures, marshalling, struct layouts, project evaluation, and the pinned Windows metadata.
 - `Win32ProjectEvaluationTests`: Comparison of project evaluation with the installed SDK by running `dotnet msbuild`.
 

@@ -3,15 +3,15 @@
 //
 // HAIRS Code Assurance
 // --------------------
-// Relevant units:   20
-// Annotated:        20/20
+// Relevant units:   21
+// Annotated:        20/21
 // Exempt:           4
-// Human-reviewed:   0/20
+// Human-reviewed:   0/21
 // IP risk:          Low
 // Security risk:    High
 // Criteria:         17/14
 // Resource impact:  6/10 max
-// Unverified:       20
+// Unverified:       21
 //
 // GENERATED - DO NOT EDIT MANUALLY
 
@@ -163,6 +163,7 @@ public static class AssuranceGenerator
             SeparateRecords = corpus.SeparateRecords,
             NamedValuesWatched = config.NamedValues == AssuranceNamedValues.Watched,
             CriteriaBelowHighRefused = config.CriteriaBelowHigh == AssuranceCriteriaBelowHigh.Refused,
+            HasVerificationPolicy = config.VerificationPolicy is not null,
         };
 
         var problems = new List<AssuranceViolation>();
@@ -182,11 +183,13 @@ public static class AssuranceGenerator
         artefacts.Add(Artefact(corpus, config.Artefacts.Report, AssuranceArtefactKind.Report,
             AssuranceComponentReport.Render(context, after)));
 
+        IReadOnlyList<AssuranceManifestExclusion> excluded = AssuranceManifestExclusions.Of(corpus.Excluded);
         artefacts.Add(Artefact(corpus, config.Artefacts.Manifest, AssuranceArtefactKind.Manifest,
             AssuranceManifest.Render(
-                config.ManifestComment ?? AssuranceManifest.Comment(generate, check, corpus.Assemblies.Count),
+                config.ManifestComment ?? AssuranceManifest.Comment(generate, check, corpus.Assemblies.Count, excluded.Count > 0),
                 files.Select(static file => new AssuranceManifestFile(file.Source.RelativePath, file.FileFingerprint)),
-                after)));
+                after,
+                excluded)));
 
         artefacts.Add(Artefact(corpus, config.Artefacts.HumanReview, AssuranceArtefactKind.HumanReview,
             AssuranceHumanReviewRecord.Render(context, after)));
