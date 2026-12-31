@@ -86,6 +86,7 @@ public sealed class Win32ConstantTests
                 public enum PROC_THREAD_ATTRIBUTE_NUM : uint { ProcThreadAttributeHandleList = 2 }
                 [Guid(11, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IImagingFactory { }
                 public enum WIN32_ERROR : uint { ERROR_BUSY = 170 }
+                public enum CODE { CODE_NO_ERROR, CODE_BUSY }
                 public enum REGISTER_SET { X64RegisterRax, X64RegisterRbx, X64RegisterCs, X64RegisterSysenterCs, X64RegisterTsc, RegisterReferenceTsc }
                 public enum SHARED_NAME { One, Both }
                 namespace Other { public enum SHARED_NAME { Two, Both } }

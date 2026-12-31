@@ -66,6 +66,8 @@ public sealed class CatalogDraftTests
     [InlineData("public enum EDataFlow { Render = 7, Capture = 7 }", "EDataFlow {Capture=eCapture, Render=eRender}")]
     [InlineData("public enum RegisterSet { Rax, Rbx, Cs, Tsc }", "REGISTER_SET {Cs=X64RegisterCs, Rax=X64RegisterRax, Rbx=X64RegisterRbx, Tsc=X64RegisterTsc}")]
     [InlineData("public enum RegisterSet { Cs }", "REGISTER_SET")]
+    // CODE_NO_ERROR ends with the name, but says the opposite.
+    [InlineData("public enum Code { Error, Busy }", "CODE")]
     // The name of an enum can be the same by accident. Its members tell.
     [InlineData("public enum ToggleState { Red, Green }", null)]
     [InlineData("public enum ResultCode { Error }", null)]
