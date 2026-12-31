@@ -27,15 +27,20 @@ public sealed class CatalogDraftTests
     [InlineData("public const uint CLOSE = 16;", null)]
     [InlineData("public static class WM { public const uint CLOSE = 16; }", "Apis.WM_CLOSE")]
     // A number is no text.
-    [InlineData("public const string WM_CLOSE = \"16\";", null)]
-    [InlineData("public const int WC_BUTTONW = 1;", null)]
-    [InlineData("public const string WC_BUTTONW = null;", null)]
+    [InlineData("public const string WM_CLOSE = \"16\";", "!Windows.Win32.UI.Apis.WM_CLOSE has another kind of value.")]
+    [InlineData("public const int WC_BUTTONW = 1;", "!Windows.Win32.UI.Apis.WC_BUTTONW has another kind of value.")]
+    [InlineData("public const string WC_BUTTONW = null;", "!Windows.Win32.UI.Apis.WC_BUTTONW has another kind of value.")]
+    [InlineData("public const int MFMediaType_Audio = 1;", "!Windows.Win32.UI.Apis.MFMediaType_Audio has another kind of value.")]
+    [InlineData("public const string STR_ID = \"no ID\";", "Apis.STR_ID")]
     [InlineData("public static readonly nint HWND_TOPMOST = -1;", "Apis.HWND_TOPMOST")]
     // The type decides between places with the same value, because only the same type can count.
     [InlineData("public const uint ERROR_BUSY = 170;", "WIN32_ERROR.ERROR_BUSY")]
     [InlineData("public const int ERROR_BUSY = 170;", "Apis.ERROR_BUSY")]
     [InlineData("public const long ERROR_BUSY = 0;", "Apis.ERROR_BUSY")]
-    // The exact name decides between two spellings, whatever the value is.
+    // A name with an underscore is copied from Windows. Without one, it can be the usual spelling of another in C#.
+    [InlineData("public const uint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 2;", "Apis.PROC_THREAD_ATTRIBUTE_HANDLE_LIST")]
+    [InlineData("public const uint ProcThreadAttributeHandleList = 2;", "?Apis.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_NUM.ProcThreadAttributeHandleList")]
+    // Within a type, the exact name decides between two spellings, whatever the value is.
     [InlineData("public const int WAVE_FORMAT_G726_ADPCM = 320;", "WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
     [InlineData("public const int WAVE_FORMAT_G726ADPCM = 100;", "WAVE_FORMAT.WAVE_FORMAT_G726ADPCM")]
     [InlineData("public const int WaveFormatG726Adpcm = 100;", "?WAVE_FORMAT.WAVE_FORMAT_G726ADPCM, WAVE_FORMAT.WAVE_FORMAT_G726_ADPCM")]
@@ -84,11 +89,11 @@ public sealed class CatalogDraftTests
         var result = Draft(project, "using System;\n" + Constants(string.Join($";\n    {Pending}\n    ", declaration.Split("; "))), "--dry-run");
         Assert.Equal((0, ""), (result.Exit, result.Error));
 
-        // With a leading question mark, a person has to choose. With an exclamation mark, HAIRS cannot read the declaration.
+        // With a leading question mark, a person has to choose. With an exclamation mark, an entry would not make sense.
         string name = MemberOf(declaration), first = $"Probe.Constants.{name}";
         Assert.Equal(place is null, Section(result.Output, "No entry, because Windows does not have the name:").Any(line => line.EndsWith(": " + first, StringComparison.Ordinal)));
         Assert.Equal(place?.StartsWith('?') == true ? [Full(place[1..])] : [], Section(result.Output, "No entry, because Windows has the name for different values.").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
-        Assert.Equal(place?.StartsWith('!') == true ? [place[1..]] : [], Section(result.Output, "No entry, because HAIRS cannot read the declaration").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
+        Assert.Equal(place?.StartsWith('!') == true ? [place[1..]] : [], Section(result.Output, "No entry, although Windows has the name:").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
 
         result = Draft(project, null);
         JsonNode? entry = File.Exists(project.PathOf("references/windows.json"))

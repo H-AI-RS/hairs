@@ -18,7 +18,8 @@ internal sealed partial class Win32PInvoke
     /// <summary>Where the metadata has the name of a declaration.</summary>
     /// <param name="Reference">The place, as an entry names it. Null if there is none, or if a person has to choose.</param>
     /// <param name="Choices">The places with different values between which a person has to choose.</param>
-    internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices);
+    /// <param name="OtherKind">A place that has the name for another kind of value, such as a number instead of text.</param>
+    internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices, string? OtherKind = null);
 
     private static readonly NamedPlace Nowhere = new(null, []);
 
@@ -46,11 +47,17 @@ internal sealed partial class Win32PInvoke
                 break;
         }
 
-        // The exact name decides, and then the only value that Windows has for it.
-        if (places.Any(place => place.Member == value.Name))
-            places = [.. places.Where(place => place.Member == value.Name)];
+        // The exact name decides within a type. It decides everywhere if it has an underscore, because then it is copied from
+        // Windows. Without one, ErrorResourceNotFound can be C# for ERROR_RESOURCE_NOT_FOUND, although an enum has the same.
+        string[] exact = [.. places.Where(place => place.Member == value.Name).Select(place => place.Type)];
+        if (exact.Length != 0)
+            places = [.. places.Where(place => place.Member == value.Name || !value.Name.Contains('_') && !exact.Contains(place.Type))];
         if (places.Length == 0)
-            return Nowhere;
+        {
+            return image.ConstantsByName[Plain(value.Name)].Select(place => $"{place.Type}.{image.Reader.GetString(place.Field.Name)}")
+                .Order(StringComparer.Ordinal).FirstOrDefault() is { } other ? new(null, [], other) : Nowhere;
+        }
+
         if (places.Any(place => CompareValues(places[0].Value, place.Value) != "passed"))
             return new(null, [.. places.Select(place => place.Name).Distinct().Order(StringComparer.Ordinal)]);
 
@@ -90,8 +97,9 @@ internal sealed partial class Win32PInvoke
         {
             string member = reader.GetString(field.Name);
             // A number is no text, and neither is an ID. More than that, the search does not know about the value.
-            if (ReadValue(reader, field) is { } native && value.Value is not null && IsId(native) == isId &&
-                (isId ? CanMeanTheSame(forInterface, IsForInterface(member)) : native is string == value.Value is string))
+            if (ReadValue(reader, field) is { } native && value.Value is not null &&
+                (isId && IsId(native) ? CanMeanTheSame(forInterface, IsForInterface(member))
+                    : native is string == value.Value is string && native is Guid == value.Value is Guid))
                 yield return new(type, member, native is string text && Guid.TryParse(text, out Guid id) ? id : native, DeclaredType(image, field));
         }
 

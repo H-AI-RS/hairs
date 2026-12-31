@@ -578,6 +578,8 @@ The output starts with what needs a decision:
   enum in `members`.
 - **Names that Windows has for different values.** Add an entry for the one that is
   meant.
+- **Declarations without an entry, although Windows has the name.** HAIRS cannot
+  read the declaration, or Windows has the name for another kind of value.
 - **Names that Windows does not have.** The declaration can still mean a Windows
   constant with another name. Then add an entry by hand.
 

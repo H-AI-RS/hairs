@@ -28,11 +28,11 @@ internal sealed partial class DeterministicVerification
     /// <param name="Added">How many are new.</param>
     /// <param name="Comparison">What the new entries would give.</param>
     /// <param name="Choices">The declarations whose name has different values in Windows, with the places of those.</param>
-    /// <param name="Unreadable">The declarations that HAIRS cannot read, although Windows has their name, and why.</param>
+    /// <param name="Unfit">The declarations whose name Windows has, although an entry would not make sense, and why.</param>
     /// <param name="Unknown">The declarations whose name Windows does not have.</param>
     internal sealed record Draft(byte[] Content, int Kept, int Added, DeterministicVerification Comparison,
         IReadOnlyList<(Unreferenced Declaration, string Places)> Choices,
-        IReadOnlyList<(Unreferenced Declaration, string Problem)> Unreadable, IReadOnlyList<Unreferenced> Unknown);
+        IReadOnlyList<(Unreferenced Declaration, string Reason)> Unfit, IReadOnlyList<Unreferenced> Unknown);
 
     /// <param name="path">The catalog, relative to the root. It is extended if it exists.</param>
     /// <param name="metadata">The file and the version of the metadata. Only a new catalog needs them.</param>
@@ -52,7 +52,7 @@ internal sealed partial class DeterministicVerification
 
             var added = new List<Entry>();
             var choices = new List<(Unreferenced, string)>();
-            var unreadable = new List<(Unreferenced, string)>();
+            var unfit = new List<(Unreferenced, string)>();
             var unknown = new List<Unreferenced>();
             using var win32 = new Win32PInvoke(root);
             foreach (var (file, declaration, unit, kind) in NamedDeclarations(plan, symbols))
@@ -75,9 +75,13 @@ internal sealed partial class DeterministicVerification
                     choices.Add((found, string.Join(", ", place.Choices.Take(few)) +
                         (place.Choices.Count > few ? FormattableString.Invariant($" and {place.Choices.Count - few} more") : "")));
                 }
-                else if (value.Problem is { } unreadableBecause && win32.HasName(source, NamesIn(declaration)))
+                else if (value.Problem is { } reason && win32.HasName(source, NamesIn(declaration)))
                 {
-                    unreadable.Add((found, unreadableBecause));
+                    unfit.Add((found, reason));
+                }
+                else if (place.OtherKind is { } other)
+                {
+                    unfit.Add((found, $"{other} has another kind of value."));
                 }
                 else
                 {
@@ -93,7 +97,7 @@ internal sealed partial class DeterministicVerification
 
             var comparison = new DeterministicVerification(path);
             comparison.Compare(root, plan, sources, [(path, result with { Entries = [.. added] })], build, win32);
-            return new(content, kept, added.Count, comparison, choices, unreadable, unknown);
+            return new(content, kept, added.Count, comparison, choices, unfit, unknown);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException or BadImageFormatException)
         {
