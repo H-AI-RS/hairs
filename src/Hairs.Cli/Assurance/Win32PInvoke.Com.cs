@@ -235,13 +235,16 @@ internal sealed partial class Win32PInvoke
 
             var signature = new List<Property>();
             CompareSignature(image, property, native.Table[slot], method, managed.Marshalling, pointerSize, signature);
+            bool fits = signature.All(found => found.Result != "failed" && !found.Name.EndsWith(".parameterCount", StringComparison.Ordinal));
             properties.Add(new(property, "incomplete", expected, method.Name, name != method.Name ? $"The entry names {name}, but Windows has no such method."
-                : Overall(signature) == "failed" ? $"Windows does not know this name, and {expected} has another signature. A method that only fills the slot is fine, as long as nobody calls it."
+                : !fits ? $"Windows does not know this name, and {expected} has another signature. {OnlyFillsSlot}"
                 : $"Windows does not know this name. If {expected} is meant, name it in members."));
         }
 
         string NameOf(IMethodSymbol method) => reference.Members?.GetValueOrDefault(method.Name) ?? method.Name;
     }
+
+    private const string OnlyFillsSlot = "A method that only fills the slot is fine, as long as nobody calls it.";
 
     // GetCount and get_Count have the same words, and C# has a set for a put.
     private static bool IsSameMethod(string native, string managed)
@@ -284,7 +287,10 @@ internal sealed partial class Win32PInvoke
         Add(name + ".return", result, returned, CompareResult(image, result, returned, pointerSize, marshalling.IsBuiltIn));
         if (wanted.Count != parameters.Count)
         {
-            properties.Add(new(name + ".parameterCount", "failed", wanted.Count.ToString(CultureInfo.InvariantCulture), parameters.Count.ToString(CultureInfo.InvariantCulture)));
+            // Many interfaces leave out the parameters of a method that they do not use.
+            bool isUnused = parameters.Count == 0 && managed.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Int32;
+            properties.Add(new(name + ".parameterCount", isUnused ? "incomplete" : "failed", wanted.Count.ToString(CultureInfo.InvariantCulture),
+                parameters.Count.ToString(CultureInfo.InvariantCulture), isUnused ? OnlyFillsSlot : null));
             return;
         }
 

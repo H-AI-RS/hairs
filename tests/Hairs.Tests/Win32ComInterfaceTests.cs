@@ -181,7 +181,10 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M()", "[PreserveSig] [return: MarshalAs(UnmanagedType.Bool)] bool M()", "incomplete", "return", "HRESULT", "BOOL", "Windows has HRESULT here, and a bool says only whether it is zero.")]
     [InlineData("HRESULT M([Out] uint* a)", "uint M()", "passed")]
     [InlineData("HRESULT M([Out] uint* a)", "ulong M()", "failed", "parameter[0]", "uint*", "ulong*")]
-    [InlineData("HRESULT M([Out] uint* a)", "void M()", "failed", "parameterCount", "1", "0")]
+    // Many interfaces leave out the parameters of a method that they do not use.
+    [InlineData("HRESULT M([Out] uint* a)", "void M()", "incomplete", "parameterCount", "1", "0", "A method that only fills the slot is fine, as long as nobody calls it.")]
+    [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] int M()", "incomplete", "parameterCount", "1", "0", "A method that only fills the slot is fine, as long as nobody calls it.")]
+    [InlineData("HRESULT M([In] uint a, [In] uint b)", "int M()", "failed", "parameterCount", "2", "1")]
     [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] uint M()", "failed", "parameterCount", "1", "0")]
     [InlineData("HRESULT M([In] uint* a)", "uint M()", "incomplete", "parameter[0].direction", "in", "out")]
     [InlineData("HRESULT M([Out] BSTR* a)", "[return: MarshalAs(UnmanagedType.BStr)] string M()", "passed")]

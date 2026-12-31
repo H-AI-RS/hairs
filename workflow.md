@@ -605,7 +605,9 @@ the three methods that every interface has, the first one is `slot[3]`.
   itself, and the result of the C# method is the last parameter in Windows. A method
   that returns anything else than an `HRESULT` needs `PreserveSig`.
 - **The parameters.** Their number has to agree, and each one has to take up the same
-  bytes. A number can have the other sign, and an `int` can stand for an enum.
+  bytes. A number can have the other sign, and an `int` can stand for an enum. A method
+  without parameters is incomplete if Windows has some, because it may only fill the
+  slot. Then check that nobody calls it.
 
 | A parameter that is | Passes if | Fails, for example |
 |---|---|---|
