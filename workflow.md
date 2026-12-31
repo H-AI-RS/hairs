@@ -884,9 +884,9 @@ preprocessor symbols. It reads literal `DefineConstants` assignments
 from top-level property groups, including conditional assignments that
 use the supported build comparisons. An assignment can append to the
 previous value using `$(DefineConstants)`. For .NET SDK projects, it also
-adds the selected configuration and modern .NET framework symbols, such
-as `RELEASE`, `NET10_0`, and `NET8_0_OR_GREATER`, subject to the SDK's
-implicit-define switches. For a layout check, the JSON report records
+adds the symbols of the selected configuration and of the framework, such
+as `RELEASE`, `NET10_0`, `NET8_0_OR_GREATER`, and `NET48`, subject to the
+SDK's implicit-define switches. For a layout check, the JSON report records
 these symbols per project so reviewers can reproduce the active `#if`
 branches.
 
