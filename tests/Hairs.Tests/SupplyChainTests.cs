@@ -380,6 +380,19 @@ public sealed class SupplyChainTests
         Assert.False(report.IsCompliant);
     }
 
+    // A catalog can name the metadata once for all its entries.
+    [Fact]
+    public async Task An_Audit_Finds_The_Metadata_Of_A_Whole_Catalog()
+    {
+        using var repository = new TemporaryComponent();
+        repository.Write("hairs.config.json", """{"schema":1,"projects":["Probe.csproj"],"verificationPolicy":"verification.json"}""");
+        repository.Write("verification.json", """{"schema":1,"referenceFile":"windows.json"}""");
+        repository.Write("windows.json", """{"schema":1,"metadata":{"file":"references/Windows.Win32.winmd"},"entries":[{"win32":{"metadataType":"Windows.Win32.UI.Apis"}}]}""");
+        repository.WriteBytes("references/Windows.Win32.winmd", [0x4D, 0x5A, 0xFF, 0x00]);
+        SupplyChainAuditReport report = await SupplyChainAuditor.AuditRepositoryAsync(repository.Root);
+        Assert.Contains(report.Assets, asset => asset.Path == "references/Windows.Win32.winmd");
+    }
+
     private const string Policy = """{"schema":1,"references":[{"file":"references/limits.json"},{"file":"references/windows.json"}]}""";
 
     private const string WindowsCatalog = """

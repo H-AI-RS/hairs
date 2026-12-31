@@ -23,7 +23,7 @@ public sealed class Win32ConstantTests
     private const string Enumerator = "bcde0395-e52f-467c-8e3d-c4579291692e";
 
     // The shapes that Windows.Win32.winmd has. The image is read as data and never loaded.
-    private static readonly Lazy<byte[]> Metadata = new(() =>
+    internal static readonly Lazy<byte[]> Metadata = new(() =>
     {
         const string sdk = """
             using System;
@@ -48,10 +48,26 @@ public sealed class Win32ConstantTests
                 public static class Apis
                 {
                     public const uint WM_CLOSE = 16;
+                    public const uint WM_QUIT = 18;
+                    public const uint MCI_OPEN = 0x803;
+                    public const uint MCI_SETAUDIO = 0x873;
+                    public const uint MCI_SET_AUDIO = 0x800;
+                    public const uint HTCLIENT = 1;
+                    public const uint HTCAPTION = 2;
+                    public const uint CODE_LATE = 9;
+                    public const uint CODE_TWICE = 1;
+                    public const uint GROUP_TWO = 2;
+                    public const uint GROUP_THREE = 3;
+                    [Guid(26, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public static readonly Guid FOLDERID_HomeGroup;
+                    public const uint DEVICE_STATEMASK_ALL = 15;
+                    public const int ERROR_BUSY = 170;
+                    [Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public static readonly Guid CLSID_ImagingFactory;
+                    [Guid(2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public static readonly Guid FrameTime;
                     public const HRESULT E_ACCESSDENIED = (HRESULT)(-2147024891);
                     public const HANDLE HKEY_CURRENT_USER = (HANDLE)(-2147483647);
                     public const HANDLE HWND_TOPMOST = (HANDLE)(-1);
                     public const string WC_BUTTONW = "Button";
+                    public const string WC_EDITW = "Edit";
                     public const uint FOLDER_PublicDesktop = 7;
                     public const uint NO_ERROR = 0;
                     public const uint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x20002;
@@ -71,8 +87,8 @@ public sealed class Win32ConstantTests
                 public enum ToggleState { ToggleState_Off, ToggleState_On, ToggleState_Indeterminate }
                 public enum D3D_FEATURE_LEVEL { D3D_FEATURE_LEVEL_9_1 = 0x9100, D3D_FEATURE_LEVEL_10_0 = 0xA000 }
                 public enum WHV_MAP_GPA_RANGE_FLAGS { WHvMapGpaRangeFlagRead = 1, WHvMapGpaRangeFlagReset = 2 }
-                public enum DEVICE_STATE : uint { DEVICE_STATE_ACTIVE = 1, DEVICE_STATE_DISABLED = 2, DEVICE_STATEMASK_ALL = 15 }
-                public enum EDataFlow { eRender, eCapture }
+                public enum DEVICE_STATE : uint { DEVICE_STATE_ACTIVE = 1, DEVICE_STATE_DISABLED = 2 }
+                public enum EDataFlow { eRender, eCapture, EDataFlow_enum_count }
                 public enum RESULT_CODE { RESULT_NOERROR, RESULT_BUSY }
                 public enum FORCE { FORCE_ALL = -1, FORCE_NONE = 0 }
                 public enum MANY { PLACE }
@@ -80,6 +96,42 @@ public sealed class Win32ConstantTests
                 public enum WAVE_FORMAT { WAVE_FORMAT_G726_ADPCM = 100, WAVE_FORMAT_G726ADPCM = 320 }
                 public enum GENERIC_RIGHTS : uint { GENERIC_READ = 0x80000000 }
                 public enum PROC_THREAD_ATTRIBUTE_NUM : uint { ProcThreadAttributeHandleList = 2 }
+                [Guid(11, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IImagingFactory { }
+                public enum WIN32_ERROR : uint { ERROR_BUSY = 170, ERROR_FILE_NOT_FOUND = 2, ERROR_NO_LINK = 5 }
+                public enum ENCODER { ENCODER_FRAME_TIME = 2, ENCODER_WM_CLOSE = 17, ENCODER_IDLE = 3 }
+                public enum ALL_GROUPS { GROUP_ONE = 1 }
+                public enum SAME_ONES { SAME_ONE = 1, SAME_TWO = 2 }
+                public enum SAME_TWOS { SAME_ONE = 1, SAME_TWO = 2 }
+                public enum OLD_TOGGLE_STATE { OLD_TOGGLE_STATE_OFF = 5 }
+                public enum NEW_TOGGLE_STATE { NEW_TOGGLE_STATE_OFF, NEW_TOGGLE_STATE_ON }
+                public enum REASON { NotReady = 1, IS_NORMAL = 1 }
+                public enum EVENT { EVENT_NOT_READY = 5, EVENT_ISNORMAL = 0, EVENT_WMMOUSELEAVE = 7 }
+                public enum LEVEL { Low = 1 }
+                public enum PRF_MONITOR { PRF_NONE = 0, PRF_ALL = 7, PRF_MONITOR_ALL = 3 }
+                public enum LEVEL_FLAGS { LEVEL_LOW = 4 }
+                public enum STATUS { FileNotFound = 10, Idle = 3, Link = 6, ALONE = 7 }
+                public enum CODE { CODE_NO_ERROR, CODE_BUSY }
+                public enum VIRTUAL_KEY : ushort { VK_RETURN = 13, VK_DELETE = 46, VK_XBUTTON1 = 5, VK_XBUTTON2 = 6 }
+                public enum MOUSE_DATA : ushort { XBUTTON1 = 1, XBUTTON2 = 2 }
+                public enum KEYMODIFIERS : uint { KEYMOD_SHIFT = 1, KEYMOD_ALT = 4 }
+                public enum HOT_KEY_MODIFIERS : uint { MOD_ALT = 1, MOD_SHIFT = 4 }
+                public enum IconIdentifier { Icon_Error = 32513, Icon_Question = 32514 }
+                public enum MESSAGEBOX_STYLE : uint { MB_ICONERROR = 16, MB_ICONQUESTION = 32 }
+                public enum TCPSTATE { TCPSTATE_CLOSED, TCPSTATE_LISTEN, TCPSTATE_SYN_SENT }
+                public enum MIB_TCP_STATE { MIB_TCP_STATE_CLOSED = 1, MIB_TCP_STATE_LISTEN, MIB_TCP_STATE_SYN_SENT }
+                [Guid(27, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public struct HomeGroup { }
+                public enum FILE_ACCESS_RIGHTS : uint { DELETE = 0x10000 }
+                [Guid(21, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public struct ShellItem { }
+                [Guid(22, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IShellItem { }
+                [Guid(23, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IContextMenu { }
+                [Guid(25, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface IMapMIMEToCLSID { }
+                namespace Mmc { [Guid(24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1)] public interface ContextMenu { } }
+                namespace Controls { public static class Apis { public const uint WM_MOUSELEAVE = 675; public const uint MCI_OPEN = 1; public const uint CODE_TWICE = 2; } }
+                public enum REGISTER_SET { X64RegisterRax, X64RegisterRbx, X64RegisterCs, X64RegisterSysenterCs, X64RegisterTsc, RegisterReferenceTsc }
+                public enum SHARED_NAME { One, Both }
+                namespace Other { public enum SHARED_NAME { Two, Both } }
+                public enum MANY_A { Many = 1 } public enum MANY_B { Many = 2 } public enum MANY_C { Many = 3 }
+                public enum MANY_D { Many = 4 } public enum MANY_E { Many = 5 } public enum MANY_F { Many = 6 }
                 public enum OUTPUT_STATE { Disabled = 1 }
                 public enum INPUT_STATE { Disabled = 2 }
                 public enum FILE_RIGHTS : uint { FILE_GENERIC_READ = 0x00120089, FILE_READ_DATA = 1 }
@@ -168,10 +220,37 @@ public sealed class Win32ConstantTests
     [InlineData("public const int POINT_TO_POINT = 3;", "IF_ACCESS", "IF_ACCESS_POINTTOPOINT", "passed", "name", "IF_ACCESS_POINTTOPOINT", "POINT_TO_POINT")]
     [InlineData("public const int PointToPoint = 3;", "IF_ACCESS", "IF_ACCESS_POINT_TO_POINT", "passed", "name", "IF_ACCESS_POINT_TO_POINT", "PointToPoint")]
     [InlineData("public const uint Tag = 5;", "Apis", "VENDOR_TAG", "passed", "name", "VENDOR_TAG", "Tag")]
+    // An ID can end with the word for it, and leave out the letter of an interface. One for a class is none for an interface.
+    [InlineData("static readonly Guid IWiaTransferCallbackId = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "passed", "name", "IWiaTransferCallback", "IWiaTransferCallbackId")]
+    [InlineData("static readonly Guid IidWiaTransferCallback = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "passed", "name", "IWiaTransferCallback", "IidWiaTransferCallback")]
+    [InlineData("static readonly Guid ClsidIWiaTransferCallback = new(\"" + Callback + "\");", "IWiaTransferCallback", null, "incomplete", "name", "IWiaTransferCallback", "ClsidIWiaTransferCallback")]
+    [InlineData("static readonly Guid ImagingFactoryClassId = new(\"00000001-0002-0003-0405-060708090a0b\");", "Apis", "CLSID_ImagingFactory", "passed", "name", "CLSID_ImagingFactory", "ImagingFactoryClassId")]
+    [InlineData("static readonly Guid IidImagingFactory = new(\"00000001-0002-0003-0405-060708090a0b\");", "Apis", "CLSID_ImagingFactory", "incomplete", "name", "CLSID_ImagingFactory", "IidImagingFactory")]
     // Words that say the opposite cannot be left out.
     [InlineData("public const uint ERROR = 0;", "Apis", "NO_ERROR", "incomplete", "name", "NO_ERROR", "ERROR")]
     [InlineData("public const uint NoError = 0;", "Apis", "NO_ERROR", "passed", "name", "NO_ERROR", "NoError")]
-    // GUIDs, on a constant or on a type.
+    // The type around a constant can complete its name.
+    [InlineData("class VK { const uint DELETE = 46; }", "VIRTUAL_KEY", "VK_DELETE", "passed", "name", "VK_DELETE", "DELETE")]
+    [InlineData("class VK { const uint DELETE = 65536; }", "VIRTUAL_KEY", "VK_DELETE", "failed", "value", "46", "65536")]
+    [InlineData("class VK { const uint DELETE = 65536; }", "FILE_ACCESS_RIGHTS", "DELETE", "incomplete", "name", "DELETE", "DELETE")]
+    [InlineData("class Rights { const uint DELETE = 65536; }", "FILE_ACCESS_RIGHTS", "DELETE", "passed", "name", "DELETE", "DELETE")]
+    [InlineData("class VK { const uint Delete = 46; }", "VIRTUAL_KEY", "VK_DELETE", "passed", "name", "VK_DELETE", "Delete")]
+    // A name with an underscore is complete, whatever the class is called.
+    [InlineData("class Key { const uint MOD_SHIFT = 4; }", "HOT_KEY_MODIFIERS", "MOD_SHIFT", "passed", "name", "MOD_SHIFT", "MOD_SHIFT")]
+    [InlineData("class Key { const uint MOD_SHIFT = 1; }", "KEYMODIFIERS", "KEYMOD_SHIFT", "incomplete", "name", "KEYMOD_SHIFT", "MOD_SHIFT")]
+    [InlineData("class KEY { const uint MOD_SHIFT = 1; }", "KEYMODIFIERS", "KEYMOD_SHIFT", "passed", "name", "KEYMOD_SHIFT", "MOD_SHIFT")]
+    [InlineData("class Key { const uint ModShift = 1; }", "KEYMODIFIERS", "KEYMOD_SHIFT", "incomplete", "name", "KEYMOD_SHIFT", "ModShift")]
+    [InlineData("class Key { const uint ModShift = 4; }", "HOT_KEY_MODIFIERS", "MOD_SHIFT", "incomplete", "name", "MOD_SHIFT", "ModShift")]
+    [InlineData("class Error { const uint FileNotFound = 2; }", "WIN32_ERROR", "ERROR_FILE_NOT_FOUND", "passed", "name", "ERROR_FILE_NOT_FOUND", "FileNotFound")]
+    [InlineData("class MCI { const uint SET_AUDIO = 0x800; }", "Apis", "MCI_SET_AUDIO", "passed", "name", "MCI_SET_AUDIO", "SET_AUDIO")]
+    [InlineData("class MCI { const uint SETAUDIO = 0x800; }", "Apis", "MCI_SET_AUDIO", "incomplete", "name", "MCI_SET_AUDIO", "SETAUDIO")]
+    [InlineData("class Mci { const uint SetAudio = 0x800; }", "Apis", "MCI_SET_AUDIO", "incomplete", "name", "MCI_SET_AUDIO", "SetAudio")]
+    [InlineData("class IID { const string ShellItem = \"00000016-0002-0003-0405-060708090a01\"; }", "IShellItem", null, "passed", "name", "IShellItem", "ShellItem")]
+    [InlineData("class IID { const string ShellItem = \"00000015-0002-0003-0405-060708090a01\"; }", "ShellItem", null, "incomplete", "name", "ShellItem", "ShellItem")]
+    [InlineData("class CLSID { const string ShellItem = \"00000015-0002-0003-0405-060708090a01\"; }", "ShellItem", null, "passed", "name", "ShellItem", "ShellItem")]
+    // GUIDs, on a constant or on a type. One with a digit too few is no other text, but a mistake.
+    [InlineData("const string IID_IWiaTransferCallback = \"27d4eaaf-28a6-4ca5-9aab-e678168b952\";", "IWiaTransferCallback", null, "failed", "value", Callback, "\"27d4eaaf-28a6-4ca5-9aab-e678168b952\"")]
+    [InlineData("const string IID_IWiaTransferCallback = \"callback\";", "IWiaTransferCallback", null, "incomplete", "value", Callback, "\"callback\"")]
     [InlineData("public static readonly Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
     [InlineData("public static readonly System.Guid MFMediaTypeAudio = new System.Guid(\"{73647561-0000-0010-8000-00AA00389B71}\");", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
     [InlineData("static readonly Guid MFMediaType_Audio = new(0x73647561, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);", "Apis", "MFMediaType_Audio", "passed", "value", Audio, Audio)]
@@ -220,7 +299,7 @@ public sealed class Win32ConstantTests
         "'new(c: 0x10, a: 0x73647561, b: 0, d: 0x80, e: 0, f: 0, g: 0xAA, h: 0, i: 0x38, j...' is no GUID or handle made of literals.")]
     [InlineData("public static readonly nint HWND_TOPMOST = Marshal.SizeOf<int>();", "Apis", "HWND_TOPMOST", "'Marshal.SizeOf<int>()' is no GUID or handle made of literals.")]
     [InlineData("public static readonly int WM_CLOSE = 16;", "Apis", "WM_CLOSE", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
-    [InlineData("public static Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
+    [InlineData("public static Guid MFMediaType_Audio = new(\"" + Audio + "\");", "Apis", "MFMediaType_Audio", "The field is not readonly, so its value can change.")]
     [InlineData("public void Close() { }", "Apis", "WM_CLOSE", "Only constants, enums, and GUIDs or handles made of literals can be compared.")]
     [InlineData("public const string MFMediaType_Audio = \"audio\";", "Apis", "MFMediaType_Audio", "HAIRS cannot judge every difference.")]
     public void A_value_that_cannot_be_judged_says_why(string declaration, string type, string? member, string reason)
@@ -261,8 +340,8 @@ public sealed class Win32ConstantTests
     // The zero that .NET asks for in a set of flags says nothing about Windows.
     [Theory(Timeout = 600000)]
     [InlineData("enum DeviceState { None = 0, Active = 1 }", "DEVICE_STATE", "passed", null)]
-    [InlineData("enum DeviceState { None = 1, Active = 1 }", "DEVICE_STATE", "incomplete", "The metadata has no counterpart for None. Name it in members.")]
-    [InlineData("enum DeviceState { Active = 1, A, B, C, D, E, F, G }", "DEVICE_STATE", "incomplete", "The metadata has no counterpart for A, B, C, D, E and 2 more. Name them in members.")]
+    [InlineData("enum DeviceState { None = 1, Active = 1 }", "DEVICE_STATE", "incomplete", "HAIRS found no clear counterpart for None. Name it in members.")]
+    [InlineData("enum DeviceState { Active = 1, A, B, C, D, E, F, G }", "DEVICE_STATE", "incomplete", "HAIRS found no clear counterpart for A, B, C, D, E and 2 more. Name them in members.")]
     [InlineData("enum DeviceState { Active = Other }", "DEVICE_STATE", "incomplete", "The value of Active uses something outside the enum.")]
     [InlineData("enum DeviceState : ushort { Active = 1 }", "DEVICE_STATE", "incomplete", "HAIRS cannot judge every difference.")]
     public void An_enum_that_cannot_be_judged_says_why(string declaration, string type, string result, string? reason)
@@ -278,13 +357,23 @@ public sealed class Win32ConstantTests
     [InlineData("enum DeviceState { Everything = 15 }", "DEVICE_STATE", "Everything=DEVICE_STATEMASK_ALL", "incomplete", "The names Everything and DEVICE_STATEMASK_ALL differ. Check that both mean the same.")]
     [InlineData("enum DeviceState { Active = 1 }", "DEVICE_STATE", "Gone=DEVICE_STATEMASK_ALL", "incomplete", "The entry names Gone in members, but the enum has no such member.")]
     [InlineData("enum DeviceState { Active = 1 }", "DEVICE_STATE", "Active=DEVICE_STATE_GONE", "incomplete", "The metadata type Windows.Win32.UI.DEVICE_STATE has no constant DEVICE_STATE_GONE.")]
+    // A member can be in another type, if the entry says so. The name of the enum completes that of a member.
+    [InlineData("enum WM : uint { CLOSE = 16, MOUSELEAVE = 675 }", "Apis", "CLOSE=WM_CLOSE;MOUSELEAVE=Windows.Win32.UI.Controls.Apis.WM_MOUSELEAVE", "passed", null)]
+    [InlineData("enum WM : uint { CLOSE = 16, MOUSELEAVE = 675 }", "Apis", "CLOSE=WM_CLOSE;MOUSELEAVE=Windows.Win32.UI.Missing.Apis.WM_MOUSELEAVE", "incomplete",
+        "The metadata type Windows.Win32.UI.Missing.Apis has no constant WM_MOUSELEAVE.")]
+    [InlineData("enum MCI : uint { SETAUDIO = 0x873, SET_AUDIO = 0x800 }", "Apis", "SETAUDIO=MCI_SETAUDIO;SET_AUDIO=MCI_SET_AUDIO", "passed", null)]
+    [InlineData("enum MCI : uint { SETAUDIO = 0x800 }", "Apis", "SETAUDIO=MCI_SET_AUDIO", "incomplete", "Windows also has MCI_SETAUDIO in Windows.Win32.UI.Apis, with another value. Check which one is meant.")]
+    [InlineData("enum VK : uint { DELETE = 65536 }", "Apis", "DELETE=Windows.Win32.UI.FILE_ACCESS_RIGHTS.DELETE", "incomplete", "Windows also has VK_DELETE in Windows.Win32.UI.VIRTUAL_KEY, with another value. Check which one is meant.")]
     // Within an enum, only its own Windows names can be confused. GENERIC_READ is somewhere else.
     [InlineData("enum Rights : uint { GenericRead = 0x00120089 }", "FILE_RIGHTS", "GenericRead=FILE_GENERIC_READ", "passed", null)]
     [InlineData("enum Information : uint { DACL_SECURITY_INFORMATION = 0x80000000 }", "SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION=PROTECTED_DACL_SECURITY_INFORMATION", "incomplete",
         "Windows also has DACL_SECURITY_INFORMATION in Windows.Win32.UI.SECURITY_INFORMATION, with another value. Check which one is meant.")]
+    // Windows has DEVICE_STATEMASK_ALL beside the enum. Something from another namespace is no member.
+    [InlineData("enum DeviceState { Quit = 18 }", "DEVICE_STATE", "Quit=WM_QUIT", "passed", null)]
+    [InlineData("enum SharedName { Quit = 18 }", "Other.SHARED_NAME", "Quit=WM_QUIT", "incomplete", "The metadata type Windows.Win32.UI.Other.SHARED_NAME has no constant WM_QUIT.")]
     // Constants without an enum in Windows can still form one in C#, if the entry names each of them.
     [InlineData("enum Messages : uint { Close = 16 }", "Apis", "Close=WM_CLOSE", "passed", null)]
-    [InlineData("enum Messages : uint { Close = 16, Quit = 18 }", "Apis", "Close=WM_CLOSE", "incomplete", "The metadata has no counterpart for Quit. Name it in members.")]
+    [InlineData("enum Messages : uint { Close = 16, Quit = 18 }", "Apis", "Close=WM_CLOSE", "incomplete", "HAIRS found no clear counterpart for Quit. Name it in members.")]
     public void An_entry_can_name_members_that_are_called_differently(string declaration, string type, string members, string result, string? reason)
     {
         var evidence = Check(declaration, type, members: members.Split(';').Select(pair => pair.Split('=')).ToDictionary(pair => pair[0], pair => pair[1]));
@@ -312,7 +401,7 @@ public sealed class Win32ConstantTests
     [InlineData("enum RegisterName { Rax = 0, Pending = 1 }", null, "incomplete", "The metadata has several values for REGISTER_PENDING, one for each processor. Select one with --platform.")]
     [InlineData("enum RegisterName { Rax = 0, Pending = 1 }", "x64", "passed", null)]
     [InlineData("enum RegisterName { X0 = 0x20000, Pending = 1 }", "ARM64", "failed", null)]
-    [InlineData("enum RegisterName { X0 = 0x20000 }", "x64", "incomplete", "The metadata has no counterpart for X0. Name it in members.")]
+    [InlineData("enum RegisterName { X0 = 0x20000 }", "x64", "incomplete", "HAIRS found no clear counterpart for X0. Name it in members.")]
     [InlineData("enum RegisterName { Rax = 0 }", "x86", "incomplete", "The metadata has no type Windows.Win32.UI.REGISTER_NAME for x86.")]
     public void An_enum_can_differ_between_processors(string declaration, string? platform, string result, string? reason)
     {
@@ -321,10 +410,27 @@ public sealed class Win32ConstantTests
     }
 
     [Theory(Timeout = 600000)]
+    [InlineData(null, "incomplete", "The metadata has several values for REGISTER_PENDING, one for each processor. Select one with --platform.")]
+    [InlineData("x64", "passed", null)]
+    [InlineData("ARM64", "failed", null)]
+    [InlineData("x86", "incomplete", "The metadata type Windows.Win32.UI.REGISTER_NAME has no constant REGISTER_PENDING.")]
+    public void A_member_in_another_type_can_differ_between_processors(string? platform, string result, string? reason)
+    {
+        var evidence = Check("enum Group { Close = 16, Pending = 1 }", "Apis", platform: platform,
+            members: new() { ["Close"] = "WM_CLOSE", ["Pending"] = "Windows.Win32.UI.REGISTER_NAME.REGISTER_PENDING" });
+        Assert.Equal((result, reason), (evidence.Result, evidence.Problem));
+    }
+
+    [Theory(Timeout = 600000)]
     [InlineData("public const uint WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", true)]
     [InlineData("public const int WM_CLOSE = 16;", "WM_CLOSE", "Apis", "WM_CLOSE", "passed", false)]
     // Windows has this name twice, with two values.
     [InlineData("public const int Disabled = 1;", "Disabled", "OUTPUT_STATE", "Disabled", "passed", false)]
+    // One word can be short for a longer name, here for VK_DELETE. HTCAPTION cannot.
+    [InlineData("public const uint DELETE = 0x10000;", "DELETE", "FILE_ACCESS_RIGHTS", "DELETE", "passed", false)]
+    [InlineData("public const uint HTCAPTION = 2;", "HTCAPTION", "Apis", "HTCAPTION", "passed", true)]
+    [InlineData("public const int Isnormal = 1;", "Isnormal", "REASON", "IS_NORMAL", "passed", false)]
+    [InlineData("public const int IsNormal = 1;", "IsNormal", "REASON", "IS_NORMAL", "passed", true)]
     // A shorter name, and a handle that only the metadata stores as a number.
     [InlineData("public const uint Close = 16;", "Close", "Apis", "WM_CLOSE", "passed", false)]
     [InlineData("public const uint WmClose = 16;", "WmClose", "Apis", "WM_CLOSE", "passed", true)]
@@ -348,6 +454,23 @@ public sealed class Win32ConstantTests
         // The class around the constant always needs a signature.
         Assert.Equal(credit ? 1 : 2, check["rules"]!["J11"]!.GetValue<int>());
         Assert.Equal(result == "failed", check["rules"]!.AsObject().ContainsKey("J12"));
+    }
+
+    // The class around a constant belongs to its name, so WM.CLOSE leaves nothing out.
+    [Theory(Timeout = 600000)]
+    [InlineData("WM", "CLOSE = 16", "Apis", "WM_CLOSE", true)]
+    [InlineData("Messages", "CLOSE = 16", "Apis", "WM_CLOSE", false)]
+    // Windows also has the rest alone, with another value.
+    [InlineData("KEY", "MOD_SHIFT = 1", "KEYMODIFIERS", "KEYMOD_SHIFT", false)]
+    [InlineData("Key", "MOD_SHIFT = 4", "HOT_KEY_MODIFIERS", "MOD_SHIFT", false)]
+    [InlineData("Keys", "MOD_SHIFT = 4", "HOT_KEY_MODIFIERS", "MOD_SHIFT", true)]
+    public void The_class_around_a_constant_can_complete_its_name(string type, string constant, string place, string member, bool credit)
+    {
+        using var project = new TemporaryComponent();
+        string source = Constants($"public static class {type}\n    {{\n        {Pending}\n        public const uint {constant};\n    }}");
+        Verify(project, source, Entry(project, $"{type}.{constant.Split(' ')[0]}", place, member), tier: 2);
+        string output = project.Run("check", "--root", project.Root, "--release").Output;
+        Assert.Contains("[win32-constant] passed (" + (credit ? "deterministic release evidence)" : "human review path)"), output);
     }
 
     // The metadata describes 64-bit Windows, and a few constants have another value on x86 without saying so.
@@ -603,7 +726,7 @@ public sealed class Win32ConstantTests
             root + type, null, null, member, members);
         var project = new Win32PInvoke.LayoutProject("Probe.csproj", []) { ResolveReferences = () => new(null, [], true, new("Release", platform, "net10.0")) };
         MemberDeclarationSyntax node = CSharpSyntaxTree.ParseText($"class Constants {{ {declaration} }}").GetRoot()
-            .DescendantNodes().OfType<MemberDeclarationSyntax>().ElementAt(1);
+            .DescendantNodes().OfType<MemberDeclarationSyntax>().Skip(1).First(member => member is not ClassDeclarationSyntax);
         using var verifier = new Win32PInvoke(component.Root);
         return verifier.CheckConstant(NamedValue.Read(node), reference, project);
     }

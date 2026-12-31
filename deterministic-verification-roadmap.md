@@ -54,11 +54,11 @@ More checks only help if a bad result stops something. Before this step, it coul
 
 The pinned metadata also describes constants, COM interfaces, structs and callbacks, so these checks need no additional source.
 
-- [x] **Constants, enums and GUIDs.** The new scope `win32-constant` compares them, and handles as well. [How it works](workflow.md#compare-constants-enums-and-guids-with-windows) In a trial, a catalog for the pilot was drafted by name. Of its 497 entries, 488 match, five enums need some members named, and four fail: three of the wrong values, and `E_NOTFOUND`, which has another meaning in Windows. The fourth wrong value has another name than in Windows, so a person has to write its entry.
+- [x] **Constants, enums and GUIDs.** The new scope `win32-constant` compares them, and handles as well. [How it works](workflow.md#compare-constants-enums-and-guids-with-windows)
+- [x] **Draft the catalog.** `hairs assurance draft-catalog` writes the entries, because nobody wants to write hundreds of them by hand. It finds the places by name only, and a person still has to approve the file. [How it works](workflow.md#draft-the-entries) For the pilot, it drafts 502 entries in about four seconds. 494 match, and HAIRS cannot judge four. Four contradict Windows: three of the wrong values, and `E_NOTFOUND`, which has another meaning there. The fourth wrong value has another name than in Windows, so a person has to write its entry. For two more names, a person has to choose the right constant.
 - [ ] **COM interfaces.** Compare the interface ID, the base interface, and the order and signatures of the methods. The metadata knows 40 of the pilot's 41 interface IDs, and the last one is one of the four errors.
-- [ ] **Imports as people write them.** `LibraryImport` and short attribute names come first. The [P/Invoke roadmap](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) has the measured order.
+- [ ] **Imports as people write them.** `LibraryImport` and short attribute names come first. The [P/Invoke roadmap](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) has the measured order. Then draft their entries as well. The pilot needs 190 of them, and each one also needs a fact from the documentation.
 - [ ] **Structs and callbacks on their own.** HAIRS can already compare layouts, but only for two structs that an import points to. The pilot declares 57 structs with a fixed layout and 54 delegates for Windows.
-- [ ] **Draft the catalog.** The pilot needs 497 entries for its constants, enums and GUIDs, and 190 for its Windows imports, which is too much to write by hand. HAIRS can draft them from the metadata. A person still approves them by pinning the catalog.
 
 ### 3. Secure the signature
 

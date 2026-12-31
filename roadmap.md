@@ -16,7 +16,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 | Review wizard | Complete for declarations and piloted on Broiler.Native. |
 | Deterministic verification | A declaration that contradicts its approved reference fails the check, and so does a policy that cannot be applied. Constants that match can satisfy the release gate. P/Invoke declarations that match still need a signature. |
 | Packages | A manually started workflow publishes `Hairs` and `Hairs.Cli` as `0.1.0` previews. |
-| HAIRS checked by HAIRS | The gate fails. 285 of 1,235 relevant units are assessed, and none is human-reviewed. |
+| HAIRS checked by HAIRS | The gate fails. 285 of 1,297 relevant units are assessed, and none is human-reviewed. |
 
 ---
 
@@ -26,7 +26,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 - **The review gates fail in four cases that used to pass.** These are assets still in review, vendored files in directories named like build output, reviewed source files that cannot be read, and line endings that change what a file does. LF and CRLF checkouts of a file still share one hash, except for shell scripts, which are compared byte for byte. [How files are hashed](concepts.md#file-content-hash-sha256-nlf-and-sha256-raw)
 - **Pull requests are tested automatically.** A workflow builds HAIRS and runs its tests on Linux and Windows for every pull request and every push to `main`. Both checks have to pass before a merge, unless an admin bypasses the rule. [How it works](workflow.md#automatic-tests)
 - **Deterministic results count.** A declaration that contradicts its reference used to pass the release gate if a person had signed it, and a policy that could not be applied switched all checks off without stopping anything. Both now fail the check. The review wizard shows the results, and another spelling of the same value is no longer a failure. This was [step 1 of the deterministic verification roadmap](deterministic-verification-roadmap.md#1-make-every-result-count).
-- **Windows constants are compared with the metadata.** So are enums, GUIDs and handles. In the pilot component, this finds four wrong values, and 488 of 497 declarations in a drafted catalog match. The catalog has to name each declaration, and [a draft of it](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) is still to come.
+- **Windows constants are compared with the metadata.** So are enums, GUIDs and handles. The catalog has to name each declaration, and `hairs assurance draft-catalog` [writes the entries](workflow.md#draft-the-entries). For the pilot component, it writes 502, and 494 of them match. Together with one entry that a person has to write, they show four wrong values.
 - **Changes to excluded files are noticed.** The manifest records the content of the files that the configuration leaves out ([exceptions](workflow.md#configuration-reference)). Components that use `exclude` have to run `hairs assurance generate` once after the update.
 
 ---
@@ -45,7 +45,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 
 ### 2. Get HAIRS through its own gate
 
-`hairs assurance check --root .` reports 1,682 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 953: 950 units without an assessment (573 in the CLI, 377 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
+`hairs assurance check --root .` reports 1,818 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 1,015: 1,012 units without an assessment (635 in the CLI, 377 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
 
 - [ ] Reassess the seven units in `AssuranceChecks`, `AssuranceGenerator` and `AssuranceInsertion` whose code changed after their assessment. Do this first, because `generate` stamps the new fingerprint on the old assessment.
 - [ ] Run `generate`, refresh `unannotated.json`, which lists 468 units, and commit the result.

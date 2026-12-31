@@ -337,6 +337,7 @@ lineage when multiple references appear to agree.
 
 1. Add `"verificationPolicy": "verification.json"` to `hairs.config.json`.
 2. Create a versioned reference catalog from a reviewed upstream source. For
+   constants from Windows, HAIRS can [draft it](#draft-the-entries). For
    example, a hypothetical specification that defines a limit of 42 could
    use this catalog in `references.json`:
 
@@ -517,6 +518,7 @@ imports. Documentation is not needed here.
 | A `static readonly` handle: `nint`, `nuint`, `IntPtr` or `UIntPtr` | The same | Name, value and type |
 | A `static readonly Guid` | The same, or only an interface or class in `metadataType` | Name and value |
 | An enum | Only the enum in `metadataType` | Size, and the name and value of each member |
+| An enum that Windows has under another name or as single constants, such as `WM` | The enum or an `Apis` class in `metadataType`, and in `members` each member that HAIRS does not find there | The same, but the size only for an enum |
 
 - **Values** have to be equal. Another integer type makes no difference, because
   a `#define` in C has no type. The same bytes with another sign are incomplete,
@@ -527,13 +529,20 @@ imports. Documentation is not needed here.
   constants share theirs with another one in the same place. The C# name can
   leave out the start of the Windows name up to an underscore, so `Close` fits
   `WM_CLOSE`. It cannot leave out words such as `NO`, and it must not be the name
-  of a constant with another value anywhere in the metadata. For a GUID, words
-  such as `IID` and `CLSID` do not count. Any other name is incomplete.
+  of a constant with another value anywhere in the metadata. The class around a
+  constant completes a single word. `VK.DELETE` therefore means `VK_DELETE`, and
+  not `DELETE`, which is an access right. A name with an underscore is complete
+  without it, as in `Key.MOD_SHIFT`. For a GUID, words such as `IID` and `CLSID`
+  can be left out, but the ID of an interface never fits a class. Any other name
+  is incomplete.
 - **Enum members** are found by their names. They can leave out the name of the
   enum and the words that all its Windows members share, so `On` fits
   `ToggleState_On`. Name the others in `members`, for example
-  `"members": { "All": "DEVICE_STATEMASK_ALL" }`. Members that only Windows has
-  are not reported, and `None = 0` needs no counterpart if Windows has no zero.
+  `"members": { "All": "DEVICE_STATEMASK_ALL" }`. As in this case, the Windows name
+  can be a constant beside the enum, in the `Apis` class of its namespace. A
+  constant anywhere else needs its full name, for example
+  `Windows.Win32.UI.Controls.Apis.WM_MOUSELEAVE`. Members that only Windows has are
+  not reported, and `None = 0` needs no counterpart if Windows has no zero.
 - **Processors** can differ. A few enums have other values on ARM64 than on x64.
   Select one with `--platform`. The metadata describes 64-bit Windows. A few
   constants, such as `MEMORY_ALLOCATION_ALIGNMENT`, have another value on x86, and
@@ -544,13 +553,58 @@ these is true:
 
 - Its type differs from the one in the metadata. A handle or a pointer is an
   `nint` there, so a `const int` with its value does not count.
-- Its name leaves something out, or Windows uses it for two values.
+- Its name leaves something out, or can also stand for a Windows constant with
+  another value. For a single word, this includes longer names. `XBUTTON1`, for
+  example, can be short for `VK_XBUTTON1`.
 - The metadata has it only for some processors, or `--platform` is `x86`.
 - Its file contains `#if`. HAIRS then reads the code of the
   [selected build](#symbols-and-project-files).
 
 Enums, GUIDs and handles always need a signature. The ID on a COM interface itself
 is [not compared yet](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata).
+
+##### Draft the entries
+
+Nobody has to write these entries by hand. `draft-catalog` writes them for the
+constants, enums, GUIDs and handles that have a name from Windows and no entry yet:
+
+```powershell
+hairs assurance draft-catalog --root . --catalog references/windows.json --metadata references/Windows.Win32.winmd --metadata-version 71.0.60-preview --path src/Interop
+```
+
+It finds the place in the metadata by the name and never by the value. A wrong
+value therefore contradicts its place, instead of leading to another constant that
+happens to have it. Use `--path` to select the code for Windows, because other code
+can have the same names. For example, `POLLIN` has another value on Linux.
+
+The output starts with what needs a decision:
+
+- **Contradictions.** Correct the code. If the name means something else here,
+  move the entry to `unrelated`, a list next to `entries`. Then the next draft
+  leaves it out as well.
+- **Results that HAIRS cannot judge.** For example, name the missing members of an
+  enum in `members`.
+- **Names that Windows has for different values.** Add an entry for the one that is
+  meant. A single word is often short for a longer name. `XBUTTON1`, for example,
+  is a constant of its own, but it can also mean `VK_XBUTTON1`.
+- **Declarations without an entry, although Windows has the name.** HAIRS cannot
+  read the declaration, or Windows has the name for something else, such as text
+  instead of a number.
+- **Names that Windows does not have.** The declaration can still mean a Windows
+  constant with another or a longer name. Then add an entry by hand.
+
+Then go through the other entries. Their names fit, and in most cases their values
+match as well, so look for constants that only happen to have a name from Windows,
+and at the names in `members`. Nothing counts until you have pinned the file in the
+policy.
+
+Run the command again when there are new constants. It then adds entries to the
+file, takes the metadata from it, and leaves the rest as it is. `--dry-run` only
+prints the result.
+
+A drafted catalog names the metadata once, in `metadata` next to `entries`, and an
+entry only names its own if it differs. Imports are not drafted, because their
+entries also need facts from the documentation.
 
 #### Pin Windows SDK metadata and documentation
 
@@ -1157,6 +1211,7 @@ Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-valida
 | `hairs assurance list` | `--root`, `--files`, `--strict`, `--all-units`, `--json` |
 | `hairs assurance insert` | `--root`, `--assessments`, `--dry-run`, `--json` |
 | `hairs assurance generate` | `--root`, `--dry-run`, `--adopt` |
+| `hairs assurance draft-catalog` | `--root`, `--catalog`, `--metadata`, `--metadata-version`, `--path`, `--dry-run`, `--configuration`, `--platform`, `--target-framework` |
 | `hairs assurance check` | `--root`, `--config`, `--release`, `--sources-only`, `--configuration`, `--platform`, `--target-framework`, `--annotation-prefix`, `--annotation-limit`, `--json` |
 | `hairs assurance status` | `--root`, `--config`, `--configuration`, `--platform`, `--target-framework` |
 | `hairs assurance prune` | `--root`, `--dry-run`, `--json` |

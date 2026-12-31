@@ -53,11 +53,13 @@ internal static class VerificationInputs
             if (Follow(named, "Reference catalog of a verification policy") is not { } catalogPath)
                 continue;
 
+            const string pinned = "Pinned source of a reference catalog";
             using JsonDocument? catalog = Parse(await ReadAsync(catalogPath).ConfigureAwait(false));
+            Follow(Text(Property(catalog?.RootElement, "metadata"), "file"), pinned);
             foreach (JsonElement? pins in Items(catalog?.RootElement, "entries").Select(entry => Property(entry, "win32")))
             {
                 foreach (string source in new[] { "metadata", "documentation" })
-                    Follow(Text(Property(pins, source), "file"), "Pinned source of a reference catalog");
+                    Follow(Text(Property(pins, source), "file"), pinned);
             }
         }
 

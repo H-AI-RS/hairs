@@ -75,6 +75,7 @@ internal static partial class AssuranceCommand
                 "generate" => Generate(Parse(args, GenerateOptions, GenerateFlags), output, error),
                 "check" => Check(Parse(args, CheckOptions, CheckFlags), output, error),
                 "status" => Status(Parse(args, StatusOptions, []), output, error),
+                "draft-catalog" => DraftCatalog(Parse(args, DraftOptions, ["--dry-run"]), output, error),
                 "prune" => Prune(Parse(args, PruneOptions, PruneFlags), output, error),
                 "migrate" => Migrate(Parse(args, ["--root"], ["--dry-run"]), output, error),
                 _ => throw new UsageException($"unknown assurance command '{args[0]}'"),
@@ -453,6 +454,9 @@ internal static partial class AssuranceCommand
                                  [--annotation-prefix <path>] [--annotation-limit <n>]
           hairs assurance status --root <dir> [--config <file>]
                                  [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
+          hairs assurance draft-catalog --root <dir> --catalog <file> [--metadata <winmd> --metadata-version <version>]
+                                 [--path <dir or file>] [--dry-run]
+                                 [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
           hairs assurance prune  --root <dir> [--dry-run] [--json <out>|-]
           hairs assurance migrate --root <dir> [--dry-run]
 
@@ -489,6 +493,14 @@ internal static partial class AssuranceCommand
                 when the workflow runs from a parent); --annotation-limit caps the ::error lines
                 per rule and counts the rest.
         status  A short summary of units, annotations, states and reference checks.
+        draft-catalog  Writes entries that compare constants, enums, GUIDs and handles with the
+                Windows metadata, for a person to go through and to pin in the verification
+                policy. It finds the place of each one by its name and never by its value, so
+                a wrong value shows up as a contradiction. --catalog names the file to create or
+                to extend, relative to the root. A new catalog also needs --metadata, the file
+                under the root, and --metadata-version. --path restricts the run to one
+                directory or file. What a catalog already mentions gets no second entry.
+                Prints first what contradicts Windows or cannot be judged, and what has no entry.
         prune   Removes the annotation lines the rubric no longer asks for: the whole block above
                 a unit the exemption predicate exempts (a named value, once "namedValues" is
                 "watched"), and the Hairs-Falsified-If line of a block assessed Security=None,
