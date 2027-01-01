@@ -42,13 +42,8 @@ internal sealed partial class Win32PInvoke
                 ReadSnapshot(pinned.File, pinned.Version, pinned.Fingerprint);
             MetadataReader reader = image.Reader;
             Platform platform = project is null ? default : PlatformOf(project);
-            MethodDefinition[] all = [.. image.FunctionsByName[reference.EntryPoint].Where(function => function.Type == reference.MetadataType).Select(function => function.Function)], found = [.. all.Where(function => (ProcessorsOf(reader, function.GetCustomAttributes()) & platform.Processors) != 0)];
-            if (all.Length == 0)
-                return Incomplete($"The metadata type {reference.MetadataType} has no function {reference.EntryPoint}.");
-            if (found.Length > 1)
-                return platform.Name is null ? Incomplete($"The metadata has {reference.EntryPoint} once for each processor. Select one with --platform.")
-                    : new Evidence("ambiguous", reference, properties, $"The metadata has {reference.EntryPoint} several times.");
-            MethodDefinition native = found.Length == 0 ? all[0] : found[0];
+            if (FunctionNamed(image, reference.MetadataType, reference.EntryPoint, platform, out string? lost) is not var (native, isThere))
+                return Incomplete(lost!);
 
             if (method is null || project is null)
                 return Incomplete(missing);
@@ -64,18 +59,11 @@ internal sealed partial class Win32PInvoke
 
             MethodImport import = native.GetImport();
             string module = reader.GetString(reader.GetModuleReference(import.Module).Name), export = reader.GetString(import.Name);
-            if (ProcessorsOf(reader, native.GetCustomAttributes()) is not EveryProcessor and var processors && (found.Length == 0 || platform.Name is null))
+            if (ProcessorsOf(reader, native.GetCustomAttributes()) is not EveryProcessor and var processors && (!isThere || platform.Name is null))
                 properties.Add(new("platform", "incomplete", ProcessorNames(processors), platform.Name ?? "any", $"Windows has the function only for {ProcessorNames(processors)}. Code for another processor must not call it."));
             properties.Add(CompareLibrary(module, managed.Library));
             properties.Add(CompareEntryPoint(image, module, export, managed, symbol));
-            string? convention = (import.Attributes & MethodImportAttributes.CallingConventionMask) switch
-            {
-                MethodImportAttributes.CallingConventionWinApi or MethodImportAttributes.CallingConventionStdCall => "StdCall",
-                MethodImportAttributes.CallingConventionCDecl => "Cdecl",
-                MethodImportAttributes.CallingConventionThisCall => "ThisCall",
-                MethodImportAttributes.CallingConventionFastCall => "FastCall",
-                _ => null,
-            };
+            string? convention = ConventionOf(import.Attributes);
             properties.Add(new("callingConvention", convention is null || managed.Convention is null ? "incomplete" : convention == managed.Convention ? "passed" : "failed",
                 convention, managed.Convention, managed.Convention is null ? "HAIRS does not know this calling convention." : null));
             properties.Add(CompareLastError(reader, native, reference.Documentation, managed));
@@ -92,8 +80,32 @@ internal sealed partial class Win32PInvoke
         Evidence Incomplete(string problem) => new("incomplete", reference, properties, problem, inputs);
     }
 
+    // A function of the metadata, and whether the selected processor has it. A few are not the same on all of them.
+    private static (MethodDefinition Function, bool IsThere)? FunctionNamed(MetadataImage image, string type, string export, Platform platform, out string? problem)
+    {
+        MethodDefinition[] all = [.. image.FunctionsByName[export].Where(function => function.Type == type).Select(function => function.Function)],
+            found = [.. all.Where(function => (ProcessorsOf(image.Reader, function.GetCustomAttributes()) & platform.Processors) != 0)];
+        problem = all.Length == 0 ? $"The metadata type {type} has no function {export}."
+            : found.Length <= 1 ? null
+            : platform.Name is null ? $"The metadata has {export} once for each processor. Select one with --platform." : $"The metadata has {export} several times.";
+        return problem is not null ? null : found.Length == 0 ? (all[0], false) : (found[0], true);
+    }
+
+    private static string? ConventionOf(MethodImportAttributes attributes) => (attributes & MethodImportAttributes.CallingConventionMask) switch
+    {
+        MethodImportAttributes.CallingConventionWinApi or MethodImportAttributes.CallingConventionStdCall => "StdCall",
+        MethodImportAttributes.CallingConventionCDecl => "Cdecl",
+        MethodImportAttributes.CallingConventionThisCall => "ThisCall",
+        MethodImportAttributes.CallingConventionFastCall => "FastCall",
+        _ => null,
+    };
+
     private static int ProcessorsOf(MetadataReader reader, CustomAttributeHandleCollection attributes) =>
         AttributeValue(reader, attributes, Annotations, "SupportedArchitectureAttribute")?.ReadInt32() ?? EveryProcessor;
+
+    // A type inside of another one exists only where that one does.
+    private static int ProcessorsOf(MetadataReader reader, TypeDefinition type) => ProcessorsOf(reader, type.GetCustomAttributes()) &
+        (type.IsNested ? ProcessorsOf(reader, reader.GetTypeDefinition(type.GetDeclaringType())) : EveryProcessor);
 
     private static string ProcessorNames(int processors) => string.Join(" and ", new[] { "x86", "x64", "ARM64" }.Where((_, index) => (processors & 1 << index) != 0));
 
@@ -101,10 +113,9 @@ internal sealed partial class Win32PInvoke
     private static ManagedFunction? ReadFunction(IMethodSymbol method, out string? problem)
     {
         var attributes = method.GetAttributes();
-        if (attributes.Concat(method.GetReturnTypeAttributes()).Concat(method.Parameters.SelectMany(parameter => parameter.GetAttributes())).Concat(method.ContainingAssembly.GetAttributes())
-            .Select(MissingName).FirstOrDefault(name => name is "DllImport" or "LibraryImport" or "UnmanagedCallConv" or "PreserveSig" or "LCIDConversion" or "MarshalAs" or "MarshalUsing"
-                or "In" or "Out" or "DisableRuntimeMarshalling") is { } lost)
-            return Unsupported($"HAIRS does not find the attribute {lost}, so it cannot tell what .NET does. {OnlySources}", out problem);
+        if (LostIn(attributes.Concat(method.GetReturnTypeAttributes()).Concat(method.Parameters.SelectMany(parameter => parameter.GetAttributes())).Concat(method.ContainingAssembly.GetAttributes()),
+            "DllImport", "LibraryImport", "UnmanagedCallConv", "PreserveSig", "LCIDConversion", "MarshalAs", "MarshalUsing", "In", "Out", "DisableRuntimeMarshalling") is { } lost)
+            return Unsupported(lost, out problem);
 
         AttributeData? convention = InteropAttribute(attributes, "UnmanagedCallConvAttribute");
         string? stated = ConventionOf(convention?.NamedArguments.FirstOrDefault(argument => argument.Key == "CallConvs").Value is { Kind: TypedConstantKind.Array } types
@@ -190,7 +201,7 @@ internal sealed partial class Win32PInvoke
     private static Property CompareLastError(MetadataReader reader, MethodDefinition native, Documentation? documentation, ManagedFunction managed)
     {
         bool isSet = native.GetImport().Attributes.HasFlag(MethodImportAttributes.SetLastError), isSaved = managed.SavesError;
-        if (isSaved && managed.Marshalling == Disabled)
+        if (isSaved && managed.Marshalling.IsOff)
             return new("setLastError", "failed", BooleanText(documentation?.SetLastError ?? isSet), BooleanText(isSaved), $"{WithoutMarshalling} refuses SetLastError.");
         if (documentation?.SetLastError is { } documented)
         {

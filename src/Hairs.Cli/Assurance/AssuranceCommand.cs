@@ -493,15 +493,17 @@ internal static partial class AssuranceCommand
                 when the workflow runs from a parent); --annotation-limit caps the ::error lines
                 per rule and counts the rest.
         status  A short summary of units, annotations, states and reference checks.
-        draft-catalog  Writes entries that compare constants, enums, GUIDs, handles and COM
-                interfaces with the Windows metadata, for a person to go through and to pin in
-                the verification policy. It finds the place of each one by its name and not by
-                its value, so a wrong value shows up as a contradiction. Only an interface with
-                a name of its own is found by its ID. --catalog names the file to create or to
-                extend, relative to the root. A new catalog also needs --metadata, the file
-                under the root, and --metadata-version. --path restricts the run to one
-                directory or file. What a catalog already mentions gets no second entry.
-                Prints first what contradicts Windows or cannot be judged, and what has no entry.
+        draft-catalog  Writes entries that compare constants, enums, GUIDs, handles, COM
+                interfaces, imports, structs and delegates with the Windows metadata, for a
+                person to go through and to pin in the verification policy. It finds the place
+                of each one by its name and not by its value, so a wrong value shows up as a
+                contradiction. An interface with a name of its own is found by its ID. For a
+                struct or a delegate, the Hairs-Falsified-If line can decide if its name is
+                not enough. --catalog names the file to create or to extend, relative to the
+                root. A new catalog also needs --metadata, the file under the root, and
+                --metadata-version. --path restricts the run to one directory or file. What a
+                catalog already mentions gets no second entry. Prints first what contradicts
+                Windows or cannot be judged, and what has no entry.
         prune   Removes the annotation lines the rubric no longer asks for: the whole block above
                 a unit the exemption predicate exempts (a named value, once "namedValues" is
                 "watched"), and the Hairs-Falsified-If line of a block assessed Security=None,

@@ -152,8 +152,9 @@ internal static partial class AssuranceCommand
     private static string MissingReferences(DeterministicVerification verification)
     {
         ILookup<string, DeterministicVerification.Unreferenced> kinds = verification.WithoutReference.ToLookup(declaration => declaration.Kind);
-        string interfaces = kinds["interface"].Any() ? $", {Plural(kinds["interface"].Count(), "COM interface")}" : "";
-        return $"{Plural(kinds["import"].Count(), "import")}{interfaces} and {Plural(kinds["constant"].Count(), "constant")}";
+        string others = string.Concat(new[] { ("interface", "COM interface"), ("struct", "struct"), ("delegate", "delegate") }
+            .Where(kind => kinds[kind.Item1].Any()).Select(kind => $", {Plural(kinds[kind.Item1].Count(), kind.Item2)}"));
+        return $"{Plural(kinds["import"].Count(), "import")}{others} and {Plural(kinds["constant"].Count(), "constant")}";
     }
 
     private static IReadOnlyList<Win32PInvoke.Property> PropertiesOf(DeterministicVerification.Evidence evidence) =>

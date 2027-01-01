@@ -209,7 +209,7 @@ public sealed class CatalogDraftTests
         if (place == "-")
             Assert.DoesNotContain(first, result.Output);
         Assert.Equal(place is null, Section(result.Output, "No entry, because Windows does not have the name:").Any(line => line.EndsWith(": " + first, StringComparison.Ordinal)));
-        Assert.Equal(place?.StartsWith('?') == true ? [Full(place[1..])] : [], Section(result.Output, "No entry, because Windows has the name for different values.").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
+        Assert.Equal(place?.StartsWith('?') == true ? [Full(place[1..])] : [], Section(result.Output, "No entry, because Windows has the name for different things.").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
         Assert.Equal(place?.StartsWith('!') == true ? [place[1..]] : [], Section(result.Output, "No entry, although Windows has the name:").Where(line => line.StartsWith("    ")).Select(line => line[4..]));
 
         result = Draft(project, null);

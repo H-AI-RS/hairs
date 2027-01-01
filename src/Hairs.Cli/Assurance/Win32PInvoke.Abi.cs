@@ -122,9 +122,14 @@ internal sealed partial class Win32PInvoke
         public Abi GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind)
         {
             string name = reader.GetString(reader.GetTypeReference(handle).Name);
-            if (image.IsGuid(handle))
-                return new AbiStruct(name, static _ => GuidStorage);
-            (int Processors, Abi Type)[] found = [.. image.Resolve(handle, around).Select(type => (ProcessorsOf(reader, type.GetCustomAttributes()), Read(type)))
+            return image.IsGuid(handle) ? new AbiStruct(name, static _ => GuidStorage) : Merge(name, image.Resolve(handle, around));
+        }
+
+        /// <summary>What all types of this name are for the processors that count, as if a signature had it.</summary>
+        /// <param name="name">The name without its namespace.</param>
+        internal Abi Merge(string name, IEnumerable<TypeDefinition> types)
+        {
+            (int Processors, Abi Type)[] found = [.. types.Select(type => (ProcessorsOf(image.Reader, type), Read(type)))
                 .Where(type => (type.Item1 & processors) != 0)];
             return found switch
             {
@@ -176,7 +181,7 @@ internal sealed partial class Win32PInvoke
                 return new AbiText(name);
 
             // HRESULT, BOOL and HWND are structs only in the metadata. In C, they are what their field has.
-            if (new[] { "NativeTypedefAttribute", "MetadataTypedefAttribute" }.Any(attribute => AttributeValue(reader, type.GetCustomAttributes(), Annotations, attribute) is not null) &&
+            if (IsTypedef(reader, type) &&
                 type.GetFields().Select(reader.GetFieldDefinition).Where(field => !field.Attributes.HasFlag(FieldAttributes.Static)).ToArray() is [var only])
             {
                 return only.DecodeSignature(this, null) switch
@@ -190,7 +195,7 @@ internal sealed partial class Win32PInvoke
             return new AbiStruct(name, size => Layout(image, type, size, processors, depth))
             {
                 SizeField = SizeFieldOf(reader, type), Origin = type,
-                Wide = !name.EndsWith('A') ? null : () => image.TypesNamed(FullName(reader, type)[..^1] + "W").Where(wide => (ProcessorsOf(reader, wide.GetCustomAttributes()) & processors) != 0).ToArray() is [var only]
+                Wide = !name.EndsWith('A') ? null : () => image.TypesNamed(FullName(reader, type)[..^1] + "W").Where(wide => (ProcessorsOf(reader, wide) & processors) != 0).ToArray() is [var only]
                     ? Read(only) as AbiStruct : null,
             };
         }
@@ -204,6 +209,9 @@ internal sealed partial class Win32PInvoke
         private static readonly Regex SizeName = new("^(?:cb|(?:[a-z]{1,4}_?)?(?:[Ss]ize|[Ll]ength|[A-Za-z]*(?:Struct|Info|Total)Size|Struct(?:ure)?|[Ss]ize[Oo]f(?:This)?[Ss]truct))$",
             RegexOptions.CultureInvariant);
     }
+
+    private static bool IsTypedef(MetadataReader reader, TypeDefinition type) => new[] { "NativeTypedefAttribute", "MetadataTypedefAttribute" }
+        .Any(attribute => AttributeValue(reader, type.GetCustomAttributes(), Annotations, attribute) is not null);
 
     /// <summary>Who turns a C# type into one of Windows. Each of them has defaults of its own.</summary>
     private enum Rules
@@ -235,7 +243,10 @@ internal sealed partial class Win32PInvoke
         /// <summary>Whether the project has no runtime marshalling. Then generated code takes a char as it is, and the runtime everything.</summary>
         internal bool IsDisabled { get; init; }
 
-        /// <summary>Whether it is for a delegate, which Windows calls.</summary>
+        /// <summary>Whether the runtime hands over everything as it is, and refuses what it would have to convert.</summary>
+        internal bool IsOff => Rules is Rules.None && IsDisabled;
+
+        /// <summary>Whether it is for a delegate, which has an attribute of its own.</summary>
         internal bool IsDelegate { get; init; }
 
         /// <summary>How many structs are around the type.</summary>
@@ -271,6 +282,8 @@ internal sealed partial class Win32PInvoke
         bool isBuiltIn = marshalling.IsBuiltIn, isGenerated = rules is Rules.Generated;
         // Nothing but the type counts if nobody converts it.
         AttributeData? marshalAs = depth == 0 && rules is not Rules.None ? InteropAttribute(attributes, "MarshalAsAttribute") : null;
+        if (marshalAs is not null && LostValue(marshalAs) is { } lost)
+            return new AbiUnknown(name, $"HAIRS does not find {lost} in the attribute MarshalAs. {OnlySources}");
         Form? form = element ?? (marshalAs is null ? null : FormOf(marshalAs));
         if (marshalAs is not null && form is null)
             return Custom();
@@ -378,6 +391,15 @@ internal sealed partial class Win32PInvoke
                 case { TypeKind: TypeKind.Struct } when KnownFields(type) is not null:
                     var known = new AbiStruct(name, size => StorageOf(KnownFields(type)!, size));
                     return form is null or Form.Struct ? known : form is Form.LPStruct && isBuiltIn && rules is not Rules.Field && type.ToDisplayString() is GuidName or "decimal" ? new AbiPointer(known) : Open();
+                case { TypeKind: TypeKind.Struct } when IsAuto(type):
+                    return new AbiUnknown(name, $".NET orders the fields of {name} by itself{(isBuiltIn ? ", so it cannot hand over the struct" : "")}.") { IsRefused = isBuiltIn };
+                case { TypeKind: TypeKind.Struct } when form is null && BufferOf(type) is var (single, length):
+                    Abi one = ManagedType(single, [], (isBuiltIn ? new Marshalling("PSTR", Rules.Field) : marshalling) with { Depth = marshalling.Depth + 1 });
+                    return new AbiStruct(name, size => StorageOf(one, size) is { } storage ? Repeat(storage, length) : null) { Problem = _ => one is AbiUnknown unknown ? (name, unknown) : null };
+                // As a field, the runtime takes a generic struct like any other.
+                case INamedTypeSymbol { TypeKind: TypeKind.Struct, IsGenericType: true } when form is null && rules is Rules.Function or Rules.Com &&
+                    Layout(type, 8, marshalling) is { } converted && converted.Description != Layout(type, 8, Untouched)?.Description:
+                    return Refused($"The runtime cannot hand over {name}, because the struct is generic and has to be converted.");
                 case { TypeKind: TypeKind.Struct } when form is null or Form.Struct && (IsFromComTypes(type) || type.ToDisplayString() == InteropName + "Marshalling.ComVariant"):
                     return new AbiStruct(name, static _ => null) { IsBuiltIn = true };
                 case { TypeKind: TypeKind.Struct } when form is null && isBuiltIn && IsHandleRef(type):
@@ -391,8 +413,8 @@ internal sealed partial class Win32PInvoke
                     return new AbiStruct(name, size => Layout(type, size, marshalling))
                     {
                         Problem = size => ProblemOf(type, size, marshalling), Origin = (type, rules),
-                        Doubt = IsPartial(type) && !type.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic)
-                            ? $"HAIRS finds no fields in {name}. They may be in generated code, which HAIRS does not read." : null,
+                        Doubt = LostInStruct(type) ?? (IsPartial(type) && !type.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic)
+                            ? $"HAIRS finds no fields in {name}. They may be in generated code, which HAIRS does not read." : null),
                     };
                 case { TypeKind: TypeKind.Class } when form is null && rules is not Rules.None && IsHandle(type):
                     return new AbiNumber(name, "intptr") { IsHandle = true };
@@ -433,7 +455,7 @@ internal sealed partial class Win32PInvoke
         AbiUnknown Custom() => new(name, $"{name} is converted in a way of its own here, so HAIRS cannot tell what Windows gets.");
         AbiUnknown Open() => form is null && isGenerated && type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char or SpecialType.System_String
                 ? new(name, $"The code does not say what Windows gets for this {name}.")
-            : marshalling is { Rules: Rules.None, IsDisabled: true } ? Refused($"{WithoutMarshalling} cannot hand over this {name}.")
+            : marshalling.IsOff ? Refused($"{WithoutMarshalling} cannot hand over this {name}.")
             : form is not null && Storage((type as INamedTypeSymbol)?.EnumUnderlyingType?.SpecialType ?? type.SpecialType) is not null ||
                 form is Form.LPStruct && isBuiltIn && type.TypeKind is TypeKind.Struct ? Refused($".NET does not accept UnmanagedType.{form} for {name}.")
             : LostBase(type) is { } lost ? new(name, $"HAIRS does not find the type {lost.Name}, the base of {name}. {OnlySources}")
@@ -736,6 +758,10 @@ internal sealed partial class Win32PInvoke
     {
         if (native.Id is not { } wanted)
             return Undecided($"The metadata has no ID for {native.Interface}.");
+        // As with structs, the metadata often has only the interface for ANSI text.
+        if (!isAnsi && managed.Id is { } stated && native.Interface.EndsWith('A') && native.Interface[..^1] + "W" is var wide &&
+            TypesCalled(image, wide, null).Any(type => InterfaceNamed(image, type)?.Id is { } other && (stated == other || stated == wanted)))
+            return Undecided(DoubtAboutText(native.Interface, wide, stated != wanted));
         if (wanted == managed.Id || isInput && wanted == IUnknownId || !isInput && managed.Id is null)
             return Same;
         if (managed.Id is not { } found)

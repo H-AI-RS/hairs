@@ -4,20 +4,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Reflection.Metadata;
+using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Hairs.Cli.Assurance;
 
 /// <summary>
 /// Finds the place in the metadata that a C# declaration is named after. Its value plays no part, so a wrong one
 /// contradicts the place later, instead of leading to another constant that happens to have it. If the name can stand
-/// for constants with different values, a person has to choose.
+/// for different things, a person has to choose.
 /// </summary>
 internal sealed partial class Win32PInvoke
 {
     /// <summary>Where the metadata has the name of a declaration.</summary>
     /// <param name="Reference">The place, as an entry names it. Null if there is none, or if a person has to choose.</param>
-    /// <param name="Choices">The places with different values between which a person has to choose, the closest names first.</param>
+    /// <param name="Choices">The places between which a person has to choose, the closest names first.</param>
     /// <param name="Unfit">Why no entry can use a place that has the name.</param>
     internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices, string? Unfit = null);
 
@@ -274,4 +277,168 @@ internal sealed partial class Win32PInvoke
     private static IEnumerable<Place> NumbersNamed(MetadataImage image, string name) => image.ConstantsByName[Plain(name)]
         .Select(found => PlaceOf(image, found.Type, found.Field)).OfType<Place>().Where(place => place.Value is not (Guid or string))
         .OrderBy(place => place.Name, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Finds the struct that a C# type is named after. Windows has structs with text twice, and the one for UTF-16 is meant unless
+    /// the code says something else.
+    /// </summary>
+    /// <param name="criterion">The falsification criterion of the type, which often names what the header has.</param>
+    /// <param name="isPlain">Whether nothing but the name can say that the type is for Windows.</param>
+    internal NamedPlace FindStruct(Snapshot metadata, TypeDeclarationSyntax declaration, string? criterion, bool isPlain)
+    {
+        MetadataImage image = Open(metadata);
+        var layout = declaration.AttributeLists.SelectMany(list => list.Attributes).FirstOrDefault(attribute => DeclarationFacts.AttributeName(attribute) == "StructLayout");
+        // A struct such as Section inside of another one is a part of that one, and seldom the SECTION of Windows.
+        bool isPart = IsWord(declaration.Identifier.ValueText) && declaration.Parent is TypeDeclarationSyntax around && IsStruct(around);
+        return FindType(image, metadata, declaration.Identifier.ValueText, layout, "ValueType", criterion, isPlain, isPart) ?? (isPlain ? Nowhere : Choose(metadata, TypesIn(image, criterion, "ValueType")));
+    }
+
+    /// <summary>
+    /// Finds what a delegate is named after: a function type, a method of an interface, or an export. Many interfaces have a method
+    /// of the same name, and the criterion often says which one is meant.
+    /// </summary>
+    internal NamedPlace FindDelegate(Snapshot metadata, DelegateDeclarationSyntax declaration, string? criterion, bool isPlain)
+    {
+        MetadataImage image = Open(metadata);
+        string name = declaration.Identifier.ValueText, own = Suffix.Replace(name, "");
+        int count = declaration.ParameterList.Parameters.Count;
+        var attribute = declaration.AttributeLists.SelectMany(list => list.Attributes).FirstOrDefault(attribute => DeclarationFacts.AttributeName(attribute) == "UnmanagedFunctionPointer");
+        foreach (string candidate in new[] { name, own }.Distinct())
+        {
+            if (FindType(image, metadata, candidate, attribute, "MulticastDelegate", criterion, isPlain) is { } type)
+                return type;
+        }
+
+        // SetConsoleCtrlHandler is a function by itself. But EnumWindowsProc is what EnumWindows calls, and not that function.
+        string[] exports = Exports(name), callbacks = [];
+        // Somebody calls back what has such a name, unless the criterion says something else.
+        bool isCalledBack = exports.Length == 0 && (name.EndsWith("Callback", StringComparison.Ordinal) || name.EndsWith("Handler", StringComparison.Ordinal));
+        if (exports.Length == 0)
+        {
+            exports = Exports(own);
+            callbacks = !CallbackName.IsMatch(name) ? [] : [.. exports.SelectMany(export => CallbacksOf(image, export)).Distinct()];
+            if (callbacks.Length == 1 || callbacks.Length != 0 && !exports.Any(IsCalled))
+                return Choose(metadata, callbacks);
+        }
+
+        if (isPlain)
+            return Nowhere;
+
+        // The interfaces that the criterion names can have a method from their base as well. A method gets its object first.
+        var tables = WordsOf(criterion).SelectMany(word => TypesCalled(image, word, null)).Select(owner => (Owner: owner, Interface: InterfaceNamed(image, owner)))
+            .Where(item => item.Interface is not null).SelectMany(item => item.Interface!.Table.Select(method => (item.Owner, Method: image.Reader.GetString(method.Name)))).Distinct().ToArray();
+        bool hasObject = declaration.ParameterList.Parameters.FirstOrDefault()?.Type is PointerTypeSyntax or IdentifierNameSyntax { Identifier.ValueText: "IntPtr" or "UIntPtr" or "nint" or "nuint" };
+        (string Owner, string Name)[] methods = !hasObject ? [] :
+            [.. new[] { tables.Where(method => Plain(method.Method) == Plain(name)), tables.Where(method => Plain(method.Method) == Plain(own)), tables.Where(method => IsCalled(method.Method)) }.FirstOrDefault(found => found.Any()) ?? []];
+        (string Owner, string Name)[] functions = methods.Length != 0 ? [] : FunctionsIn(exports.Where(IsCalled));
+        if (methods.Length + functions.Length != 0)
+            return ChooseMember(methods, functions);
+        if (TypesIn(image, criterion, "MulticastDelegate") is { Length: > 0 } stated)
+            return Choose(metadata, stated);
+
+        // Without the criterion, only the name says what is meant. So at least the number of parameters has to fit. Nothing in COM has
+        // the convention of C.
+        bool isC = attribute?.ArgumentList?.Arguments.FirstOrDefault()?.Expression.ToString().Split('.')[^1] == "Cdecl";
+        methods = !hasObject || isC ? [] : image.MethodsByName[Plain(name)].Any() ? [.. image.MethodsByName[Plain(name)]] : isCalledBack ? [] : [.. image.MethodsByName[Plain(own)]];
+        functions = callbacks.Length != 0 || isCalledBack ? [] : FunctionsIn(exports);
+        var all = methods.Select(method => (method.Owner, method.Name, Fits: IsFittingMethod(method))).Concat(functions.Select(function => (function.Owner, function.Name, Fits: IsFittingFunction(function)))).ToArray();
+        return all switch
+        {
+            [var single] when !single.Fits => new(null, [], $"{single.Owner}.{single.Name} has the name, but another number of parameters. Add an entry if it is meant."),
+            [] or [_] => ChooseMember(methods, functions),
+            _ => new(null, [.. all.OrderByDescending(found => found.Fits).ThenBy(found => found.Owner, StringComparer.Ordinal).Select(found => $"{found.Owner}.{found.Name}")]),
+        };
+
+        string[] Exports(string export) => [.. new[] { export, export + (CharSetOf(attribute) == "Ansi" ? "A" : "W") }.Where(one => image.FunctionsByName[one].Any())];
+        (string, string)[] FunctionsIn(IEnumerable<string> names) => [.. names.SelectMany(export => image.FunctionsByName[export].Select(function => (function.Type, export))).Distinct()];
+        // Whether the criterion has the declaration of a function in C, such as HRESULT Open(ID2D1GeometrySink **geometrySink).
+        bool IsCalled(string function) => criterion is not null && Regex.IsMatch(criterion, $@"\b{Regex.Escape(function)}\(", RegexOptions.CultureInvariant);
+        // A struct that a method returns is one more parameter.
+        bool IsFittingMethod((string Owner, string Name) method) => InterfaceNamed(image, method.Owner)?.Table.Any(native => image.Reader.StringComparer.Equals(native.Name, method.Name) &&
+            native.DecodeSignature(new NativeTypes(image, EveryProcessor), null) is var signature && signature.ParameterTypes.Length + (signature.ReturnType is AbiStruct ? 2 : 1) == count) == true;
+        bool IsFittingFunction((string Owner, string Name) function) => image.FunctionsByName[function.Name].Any(found => found.Type == function.Owner &&
+            found.Function.DecodeSignature(new NativeTypes(image, EveryProcessor), null).ParameterTypes.Length == count);
+        NamedPlace ChooseMember((string Owner, string Name)[] methods, (string Owner, string Name)[] functions) => (methods, functions) switch
+        {
+            ([], []) => Nowhere,
+            ([var method], []) => new(new(metadata, method.Owner, null, null, method.Name), []),
+            ([], [var function]) => new(new(metadata, function.Owner, function.Name, null), []),
+            _ => new(null, [.. methods.Concat(functions).Select(found => $"{found.Owner}.{found.Name}").Order(StringComparer.Ordinal)]),
+        };
+    }
+
+    // What the name of a delegate has in addition to the function.
+    private static readonly Regex Suffix = new("(?<=.)(?:Proc|Delegate|Callback|Function|Func|Fn|Handler|Method)$", RegexOptions.CultureInvariant);
+
+    private static readonly Regex CallbackName = new("(?:Proc|Callback|Handler)$", RegexOptions.CultureInvariant);
+
+    // The function types that an export takes.
+    private static IEnumerable<string> CallbacksOf(MetadataImage image, string export) => image.FunctionsByName[export]
+        .SelectMany(function => function.Function.DecodeSignature(new NativeTypes(image, EveryProcessor), null).ParameterTypes).OfType<AbiCallback>()
+        .SelectMany(type => TypesCalled(image, type.Name, "MulticastDelegate"));
+
+    // The types of one kind that a criterion names as Windows writes them. BOOL and HWND are no structs in C, so a criterion names
+    // them only for a field.
+    private static string[] TypesIn(MetadataImage image, string? criterion, string kind) => [.. WordsOf(criterion).Where(IsCopied).SelectMany(word => TypesCalled(image, word, kind))
+        .Where(type => !image.TypesNamed(type).Any(definition => IsTypedef(image.Reader, definition)))];
+
+    private static string? CharSetOf(AttributeSyntax? attribute) =>
+        attribute?.ArgumentList?.Arguments.FirstOrDefault(argument => argument.NameEquals?.Name.Identifier.ValueText == "CharSet")?.Expression.ToString().Split('.')[^1];
+
+    // The type with the name of a C# type, or null if there is none. Windows has many types with text twice, and sometimes the one
+    // for ANSI text has no letter.
+    private static NamedPlace? FindType(MetadataImage image, Snapshot metadata, string name, AttributeSyntax? attribute, string kind, string? criterion, bool isPlain, bool isPart = false)
+    {
+        if (isPlain && !IsCopied(name))
+            return null;
+        string? text = CharSetOf(attribute);
+        string[] same = Named(name), wide = Named(name + "W");
+        string[] types = text == "Ansi" ? same.Length != 0 ? same : Named(name + "A")
+            : text is "Unicode" or "Auto" ? wide.Length != 0 ? wide : same
+            : same.Length != 0 && wide.Length != 0 ? [.. same, .. wide] : same.Length != 0 ? same : wide;
+        // RECT is not the Rect of GDI+ if the code copies the name. Otherwise, the criterion can say which one is meant.
+        foreach (string[] better in new[] { types.Where(type => WordsOf(criterion).Contains(SimpleName(type))), IsCopied(name) ? types.Where(type => SimpleName(type).StartsWith(name, StringComparison.Ordinal)) : [] }.Select(found => found.ToArray()))
+        {
+            if (types.Length > 1 && better.Length != 0)
+                types = better;
+        }
+
+        if (types.Length == 0)
+            return null;
+        bool isNamed = types.Any(type => WordsOf(criterion).Contains(SimpleName(type))), isExact = IsCopied(name) && types.Any(type => SimpleName(type).StartsWith(name, StringComparison.Ordinal));
+        // Another type in the criterion counts as much as one whose name is only similar.
+        string[] others = isNamed || isExact ? [] : TypesIn(image, criterion, kind);
+        // GDI+ has classes such as Matrix and Image, and code can use such a word for anything.
+        if (!isNamed && types is [var only] && (isPart || IsWord(SimpleName(only))))
+            return others.Length != 0 ? Choose(metadata, others) : new(null, [], $"{only} has the name, but a single word can also mean something else. Add an entry if it is meant.");
+        return others.Length != 0 ? new(null, [.. others, .. types]) : Choose(metadata, types);
+
+        string[] Named(string candidate) => [.. image.TypesByName[Plain(candidate)].Where(type => IsOfKind(image, type, kind) && (!isPlain || IsCopied(SimpleName(type))))];
+    }
+
+    private static NamedPlace Choose(Snapshot metadata, string[] types) => types.Length == 0 ? Nowhere
+        : types is [var only] ? new(new(metadata, only, null, null), []) : new(null, [.. types.Order(StringComparer.Ordinal)]);
+
+    /// <param name="kind">The base of the type, or null for an interface.</param>
+    private static IEnumerable<string> TypesCalled(MetadataImage image, string name, string? kind) =>
+        image.TypesByName[Plain(name)].Where(type => SimpleName(type) == name && IsOfKind(image, type, kind));
+
+    // WNDCLASSA is for ANSI text, because there is WNDCLASSW as well. CLIPDATA only ends with the same letter.
+    private static bool IsForAnsi(MetadataImage image, string name, string kind) => name.EndsWith('A') && TypesCalled(image, name[..^1] + "W", kind).Any();
+
+    private static bool IsOfKind(MetadataImage image, string type, string? kind) => image.TypesNamed(type)
+        .Any(definition => kind is null ? definition.Attributes.HasFlag(TypeAttributes.Interface) : IsBasedOn(image.Reader, definition, kind) &&
+            // The metadata has a struct without fields for the ID of each class.
+            (kind != "ValueType" || definition.GetFields().Any(field => !image.Reader.GetFieldDefinition(field).Attributes.HasFlag(FieldAttributes.Static))));
+
+    private static bool IsStruct(TypeDeclarationSyntax type) => type is StructDeclarationSyntax or RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.StructKeyword };
+
+    private static bool IsWord(string name) => name.Any(char.IsLower) && name.Count(char.IsUpper) <= 1 && !name.Contains('_');
+
+    // Names in C# have small letters and no underscores.
+    private static bool IsCopied(string name) => HasSeveralWords(name) || !name.Any(char.IsLower);
+
+    private static IEnumerable<string> WordsOf(string? text) => Word.Matches(text ?? "").Select(match => match.Value).Distinct();
+
+    private static readonly Regex Word = new("[A-Za-z_][A-Za-z0-9_]*", RegexOptions.CultureInvariant);
 }

@@ -250,6 +250,12 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             .Where(found => (found.Function.Attributes & MethodAttributes.PinvokeImpl) != 0)
             .ToLookup(found => Reader.GetString(found.Function.GetImport().Name), StringComparer.Ordinal);
 
+        /// <summary>The methods that interfaces declare, by their names in the form of <see cref="Plain"/>.</summary>
+        internal ILookup<string, (string Type, string Method)> MethodsByName => methods ??= types
+            .SelectMany(named => named.Where(type => type.Attributes.HasFlag(TypeAttributes.Interface)).SelectMany(type => type.GetMethods())
+                .Select(handle => (Type: named.Key, Method: Reader.GetString(Reader.GetMethodDefinition(handle).Name)))).Distinct()
+            .ToLookup(found => Plain(found.Method), StringComparer.Ordinal);
+
         /// <summary>The libraries of these functions.</summary>
         internal IReadOnlySet<string> Libraries => libraries ??= Enumerable.Range(1, Reader.GetTableRowCount(TableIndex.ModuleRef))
             .Select(row => Reader.GetString(Reader.GetModuleReference(MetadataTokens.ModuleReferenceHandle(row)).Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -260,6 +266,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
 
         private ILookup<Guid, string>? interfaces;
         private ILookup<string, (string Type, MethodDefinition Function)>? functions;
+        private ILookup<string, (string Type, string Method)>? methods;
         private HashSet<string>? libraries;
         private ILookup<string, (string Type, FieldDefinition Field)>? constants;
         private ILookup<string, IGrouping<string, (string Type, FieldDefinition Field)>>? endings;

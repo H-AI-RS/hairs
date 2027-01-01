@@ -164,12 +164,13 @@ public sealed class Win32PInvokeTests
     [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
     [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
     [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
-    // A name for the padding moves nothing, and neither does a field that is left out. But a number is not read together with its padding.
+    // A name for the padding moves nothing, and neither does a field that is left out. A number that is read together with its padding
+    // can be wrong, but only if the code uses it.
     [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x64", "net10.0")]
     [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "LayoutKind.Sequential)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;\n    public int Inherit;",
         "LayoutKind.Sequential, Size = 24)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
     [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]
@@ -1340,9 +1341,9 @@ public sealed class Win32PInvokeTests
 
     [Theory(Timeout = 600000)]
     [InlineData("[DllImport(\"kernel32.dll\")] static extern int CloseHandle(nint handle);", "HAIRS does not find the attribute DllImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
-    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]
-    [InlineData("[I.LibraryImport(Library)] static partial int CloseHandle(nint handle);", "HAIRS cannot read the name of the library or of the function.")]
-    [InlineData("[I.LibraryImport(\"kernel32.dll\", EntryPoint = Name)] static partial int CloseHandle(nint handle);", "HAIRS cannot read the name of the library or of the function.")]
+    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "HAIRS does not find Library in the attribute DllImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("[I.LibraryImport(Library)] static partial int CloseHandle(nint handle);", "HAIRS does not find Library in the attribute LibraryImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("[I.LibraryImport(\"kernel32.dll\", EntryPoint = Name)] static partial int CloseHandle(nint handle);", "HAIRS does not find Name in the attribute LibraryImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
     [InlineData("[I.LibraryImport(\"kernel32.dll\")] static int CloseHandle(nint handle) => 0;", "With LibraryImport, only a static partial method without a body can be compared.")]
     [InlineData("[I.DllImport(\"kernel32.dll\")] extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]
     [InlineData("[System.Obsolete] static extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]

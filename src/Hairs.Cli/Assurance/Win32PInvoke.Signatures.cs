@@ -39,10 +39,11 @@ internal sealed partial class Win32PInvoke
         internal bool IsCopied { get; init; }
     }
 
-    /// <param name="method">A method of an interface, or an import, which is static.</param>
+    /// <param name="method">A method of an interface, an import, which is static, or the one of a delegate.</param>
     /// <param name="called">Why Windows can call the method in C#, or null if it only is the other way around.</param>
+    /// <param name="hasObject">Whether a delegate stands for a method, so that its first parameter is the object.</param>
     private void CompareTypes(MetadataImage image, string name, MethodDefinition native, IMethodSymbol method, Marshalling marshalling, Called? called,
-        Platform platform, List<Property> properties)
+        Platform platform, List<Property> properties, bool hasObject = false)
     {
         compared.Clear();
         int pointerSize = platform.PointerSize;
@@ -54,14 +55,12 @@ internal sealed partial class Win32PInvoke
         List<NativeParameter> wanted = ParametersOf(reader, native, signature);
         Abi result = signature.ReturnType;
 
-        bool isFunction = method.IsStatic;
+        bool isFunction = method.IsStatic || method.MethodKind is MethodKind.DelegateInvoke;
         var parameters = method.Parameters.Select(parameter => ParameterOf(parameter, marshalling, called is not null)).ToList();
-        if (isFunction && marshalling == Disabled && method.Parameters.FirstOrDefault(parameter => parameter.RefKind is not RefKind.None) is { } reference)
-            parameters[reference.Ordinal] = new(new AbiUnknown("ref", $"{WithoutMarshalling} cannot hand over a reference.") { IsRefused = true }, null, null);
         // Only DllImport has an option for it. LibraryImport always returns what Windows does.
         bool isPreserved = isFunction && method.GetDllImportData() is null || method.MethodImplementationFlags.HasFlag(MethodImplAttributes.PreserveSig);
         Abi returned = ResultOf(method, marshalling, isPreserved);
-        if (isFunction && !isPreserved && marshalling == Disabled)
+        if (isFunction && !isPreserved && marshalling.IsOff)
         {
             properties.Add(new(name + ".return", "failed", result.Name, returned.Name, $"{WithoutMarshalling} refuses PreserveSig = false."));
             return;
@@ -81,16 +80,21 @@ internal sealed partial class Win32PInvoke
             parameters.Insert(language, new(new AbiNumber("uint", "u4"), null, null));
 
         // A method of Windows writes a struct that it returns to a pointer in front of the parameters. C# can declare it there.
-        if (!isFunction && result is AbiStruct && returned is not AbiStruct && parameters.Count == wanted.Count + 1)
+        if ((!isFunction || hasObject) && result is AbiStruct && returned is not AbiStruct && parameters.Count == wanted.Count + (hasObject ? 2 : 1))
         {
-            wanted = [new(new AbiPointer(result), ParameterAttributes.Out, null, false, null), .. wanted.Select(parameter => parameter with { Count = parameter.Count is var (count, isBytes) ? (count + 1, isBytes) : null })];
-            result = returned is AbiNumber { Code: "void" } ? returned : wanted[0].Type;
+            NativeParameter place = new(new AbiPointer(result), ParameterAttributes.Out, null, false, null);
+            wanted = [place, .. Shifted(wanted)];
+            result = returned is AbiNumber { Code: "void" } ? returned : place.Type;
         }
+
+        if (hasObject)
+            wanted = [new(new AbiPointer(null), ParameterAttributes.In, null, false, null), .. Shifted(wanted)];
 
         if (isFunction && returnsValue && result is AbiNumber { Code: "void" })
             properties.Add(new(name + ".return", "failed", "void", returned.Name, "Windows returns nothing here, so the code gets a value without a meaning."));
         else Add(name + ".return", result, returned, isInput: false,
-            isInput => isFunction ? Compare(image, result, returned, pointerSize, isInput) : CompareResult(image, result, returned, pointerSize, marshalling.IsBuiltIn, isInput),
+            isInput => hasObject && result is AbiStruct ? new("failed", "Windows returns the struct of a method through a pointer. Declare it as the second parameter, with out.")
+                : isFunction ? Compare(image, result, returned, pointerSize, isInput) : CompareResult(image, result, returned, pointerSize, marshalling.IsBuiltIn, isInput),
             !isPreserved && AttributeValue(reader, native.GetCustomAttributes(), Annotations, "CanReturnMultipleSuccessValuesAttribute") is not null
                 ? "Windows has several codes for success here. Without PreserveSig, the code does not see which one it was."
             : returned is not AbiText ? null : isFunction ? ReleasesText
@@ -140,9 +144,14 @@ internal sealed partial class Win32PInvoke
                 properties.AddRange(CompareStructs(image, part + ".layout", one, another, pointerSize, comparison.Pointer, isInput, HintOf(actual)));
         }
 
-        static string Direction(bool reads, bool writes) => reads && writes ? "in and out" : writes ? "out" : "in";
-        static string? ParameterAt(int? index) => index is null ? null : FormattableString.Invariant($"parameter[{index}]");
+        // The same parameters behind another one.
+        static IEnumerable<NativeParameter> Shifted(IEnumerable<NativeParameter> parameters) =>
+            parameters.Select(parameter => parameter with { Count = parameter.Count is var (count, isBytes) ? (count + 1, isBytes) : null });
     }
+
+    private static string Direction(bool reads, bool writes) => reads && writes ? "in and out" : writes ? "out" : "in";
+
+    private static string? ParameterAt(int? index) => index is null ? null : FormattableString.Invariant($"parameter[{index}]");
 
     private static List<NativeParameter> ParametersOf(MetadataReader reader, MethodDefinition method, MethodSignature<Abi> signature)
     {
@@ -175,14 +184,15 @@ internal sealed partial class Win32PInvoke
     }
 
     /// <param name="method">An import, a method of an interface, or the one of a delegate.</param>
-    private static Abi ResultOf(IMethodSymbol method, Marshalling marshalling, bool isPreserved)
+    /// <param name="isCalled">Whether Windows calls a delegate. Then it is a contradiction anyway if that returns a class for a handle.</param>
+    private static Abi ResultOf(IMethodSymbol method, Marshalling marshalling, bool isPreserved, bool isCalled = false)
     {
         if (method.ReturnsByRef || method.ReturnsByRefReadonly)
             return new AbiUnknown("ref", "HAIRS does not know how .NET gets a reference from Windows.");
         Abi result = ManagedType(method.ReturnType, method.GetReturnTypeAttributes(), marshalling);
         string? refused = marshalling.Rules is not Rules.Function ? null
             : method.ReturnType is IArrayTypeSymbol ? "The runtime cannot return an array."
-            : result is AbiNumber { IsHandle: true } && !marshalling.IsDelegate ? CannotMake(method.ReturnType)
+            : result is AbiNumber { IsHandle: true } && !isCalled ? CannotMake(method.ReturnType)
             : result is AbiStruct { IsConverted: true } && isPreserved ? "The runtime cannot return a VARIANT."
             : result is AbiStruct { IsConverted: false } && !isPreserved ? "Without PreserveSig, the runtime cannot return a struct." : null;
         return refused is null ? result : new AbiUnknown(result.Name, refused) { IsRefused = true };
@@ -257,6 +267,9 @@ internal sealed partial class Win32PInvoke
     /// <param name="isCalled">Whether Windows calls the method in C#.</param>
     private static ManagedParameter ParameterOf(IParameterSymbol parameter, Marshalling marshalling, bool isCalled = false)
     {
+        if (parameter.RefKind is not RefKind.None && marshalling.IsOff)
+            return new(new AbiUnknown("ref", $"{WithoutMarshalling} cannot hand over a reference.") { IsRefused = true }, null, null);
+
         var attributes = parameter.GetAttributes();
         Abi type = ManagedType(parameter.Type, attributes, marshalling);
         if (parameter.RefKind is not RefKind.None && marshalling.Rules is Rules.Function or Rules.Com)
@@ -325,9 +338,13 @@ internal sealed partial class Win32PInvoke
     }
 
     // Why another build can see other types in the signatures than the selected one, or null.
-    private static string? DoubtAbout(LayoutProject project, IReadOnlyCollection<IMethodSymbol> methods, IEnumerable<INamedTypeSymbol> others)
+    /// <param name="others">Types whose own members do not count.</param>
+    /// <param name="whole">A struct or a delegate that counts with all of its parts.</param>
+    private static string? DoubtAbout(LayoutProject project, IReadOnlyCollection<IMethodSymbol> methods, IEnumerable<INamedTypeSymbol> others, INamedTypeSymbol? whole = null)
     {
         var types = new HashSet<INamedTypeSymbol>(others, SymbolEqualityComparer.Default);
+        if (whole is not null)
+            Visit(whole);
         foreach (IMethodSymbol method in methods)
             VisitMethod(method);
         return types.Where(type => type.TypeKind is not TypeKind.Struct).Select(project.DoubtAbout).FirstOrDefault(doubt => doubt is not null) ??
