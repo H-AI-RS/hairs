@@ -190,9 +190,10 @@ internal sealed partial class Win32PInvoke
 
             // VtblPresent does not fit a comment with Present1, and VtblBitmapGetSize does not fit one with ID2D1RenderTarget.
             bool isClear = closest.Any(Explains);
-            SlotPlace[] others = [.. InOtherSlots(sources.SelectMany(source => source.Places), closest)], stated = [.. pairs.Where(pair => closest.Any(place => place.Type == pair.Type))];
-            return Decide([.. closest, .. stated.Where(pair => methods.Any(method => Plain(pair.Method).StartsWith(Plain(method), StringComparison.Ordinal))), .. isClear ? [] : InOtherSlots(Having(own!.Similar), closest)],
-                canState && isClear && others.Length == 0, [.. others, .. stated, .. around is { IsWritten: false } ? Having(around.Similar).Where(Fits) : []]);
+            SlotPlace[] others = [.. InOtherSlots(sources.SelectMany(source => source.Places), closest)];
+            var longer = pairs.Where(pair => closest.Any(place => place.Type == pair.Type) && methods.Any(method => Plain(pair.Method).StartsWith(Plain(method), StringComparison.Ordinal)));
+            return Decide([.. closest, .. longer, .. isClear ? [] : InOtherSlots(Having(own!.Similar), closest)],
+                canState && isClear && others.Length == 0, [.. others, .. around is { IsWritten: false } ? Having(around.Similar).Where(Fits) : []]);
         }
 
         private NamedPlace? FromUnknownInterface() => UnknownIn(image, comments.Near).FirstOrDefault(type => !written.Any(pair => pair.Type == type)) is { } type ? Missing(type) : null;
@@ -217,7 +218,7 @@ internal sealed partial class Win32PInvoke
                     return Decide(places.Where(place => hint.Whole.Contains(place.Type) && Fits(place)).ToArray() is [var likely] ? [likely] : places, canState: false);
             }
 
-            return around is { IsWritten: true } ? Nowhere : null;
+            return null;
         }
 
         private NamedPlace? FromClassComment() => Having(InterfacesIn(image, comments.Class)) is { Length: > 0 } places ? Decide(places, canState: false) : null;

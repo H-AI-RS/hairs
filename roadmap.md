@@ -16,7 +16,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 | Review wizard | Complete for declarations and piloted on Broiler.Native. |
 | Deterministic verification | A declaration that contradicts its approved reference fails the check, and so does a policy that cannot be applied. Constants that match can satisfy the release gate. P/Invoke declarations that match still need a signature. |
 | Packages | A manually started workflow publishes `Hairs` and `Hairs.Cli` as `0.1.0` previews. |
-| HAIRS checked by HAIRS | The gate fails. 285 of 1,545 relevant units are assessed, and none is human-reviewed. |
+| HAIRS checked by HAIRS | The gate fails. 285 of 1,635 relevant units are assessed, and none is human-reviewed. |
 
 ---
 
@@ -45,7 +45,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 
 ### 2. Get HAIRS through its own gate
 
-`hairs assurance check --root .` reports 2,404 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 1,263: 1,260 units without an assessment (883 in the CLI, 377 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
+`hairs assurance check --root .` reports 2,604 violations. Most exist because the reports, the manifest and many headers were not regenerated after recent changes. `generate` brings the number down to 1,353: 1,350 units without an assessment (973 in the CLI, 377 in the library), two type criteria that repeat a member's, and one comment in `CSharpAssuranceScanner.cs` that J5 mistakes for a generated header.
 
 - [ ] Reassess the seven units in `AssuranceChecks`, `AssuranceGenerator` and `AssuranceInsertion` whose code changed after their assessment. Do this first, because `generate` stamps the new fingerprint on the old assessment.
 - [ ] Run `generate`, refresh `unannotated.json`, which lists 468 units, and commit the result.
@@ -57,7 +57,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 - [ ] Run `assurance check`, `coverage` and `supply-chain` on HAIRS itself, as information first and as a required check once item 2 is done.
-- [ ] Download the pinned Windows metadata so that the 55 test cases that need it are no longer skipped.
+- [ ] Download the pinned Windows metadata so that the 61 test cases that need it are no longer skipped.
 
 ### 4. Record file reviews from the CLI
 

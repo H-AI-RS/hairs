@@ -246,7 +246,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             string wanted = Plain(name);
             interfaceEndings ??= types.Where(named => named.Any(type => type.Attributes.HasFlag(TypeAttributes.Interface))).Select(named => (Type: named.Key, Name: SimpleName(named.Key).Replace("_", "", StringComparison.Ordinal)))
                 .SelectMany(named => new[] { named, (named.Type, Name: VersionAtEnd.Replace(named.Name, "")) }).Distinct().ToLookup(named => Plain(named.Name[^Math.Min(few, named.Name.Length)..]), StringComparer.Ordinal);
-            return (wanted.Length == 0 ? [] : wanted.Length < few ? interfaceEndings.SelectMany(group => group) : interfaceEndings[wanted[^few..]])
+            return (wanted.Length < few ? interfaceEndings.SelectMany(group => group) : interfaceEndings[wanted[^few..]])
                 .Where(named => named.Name.EndsWith(wanted, StringComparison.OrdinalIgnoreCase) && !char.IsLower(named.Name[^wanted.Length])).Select(named => named.Type).Distinct();
         }
 
