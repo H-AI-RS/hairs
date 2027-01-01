@@ -465,9 +465,9 @@ internal sealed partial class Win32PInvoke
         LayoutStorage? expected = native.Layout(shown), actual = managed.Layout(shown);
         string? reason = expected is null ? $"HAIRS cannot read the layout of {native.Name} in the metadata yet."
             : actual is null ? $"HAIRS cannot tell the layout of {managed.Name}. It reads only structs of the project whose fields are numbers, pointers or such structs."
-            : result == "passed" ? expected.Fields.Any(field => !IsCovered(field, actual)) ? $"{managed.Name} does not name every field of {native.Name}." : null
-            : IsLonger(expected, actual) ? FormattableString.Invariant($"{managed.Name} begins like {native.Name}, but has {actual.Size} bytes instead of {expected.Size}. Some methods take a longer struct as well.")
-            : expected.Size != actual.Size ? FormattableString.Invariant($"{managed.Name} has {actual.Size} bytes, and {native.Name} has {expected.Size}.")
+            : result == "passed" ? expected.Fields.Any(field => !IsCovered(field, actual)) ? "The code does not name every field that Windows has." : null
+            : IsLonger(expected, actual) ? FormattableString.Invariant($"The struct begins like the one in Windows, but has {actual.Size} bytes instead of {expected.Size}. Some methods take a longer struct as well.")
+            : expected.Size != actual.Size ? FormattableString.Invariant($"The struct has {actual.Size} bytes in the code, and {expected.Size} in Windows.")
             : Difference(expected, actual);
         // The two sizes of pointers can have different results.
         return new(name, result, expected?.Description, actual?.Description, Sentences(reason, results.All(item => item.Result == result) || reason is null ? null
@@ -482,10 +482,10 @@ internal sealed partial class Win32PInvoke
         static bool IsCovered(LayoutField field, LayoutStorage by) => by.Fields.Any(other => other.Overlaps(field));
 
         // The first place where the two differ.
-        string Difference(LayoutStorage expected, LayoutStorage actual)
+        static string Difference(LayoutStorage expected, LayoutStorage actual)
         {
             long offset = actual.Fields.Except(expected.Fields).Concat(expected.Fields.Where(field => !IsCovered(field, actual))).Min(field => field.Offset);
-            return FormattableString.Invariant($"At byte {offset}, {native.Name} has {At(expected)}, and {managed.Name} has {At(actual)}.");
+            return FormattableString.Invariant($"At byte {offset}, Windows has {At(expected)}, and the code has {At(actual)}.");
 
             string At(LayoutStorage layout) => layout.Fields.Where(field => field.Offset <= offset && offset < field.Offset + field.Size).Cast<LayoutField?>().FirstOrDefault() switch
             {

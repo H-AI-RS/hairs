@@ -100,7 +100,7 @@ public sealed class Win32ComInterfaceTests
         public struct Handle { public IntPtr Value; }
         public struct Code { public int Value; }
         [StructLayout(LayoutKind.Sequential)] public class Pair { public int X; public int Y; }
-        [StructLayout(LayoutKind.Sequential)] public class Derived : Pair { }
+        [StructLayout(LayoutKind.Sequential)] public class Derived : Pair { public int Z; public int W; }
         public struct Around { public Pair Both; }
         public class Free { public int X; public int Y; }
         [NativeMarshalling(typeof(Kind))] public struct Special { public int X; public int Y; }
@@ -302,6 +302,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] uint language, [In] int a)", "[PreserveSig, LCIDConversion(0)] int M(int a)", Old, "passed")]
     [InlineData("HRESULT M([In] int a, [In] uint language)", "[PreserveSig, LCIDConversion(1)] int M(int a)", Old, "passed")]
     [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(Action a)", Old, "incomplete", "WNDPROC", "Action", "HAIRS cannot tell yet what Windows gets for this Action.")]
+    // The runtime does not know this attribute, so it is a mistake.
+    [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M([MarshalUsing(typeof(BStrStringMarshaller))] string a)", Old, "incomplete", "BSTR", "string", "string is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     // Nobody can see in the code what .NET makes of an array, an object or a string, so the output says it.
     [InlineData("HRESULT M([Out] void* a)", "[PreserveSig] int M([Out] byte[] a)", Old, "incomplete", "void*", "SAFEARRAY*",
         "Windows does not say what the pointer leads to, and .NET hands over SAFEARRAY*. With ComImport, byte[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
@@ -397,6 +399,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out, Const] ushort** a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPWStr)] out string a)", "incomplete", "parameter[0]", "ushort**", "PWSTR*", KeptText)]
     [InlineData("HRESULT M([Out, Const] PWSTR* a)", "[PreserveSig] int M(out IntPtr a)", "passed")]
     [InlineData("HRESULT M([In, Const] PWSTR a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPWStr)] string a)", "passed")]
+    [InlineData("HRESULT M([In, Const] PWSTR* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPWStr)] in string a)", "passed")]
     [InlineData("[return: Const] PWSTR M()", "[PreserveSig] [return: MarshalAs(UnmanagedType.LPWStr)] string M()", "incomplete", "return", "PWSTR", "PWSTR", KeptText)]
     [InlineData("[return: Const] PWSTR M()", "[PreserveSig] IntPtr M()", "passed")]
     [InlineData("PWSTR M()", "[PreserveSig] [return: MarshalAs(UnmanagedType.LPWStr)] string M()", "passed")]
@@ -476,11 +479,11 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] SCALE a)", "[PreserveSig] int M(int a)", "incomplete", "parameter[0]", "SCALE", "int", "int can have the size of SCALE, but only one of them is a struct.")]
     // Behind a pointer, a longer struct does no harm. In an array, every struct after the first one would be at another place.
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Triple a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", "sequential(pack=8, size=0, bytes=12, align=4)[0:i4, 4:i4, 8:i4]",
-        "Triple begins like POINT, but has 12 bytes instead of 8. Some methods take a longer struct as well.")]
+        "The struct begins like the one in Windows, but has 12 bytes instead of 8. Some methods take a longer struct as well.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Triple a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", "sequential(pack=8, size=0, bytes=12, align=4)[0:i4, 4:i4, 8:i4]",
-        "Triple has 12 bytes, and POINT has 8.")]
+        "The struct has 12 bytes in the code, and 8 in Windows.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] Triple[] a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", "sequential(pack=8, size=0, bytes=12, align=4)[0:i4, 4:i4, 8:i4]",
-        "Triple has 12 bytes, and POINT has 8.")]
+        "The struct has 12 bytes in the code, and 8 in Windows.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "Only one of POINT and int is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, "HAIRS cannot tell the layout of Loose. It reads only structs of the project whose fields are numbers, pointers or such structs.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Special a)", "incomplete", "parameter[0]", "POINT", "Special", "HAIRS cannot tell yet what Windows gets for this Special.")]
@@ -489,11 +492,11 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] WIDE* a)", "[PreserveSig] int M(in Packed a)", "passed")]
     // The sizes of pointers can have different results.
     [InlineData("HRESULT M([In] LINK* a)", "[PreserveSig] int M(in Link a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:pointer-sized, 8:i4]", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]",
-        "Link has 8 bytes, and LINK has 16. This is so for pointers of eight bytes. If the code is not for them, select a platform with --platform.")]
+        "The struct has 8 bytes in the code, and 16 in Windows. This is so for pointers of eight bytes. If the code is not for them, select a platform with --platform.")]
     [InlineData("HRESULT M([In] LINK* a)", "[PreserveSig] int M(in Halves a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:pointer-sized, 4:i4]", "sequential(pack=8, size=0, bytes=8, align=4)[0:pointer-sized, 4:u2, 6:u2]",
-        "At byte 4, LINK has a number of 4 bytes, and Halves has a number of 2 bytes.")]
+        "At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     // The padding at the end hides that a field is missing.
-    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(in Short a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4, 12:i4]", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4]", "At byte 12, TWO has a number of 4 bytes, and Short has no field.")]
+    [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(in Short a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4, 12:i4]", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4]", "At byte 12, Windows has a number of 4 bytes, and the code has no field.")]
     [InlineData("HRESULT M([In] PROPERTYKEY* a)", "[PreserveSig] int M(in Key a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(in Guid a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(Guid a)", "failed", "parameter[0]", "Guid*", "Guid")]
@@ -516,17 +519,17 @@ public sealed class Win32ComInterfaceTests
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; [FieldOffset(16)] public uint Tail; }", "passed")]
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public double Content; [FieldOffset(16)] public uint Tail; }", "incomplete")]
     // A struct that states its size or its offsets can leave a field out. Any other one may have forgotten it.
-    [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; }", "passed", true, "Mine does not name every field of MIXED.")]
-    [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(8)] public long Content; [FieldOffset(16)] public uint Tail; }", "passed", true, "Mine does not name every field of MIXED.")]
-    [InlineData("[StructLayout(LayoutKind.Sequential, Size = 24)] public struct Mine { public byte Kind; public long Content; }", "passed", true, "Mine does not name every field of MIXED.")]
-    [InlineData("struct Mine { public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(8)] public long Number; }", "passed", true, "Mine does not name every field of MIXED.")]
+    [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; }", "passed", true, "The code does not name every field that Windows has.")]
+    [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(8)] public long Content; [FieldOffset(16)] public uint Tail; }", "passed", true, "The code does not name every field that Windows has.")]
+    [InlineData("[StructLayout(LayoutKind.Sequential, Size = 24)] public struct Mine { public byte Kind; public long Content; }", "passed", true, "The code does not name every field that Windows has.")]
+    [InlineData("struct Mine { public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(8)] public long Number; }", "passed", true, "The code does not name every field that Windows has.")]
     [InlineData("struct Mine { public byte Kind; public byte Padding; public long Content; public uint Tail; }", "incomplete")]
     [InlineData("struct Mine { public long Content; public long Second; public uint Tail; }", "failed")]
     // In a union, nobody says which field is meant. Outside of one, half a number is never right.
     [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public short Content; [FieldOffset(16)] public uint Tail; }", "incomplete", true,
-        "At byte 8, MIXED has a number of 8 bytes, and Mine has a number of 2 bytes.")]
+        "At byte 8, Windows has a number of 8 bytes, and the code has a number of 2 bytes.")]
     [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; [FieldOffset(16)] public ushort Tail; }", "failed", true,
-        "At byte 16, MIXED has a number of 4 bytes, and Mine has a number of 2 bytes.")]
+        "At byte 16, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(4)] public long Content; [FieldOffset(12)] public uint Tail; }", "failed")]
     [InlineData("[StructLayout(LayoutKind.Auto)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "incomplete", false)]
     [InlineData("struct Mine { public byte Kind; public long Content; [MarshalAs(UnmanagedType.U4)] public uint Tail; }", "incomplete", false)]
@@ -972,6 +975,22 @@ public sealed class Win32ComInterfaceTests
         Assert.Contains($"Probe.IWidget [win32-com-interface] {result}", output);
         Assert.Equal(result == "incomplete", output.Contains(
             "    HAIRS does not find the attribute PreserveSig, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code."));
+    }
+
+    // The attributes of a struct and of its fields count as well, wherever it is declared.
+    [Theory(Timeout = 600000)]
+    [InlineData("using System.Runtime.InteropServices;\nnamespace Probe; [StructLayout(LayoutKind.Sequential, Size = 8)] public struct Count { public uint Value; }", "failed")]
+    [InlineData("namespace Probe; [StructLayout(LayoutKind.Sequential, Size = 8)] public struct Count { public uint Value; }", "incomplete")]
+    [InlineData("namespace Probe; public struct Count { [MarshalAs(UnmanagedType.U8)] public uint Value; }", "incomplete")]
+    [InlineData("namespace Probe; public struct Count { [Missing] public uint Value; }", "passed")]
+    public void An_attribute_of_a_struct_can_be_missing(string types, string result)
+    {
+        using var project = new TemporaryComponent();
+        project.Write("Types.cs", types);
+        Verify(project, Interface("[PreserveSig] int Notify(IntPtr name, Count count);"), Entry(project), tier: 2);
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains($"Probe.IWidget [win32-com-interface] {result}", output);
+        Assert.Equal(result == "incomplete", output.Contains("    slot[3].Notify.parameter[1]: incomplete (expected uint, found Count). HAIRS cannot tell the size of Count."));
     }
 
     // A project can be for one platform only.
