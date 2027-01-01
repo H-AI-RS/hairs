@@ -2,7 +2,7 @@
 
 The Windows baseline covers `CloseHandle`, `CreateFileW`, `ReadFile`, `EnumWindows`, `WriteFile`, and the change-notification handle APIs with the pinned Microsoft.Windows.SDK.Win32Metadata package (`71.0.60-preview`) and commit-pinned Microsoft documentation. The `Release` and `net10.0` fixture covers x86, x64, and ARM64. Each platform has 15 pending human-review findings (`J11`). See the [verification workflow](workflow.md#deterministic-verification) for the supported project expressions and current limits.
 
-The items under "Next" were inferred in December 2026 from those limits and from test runs. A maintainer has not confirmed them yet. This verifier is one part of [deterministic verification](deterministic-verification-roadmap.md), whose roadmap covers constants, COM interfaces, other sources and what a result is worth. The overall plan is in the [roadmap](roadmap.md).
+The items under "Next" were inferred from those limits and from test runs, most of them in December 2026. A maintainer has not confirmed them yet. This verifier is one part of [deterministic verification](deterministic-verification-roadmap.md), whose roadmap covers constants, COM interfaces, other sources and what a result is worth. The overall plan is in the [roadmap](roadmap.md).
 
 ## Done
 
@@ -14,8 +14,9 @@ The items under "Next" were inferred in December 2026 from those limits and from
 - **Installed SDK comparison added.** Controlled fixtures compare Compile items, output-bearing project references, effective build properties, compiler defines, and nearest compatible framework selection. HAIRS selects and propagates the nearest supported plain .NET framework, legacy .NET Core target, or .NET Standard fallback and surfaces unsupported selections or conflicting reference builds as incomplete.
 
 - **Equal declarations no longer fail.** The checks compare what is stored where: an integer may have the other sign, `nint` can stand for a pointer, `kernel32` for `kernel32.dll`, and a struct may leave out an alternative of a union, as `NativeOverlapped` does. A type that HAIRS cannot judge, such as one that the code defines itself, is incomplete. In a test, 9 of 12 correct ways to write the same import used to fail. That matters more now, because a contradiction stops the check ([step 1](deterministic-verification-roadmap.md#1-make-every-result-count)).
+- **Imports are read as .NET does.** HAIRS used to read the text of an import and knew only one way to write it. Now it reads the symbols of the compiler and applies the rules of the source generator or of the runtime, the same as for COM interfaces. Tests compare it with both: with the imports that the generator writes, and with the struct layouts that the runtime uses. In a test with 18,000 imports made from the metadata, none failed. Of 7,316 that were wrong on purpose, 3 passed: two with swapped fields or parameters of the same type, and one with a longer list at the end of a struct.
 - **Conditional code follows the project.** Without `--target-framework`, HAIRS uses the frameworks that the project names. If the possible builds read an import or a struct differently, the result is incomplete and says which option helps. Before, HAIRS could compare code that the project never compiles. [How it works](workflow.md#symbols-and-project-files)
-- **Every incomplete result has a reason.** The report names the attribute, option or spelling that HAIRS cannot read, and shows the first compiler errors if a project does not compile for a layout check.
+- **Every incomplete result has a reason.** The report names the attribute, option or spelling that HAIRS cannot read, or names the type that it does not find.
 
 ## Next
 
@@ -36,46 +37,38 @@ The 33 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_
 
 ### 3. Cover more interop declarations
 
-Declarations in the right column come back as incomplete today and fall back to human review.
+HAIRS reads imports as people write them now ([how it works](workflow.md#compare-imports-with-windows)). Declarations in the right column still come back as incomplete and fall back to human review.
 
 | Area | Supported today | Incomplete today |
 |---|---|---|
-| Import | `DllImport` on `static extern` methods | `LibraryImport` |
-| Attribute names | Fully qualified, starting with `global::` | Short names with a `using` directive |
-| Other attributes on the method | None | Any, such as `DefaultDllImportSearchPaths` or `SupportedOSPlatform` |
-| Import options | `EntryPoint`, `CallingConvention`, `SetLastError`, `ExactSpelling`, `PreserveSig = true` | Any other, such as `CharSet` |
-| Parameters | By value | `ref`, `in`, `out` |
-| Strings | `char*`, `ushort*`, and input strings as `LPWStr` | ANSI strings, other output buffers |
-| Arrays | Input `byte[]` with `SizeParamIndex` | Output arrays, other element types |
-| Callbacks | Function pointer for `WNDENUMPROC` | Other callback types, delegates |
-| Owned handles | `SafeHandleMinusOneIsInvalid`, released through `kernel32.dll` | Raw handles, other `SafeHandle` base classes and libraries |
-| Windows types | `BOOL`, `HANDLE`, `HWND`, `LPARAM`, `PWSTR` | `WPARAM`, `LRESULT`, `HRESULT`, `HMODULE`, `PSTR` |
-| Structs behind pointers | `SECURITY_ATTRIBUTES`, `OVERLAPPED` | Other structs, inline arrays, fixed buffers |
+| Import | `LibraryImport` and `DllImport` with all their options, and any other attribute | An entry point that is a number |
+| Names | Aliases, `using` directives, constants in attributes | What comes from packages or generated code |
+| Parameters | Numbers, enums, handles, text, objects, by value or by reference | Types with a marshaller of their own |
+| Arrays | Numbers, text and structs, also as spans | Arrays of classes |
+| Callbacks | Function pointers and delegates, also in structs | A function that gets another function |
+| Structs | Numbers, pointers, text, and arrays of a fixed length | Generic structs |
+| Owned handles | Every `SafeHandle` as a handle. Who releases it, for a `SafeHandleMinusOneIsInvalid` with a function of `kernel32.dll` | Who releases other handles |
 
-**Measured need.** Broiler.Native (commit `837aec7`) has 191 Windows imports, and the pinned metadata knows 190 of them. All 190 come back as incomplete, because 188 use `LibraryImport` and two use short attribute names. To see what is needed after that, the imports were rewritten in a copy to the form that HAIRS reads. 37 of them then passed. The others need one or more of these:
+**Result.** Broiler.Native (commit `837aec7`) has 191 Windows imports. Before, all of them came back as incomplete. Now 147 match on x64, and none contradicts Windows. In 40 others, only the last error differs from the metadata. HAIRS cannot judge the remaining four:
 
-| Needed | Imports |
-|---|---:|
-| `LibraryImport` and short attribute names | 190 |
-| Handle types such as `HDC` and `HGLOBAL`, and `WPARAM` and `LRESULT` | 68 |
-| `ref`, `in` and `out` parameters | 55 |
-| `HRESULT` | 52 |
-| Other structs behind pointers | 47 |
-| A decision on `SetLastError` where the code differs from the metadata | 41 |
-| COM interface pointers | 19 |
-| Pointers to pointers | 18 |
-| Enums as parameters | 14 |
+- `WHvTranslateGva` hands over a pointer to 4 bytes, but Windows writes 8. This looks like a mistake. Nothing in the component calls it.
+- `StretchDIBits` and `CreateDIBSection` get a `BITMAPINFOHEADER`, which is the beginning of the `BITMAPINFO` that Windows declares. That is common and right for images without a palette.
+- `UiaRaiseAutomationPropertyChangedEvent` gets a `VARIANT` whose fields are declared in another way.
 
-A different `SetLastError` counts as a contradiction, so these 41 imports would stop the check. 26 of them ask for an error code that the metadata does not mention, and 15 do not ask for one that it does. The second kind is harmless as long as the code never reads the error. Decide whether it should stop a release.
+**The last error.** 41 imports of the pilot ask for an error code that the metadata does not mention, or do not ask for one that it does. The metadata has this from the documentation: for 165 of the 166 imports with a page of their own, both say the same. But whether it matters depends on the code that calls the function. So a difference is incomplete until a person has settled it in the entry.
 
 - [x] Count the imports in Broiler.Native that come back as incomplete, and find the most frequent reason.
-- [ ] Read `LibraryImport` and short attribute names. A `LibraryImport` method has no body until a source generator adds one, so the layout check also has to compile without it. Today one such method makes all layout checks of its project incomplete.
-- [ ] Work through the rest of the table from top to bottom.
-- [ ] Read callbacks, handle releases and struct types from the metadata instead of matching fixed names.
+- [x] Read `LibraryImport`, short attribute names and constants in attributes. One `LibraryImport` method no longer makes all layout checks of its project incomplete.
+- [x] Read `ref`, `in` and `out`, text, arrays, objects, and every handle and struct of the metadata.
+- [x] Compare functions that Windows calls, as delegates and as function pointers.
+- [x] Decide what a different `SetLastError` means.
+- [x] Notice two parameters that have exchanged their names, and functions that only some processors have.
 - [ ] Check every build. A project can have several frameworks, configurations and platforms, and several projects can compile one file. HAIRS reads one build at a time. If it does not know which one counts, it reports what differs as incomplete. Checking all of them in one run would find an error that only one of them has.
-- [ ] Notice swapped parameters and fields. HAIRS compares only their types, so two of the same type can change places. The metadata has their names, and the review wizard could show both lists.
-- [ ] Compare the minimum Windows version and the processor architecture. The metadata gives the first for 11,021 of its 18,364 functions and the second for 224, such as `SetWindowLongPtrW`.
 - [ ] Report imports that do not say where to look for their library. By default, .NET also searches the current directory, where someone could plant another DLL ([CA5392](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca5392)). None of the imports in Broiler.Native sets `DefaultDllImportSearchPaths`.
+- [ ] Notice imports inside of methods. C# allows them as local functions. HAIRS neither compares them nor lists them as imports without a reference. The pilot has none.
+- [ ] Compare the minimum Windows version. The metadata gives it for 11,021 of its 18,364 functions.
+- [ ] Notice swapped fields. HAIRS compares fields only by their place and size, so two of the same type can change places. The metadata has their names, and the review wizard could show both lists.
+- [ ] Compare who releases a handle. The metadata names the function for 153 types of handles and for 82 single results and parameters. This is last, because no class in the pilot wraps a handle.
 
 ### 4. Decide what a passed check is worth
 

@@ -81,6 +81,7 @@ public sealed class Win32ImportTests
         [StructLayout(LayoutKind.Sequential)] public class FlagsClass { public bool First; [MarshalAs(UnmanagedType.U1)] public bool Second; [MarshalAs(UnmanagedType.VariantBool)] public bool Third; public IntPtr Name; }
         public struct Text { public string Value; }
         public partial class Half { public int Value; }
+        public partial class Parted(IntPtr handle) : SafeHandle(handle, true) { public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; }
         public partial struct Empty { }
         public class Lost : SafeLostHandle { }
         public delegate int Handler(int message);
@@ -344,7 +345,11 @@ public sealed class Win32ImportTests
     // For an array of numbers, the runtime ignores what MarshalAs says about the elements.
     [InlineData("void M([In] HWND* a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.I8)] IntPtr[] a)", "passed")]
     [InlineData("void M([In] uint* a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U1)] Kind[] a)", "passed")]
-    [InlineData("void M([In] BOOL* a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.I8)] bool[] a)", "incomplete", "BOOL*", "bool*", "HAIRS cannot tell yet what Windows gets for this bool.")]
+    [InlineData("void M([In] BOOL* a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.I8)] bool[] a)", "passed")]
+    [InlineData("void M([In] char* a)", Unicode, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.I4)] char[] a)", "passed")]
+    [InlineData("void M([In] byte* a)", Unicode, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U1)] char[] a)", "passed")]
+    [InlineData("void M([In] Guid** a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPStruct)] Guid[] a)", "failed", "Guid**", "Guid*",
+        "Behind the pointer, Windows has as many bytes as a pointer, and the code has 16 bytes.")]
     // .NET makes a class for a handle only of what an import returns, and only if it can make one at all.
     [InlineData("HWND M()", Old, "Window M()", "passed")]
     [InlineData("HWND M()", Old, "AnyWindow M()", "failed", "HWND", "AnyWindow", "AnyWindow is abstract, so the runtime cannot make one of a handle that it gets.", "return")]
@@ -360,6 +365,7 @@ public sealed class Win32ImportTests
     [InlineData("void M([In, Out] HWND* a)", Old, "void M(ref SafeHandle a)", "failed", "HWND*", "SafeHandle*", "SafeHandle is abstract, so the runtime cannot make one of a handle that it gets.")]
     [InlineData("void M([In] HWND* a)", Old, "void M(in HandleRef a)", "failed", "HWND*", "HandleRef*", "The runtime cannot make a HandleRef of a handle that it gets.")]
     [InlineData("int* M()", Old, "int[] M()", "failed", "int*", "int*", "The runtime cannot return an array.", "return")]
+    [InlineData("VARIANT M()", Old, "object M()", "failed", "VARIANT", "VARIANT", "The runtime cannot return a VARIANT.", "return")]
     [InlineData("void M([In] int* a)", Old, "void M(Span<int> a)", "failed", "int*", "Span<int>", "The runtime cannot hand over Span<int>.")]
     [InlineData("void M([In] int* a)", Old, "void M(ReadOnlySpan<int> a)", "failed", "int*", "ReadOnlySpan<int>", "The runtime cannot hand over ReadOnlySpan<int>.")]
     [InlineData("void M([In] uint a)", Old, "void M(uint? a)", "failed", "uint", "uint?", "The runtime cannot hand over uint?.")]
@@ -382,6 +388,8 @@ public sealed class Win32ImportTests
     [InlineData("void M([In] HWND a)", Old, "void M(Empty a)", "incomplete", "HWND", "Empty", "HAIRS finds no fields in Empty. They may be in generated code, which HAIRS does not read.")]
     [InlineData("void M([In] HWND a)", Old, "void M(Half a)", "incomplete", "HWND", "Half", "HAIRS cannot tell yet what Windows gets for this Half. A part of it may be in generated code, which HAIRS does not read.")]
     [InlineData("void M([In] HWND a)", Old, "void M(Lost a)", "incomplete", "HWND", "Lost", "HAIRS does not find the type SafeLostHandle, the base of Lost. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("HWND M()", Old, "Parted M()", "passed")]
+    [InlineData("void M([In] HWND a)", Old, "void M(Foreign? a)", "incomplete", "HWND", "Foreign", "HAIRS does not find the type Foreign. It reads the source files of the project, but no packages and no generated code.")]
     [InlineData("void M([In] HWND a)", Old, "void M(Foreign a)", "incomplete", "HWND", "Foreign", "HAIRS does not find the type Foreign. It reads the source files of the project, but no packages and no generated code.")]
     public void A_type_of_NET_becomes_one_of_Windows(string native, string import, string managed, string result, string? expected = null, string? actual = null, string? reason = null, string? property = null) =>
         Compare(native, Import(import, managed), result, property ?? (expected is null ? null : "parameter[0]"), expected, actual, reason);

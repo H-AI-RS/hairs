@@ -337,7 +337,7 @@ lineage when multiple references appear to agree.
 
 1. Add `"verificationPolicy": "verification.json"` to `hairs.config.json`.
 2. Create a versioned reference catalog from a reviewed upstream source. For
-   constants from Windows, HAIRS can [draft it](#draft-the-entries). For
+   Windows, HAIRS can [draft it](#draft-the-entries). For
    example, a hypothetical specification that defines a limit of 42 could
    use this catalog in `references.json`:
 
@@ -419,8 +419,8 @@ Each catalog entry names one of five scopes:
 | `literal-constant-declaration` | A constant, with the C# declaration in the entry | Yes |
 | `native-api-declaration-syntax` | A `DllImport` method, with the C# declaration in the entry | No |
 | `win32-constant` | A constant, an enum, or a GUID or handle made of literals, with [Windows metadata](#compare-constants-enums-and-guids-with-windows) | Only for a constant with the same name and type |
+| `win32-pinvoke` | A function that is imported with `LibraryImport` or `DllImport`, with [Windows metadata](#compare-imports-with-windows) | No |
 | `win32-com-interface` | The ID, the base and the methods of a COM interface, with [Windows metadata](#compare-com-interfaces-with-windows) | No |
-| `win32-pinvoke` | The properties of a `DllImport` method, with [Windows metadata and documentation](#pin-windows-sdk-metadata-and-documentation) | No |
 
 The ruleset `HAIRS.CSharp.Declaration` compares what a declaration means, not
 how it is written:
@@ -434,11 +434,10 @@ how it is written:
   value and parameters. Qualified names, the order of attributes, stated
   defaults and parameter names make no difference. Text is compared by its
   encoding, whether `CharSet` or `MarshalAs` states it, and a `bool` by its
-  size. `LibraryImport` methods are incomplete. For Windows, use the
-  `win32-pinvoke` scope, which does not rely on a hand-written reference.
-
-Names of parameters are not compared in any scope. Two parameters of the same
-type can be swapped without a difference, so check their order yourself.
+  size. `LibraryImport` methods are incomplete. Two parameters of the same type
+  can be swapped without a difference, so check their order yourself. For
+  Windows, use the `win32-pinvoke` scope, which does not rely on a hand-written
+  reference.
 
 A match can satisfy J11 for a pending constant whose security and IP risks are
 both assessed `None` or `Low`. It covers only that declaration. Its uses,
@@ -459,11 +458,11 @@ own.
 
 A property fails only if both sides state something that cannot be true at the
 same time, such as two values, or two parameters of different size. What only one
-side states, and what depends on other code, such as an alias or a constant as
-the library name, is incomplete. So are another accessibility, another type for
+side states is incomplete. So are another accessibility, another type for
 the same number, and a pointer to bytes where the reference has another pointer,
-because bytes often stand for memory of any content. A different `SetLastError`
-is a contradiction, even if the code never reads the error.
+because bytes often stand for memory of any content. In an entry with a C#
+declaration, so is what depends on other code, such as an alias or a constant as
+the library name.
 
 `J12` also reports the following, because the comparison would otherwise stop
 without anyone noticing:
@@ -491,8 +490,7 @@ human-review counts continue to record human decisions only.
 The metadata of the Windows SDK contains more than 150,000 constants and 16,000
 GUIDs. An entry with the scope `win32-constant` names the place of one of them,
 and HAIRS reads the value there, so nobody has to copy it into the catalog.
-[Save and pin the metadata](#pin-windows-sdk-metadata-and-documentation) as for
-imports. Documentation is not needed here.
+First [save and pin the metadata](#pin-windows-sdk-metadata-and-documentation).
 
 ```json
 {
@@ -564,6 +562,154 @@ these is true:
 Enums, GUIDs and handles always need a signature. The ID on a COM interface is
 compared [with the rest of the interface](#compare-com-interfaces-with-windows).
 
+#### Compare imports with Windows
+
+A wrong import still compiles. Only when it runs, it reads or writes memory in the
+wrong place. An entry with the scope `win32-pinvoke` names the function in the
+metadata:
+
+```json
+{
+  "file": "src/Interop/NativeMethods.cs",
+  "assembly": "Interop",
+  "subject": "Interop.NativeMethods.CloseHandle(nint)",
+  "scope": "win32-pinvoke",
+  "locator": "Windows.Win32.Foundation.Apis.CloseHandle",
+  "win32": {
+    "metadata": {
+      "file": "references/Windows.Win32.winmd",
+      "version": "<NuGet package version>",
+      "fingerprint": "sha256:<lowercase hex>"
+    },
+    "metadataType": "Windows.Win32.Foundation.Apis",
+    "entryPoint": "CloseHandle"
+  }
+}
+```
+
+HAIRS applies the rules of .NET to the import and compares what Windows gets:
+
+- **The library.** A name without an extension stands for a `.dll`. The metadata
+  names one library for each function. Another one is incomplete, because it can have
+  the function as well.
+- **The name of the function.** `LibraryImport` only looks for the name in the code. So
+  `SendMessage` is a contradiction, because Windows calls the function `SendMessageW`.
+  `DllImport` can add the letter by itself, depending on `CharSet` and `ExactSpelling`.
+- **The calling convention,** as on x86, where `Winapi` stands for `StdCall`. The other
+  processors have only one.
+- **The last error.** The metadata says for which functions the documentation mentions
+  `GetLastError`. If `SetLastError` differs, the result is incomplete, because it only
+  matters if code reads the error. [An entry can settle this](#settle-the-last-error).
+- **The result and the parameters.** Their number has to agree, and each one has to take
+  up the same bytes. Two parameters that have exchanged their names from Windows are a
+  contradiction. It is incomplete if Windows writes a value that the code does not take
+  over, or reads one that the code declares as `out`.
+- **The length of an array,** if the code names a parameter for it. It has to be the one
+  that Windows uses.
+- **A function that Windows calls.** A delegate or a function pointer needs the calling
+  convention, the result and the parameters that Windows expects, also as a field of a
+  struct. A delegate cannot get or return a `SafeHandle`, and an array needs its length.
+
+.NET refuses some declarations, and then every call throws an exception. HAIRS reports these
+as contradictions as well. Examples are an abstract `SafeHandle` as a result, a span or an
+`int?` with `DllImport`, a generic delegate, and a `StringBuilder` in a struct.
+
+| The metadata has | Passes | Is incomplete | Fails, for example |
+|---|---|---|---|
+| A number or an enum | A number or an enum of the same size, with either sign | A `bool` | A number of another size, a `float` |
+| `BOOL` | An `int`, a `bool` with four bytes | | A `bool` marked `U1` |
+| A handle, `LPARAM` or any pointer | `nint`, `void*`, a `SafeHandle` | `long`, which fits only pointers of eight bytes | `uint` |
+| A pointer to a number | A pointer, a reference, an array or a span with numbers of the same size | `byte*`, because bytes can be anything | `out long` for a `uint*` |
+| Text | Text of the same kind, or a pointer to its characters | `byte*` for a `PWSTR` | A `string` that becomes a `PSTR` for a `PWSTR` |
+| A struct | A struct with the same layout | The cases below | A struct of another size |
+| An object | An object with the same interface, as [for COM](#compare-com-interfaces-with-windows) | An object without an ID | The ID of an unrelated interface |
+
+The two attributes have different rules, and HAIRS follows those of the one in the code:
+
+| | `LibraryImport` | `DllImport` |
+|---|---|---|
+| The name | As it is | Also with `A`. With `CharSet.Unicode`, first with `W` |
+| `bool` without an attribute | Incomplete | `BOOL`, which has four bytes |
+| `string` without an attribute | What `StringMarshalling` says | `PSTR`, or `PWSTR` with `CharSet.Unicode` |
+| `char` without an attribute | Two bytes with `StringMarshalling.Utf16` | One byte, or two with `CharSet.Unicode` |
+| `StringBuilder` | Incomplete | Text of the same kind as a `string` |
+| An array of structs | Windows works on the array itself | Windows gets a copy. Without `[Out]`, the code does not see what it writes |
+| The fields of a struct | Stay as they are, so a `bool` has one byte | Are converted. A `bool` has four bytes, and text depends on the `CharSet` of the struct |
+| A class with a layout | Incomplete | A pointer to its fields |
+| An interface | Needs `GeneratedComInterface` | Needs `ComImport` |
+| `PreserveSig = false` | Does not exist | .NET checks the `HRESULT`, and the method returns the last parameter. That cannot be a struct |
+
+If the project uses `DisableRuntimeMarshalling`, `DllImport` hands over everything as it
+is. It refuses references, strings, handle classes and `SetLastError` then, so these fail.
+
+**Structs** are compared by their size and by the bytes that each field covers, also
+behind a pointer. HAIRS reads fixed buffers, `InlineArray`, `ByValArray` and `ByValTStr`.
+It also compares what the fields lead to: text, functions, objects and other structs. In the
+output, `layout[8]` stands for the field at byte 8. A struct may nest its fields in another
+way or leave out an alternative of a union, as .NET's own `NativeOverlapped` does for
+`OVERLAPPED`. A field that covers only a part of a number is a contradiction. These cases
+are incomplete:
+
+- The same bytes have fields of another size or kind, or the struct names the padding.
+- A field is missing. A struct can leave one out only if it states its size or its offsets
+  with `StructLayout`. Otherwise, somebody may have forgotten it.
+- The struct is shorter, but begins like the one in Windows. That can be right if Windows
+  has a field for the size, such as `cbSize`, or if the parameter is a plain pointer.
+- The struct is longer, but begins like the one in Windows.
+- Windows ends the struct with a list of any length, and the C# struct leaves it out. To
+  declare more than the one element in the metadata is fine.
+- Windows writes the struct, and it has a `string` in C#. .NET releases every such text after
+  the call, also one that belongs to Windows.
+
+Names of fields are not compared, so check the order of those with the same type yourself.
+
+**Processors** can differ. Windows has some functions and structs only on some of them, or
+another one on each. Select one with `--platform x86`, `x64` or `ARM64`. Without it,
+everything has to fit pointers of four and of eight bytes, and what only some processors
+have is incomplete. If the project sets `PlatformTarget` to one of them, that one counts.
+Without a selected platform, a runtime identifier such as `win-x64` can also name it.
+
+HAIRS finds the types in the source files of the project and of the covered projects that
+it references, even if other parts of them do not compile. It does not run source
+generators and reads no packages, so an import is incomplete if it uses a type from there.
+It does not see an import that is declared inside of a method.
+
+A match never replaces a signature. These questions stay with the reviewer:
+
+- What a number or an enum means, and whether a buffer is as large as the code says
+- Who releases a handle or memory, and when
+- Whether the code reads the last error, if the code and the metadata differ there
+- Which versions of Windows have the function
+- The order of parameters of the same type, if the code does not use their names from
+  Windows
+
+A few functions take a parameter in more than one way, and the metadata knows only one.
+`LoadStringW`, for example, writes a pointer instead of text if the length is 0. The
+metadata can also be wrong itself. Move such an entry to `unrelated`, a list next to
+`entries`, and review the import without it.
+
+##### Settle the last error
+
+An entry can also say what a person has read in the documentation. Then another
+`SetLastError` is a contradiction. Save the page from a fixed revision of
+[MicrosoftDocs/sdk-api](https://github.com/MicrosoftDocs/sdk-api) under the component
+root, pin it like the metadata, and name the place. This goes next to `entryPoint`:
+
+```json
+"documentation": {
+  "file": "references/nf-handleapi-closehandle.md",
+  "version": "<MicrosoftDocs/sdk-api commit>",
+  "fingerprint": "sha256:<lowercase hex>",
+  "locator": "nf-handleapi-closehandle.md#-returns",
+  "setLastError": true
+}
+```
+
+HAIRS checks that the file has not changed, but does not read it. If the entry and the
+metadata disagree, the result is incomplete. For a function that returns a handle,
+`releaseMethod` can name the function that releases it. HAIRS compares it with the
+metadata and with the `SafeHandle` that the import returns.
+
 #### Compare COM interfaces with Windows
 
 Windows finds a method of a COM interface only by its place in a table. If a method
@@ -618,7 +764,8 @@ the three methods that every interface has, the first one is `slot[3]`.
 | An object | It has the ID of that interface. What C# hands over can also have a derived one, and what it gets a base | The ID of an unrelated interface |
 | Text | It is of the same kind: `BSTR`, `PWSTR` or `PSTR` | A `BSTR` marked `LPWStr` |
 | A `bool` | Windows has one of the same size | A `BOOL` marked `VariantBool` |
-| A struct | It has the same size, and its fields are at the same places, as [for imports](#pin-windows-sdk-metadata-and-documentation) | A struct of another size |
+| A struct | It has the same size, and its fields are at the same places, as [for imports](#compare-imports-with-windows) | A struct of another size |
+| A function | It has the calling convention, the result and the parameters that Windows expects | Another calling convention |
 
 Some differences are for a person, and the output says why:
 
@@ -682,8 +829,8 @@ reviews them one by one. These questions stay with the reviewer:
 #### Draft the entries
 
 Nobody has to write these entries by hand. `draft-catalog` writes them for the
-constants, enums, GUIDs, handles and COM interfaces that have a name from Windows and
-no entry yet:
+constants, enums, GUIDs, handles, COM interfaces and imports that have a name from
+Windows and no entry yet:
 
 ```powershell
 hairs assurance draft-catalog --root . --catalog references/windows.json --metadata references/Windows.Win32.winmd --metadata-version 71.0.60-preview --path src/Interop
@@ -691,9 +838,10 @@ hairs assurance draft-catalog --root . --catalog references/windows.json --metad
 
 It finds the place in the metadata by the name and never by the value. A wrong
 value therefore contradicts its place, instead of leading to another constant that
-happens to have it. Only a COM interface with a name of its own is found by its ID.
-Use `--path` to select the code for Windows, because other code can have the same
-names. For example, `POLLIN` has another value on Linux.
+happens to have it. Only a COM interface with a name of its own is found by its ID. For
+an import, HAIRS looks for the name that the attribute gives, and adds the letters that
+.NET would add. Use `--path` to select the code for Windows, because other code can have
+the same names. For example, `POLLIN` has another value on Linux.
 
 The output starts with what needs a decision:
 
@@ -701,7 +849,9 @@ The output starts with what needs a decision:
   the metadata is wrong, move the entry to `unrelated`, a list next to `entries`. Then
   the next draft leaves it out as well.
 - **Results that HAIRS cannot judge.** For example, name the missing members of an
-  enum in `members`. For a COM interface, the output says which parameter to look at.
+  enum in `members`. For a COM interface and for an import, the output says which
+  parameter to look at. For many imports, only
+  [the last error](#settle-the-last-error) is open, and the output names the page to read.
 - **Names that Windows has for different values.** Add an entry for the one that is
   meant. A single word is often short for a longer name. `XBUTTON1`, for example,
   is a constant of its own, but it can also mean `VK_XBUTTON1`.
@@ -721,106 +871,27 @@ file, takes the metadata from it, and leaves the rest as it is. `--dry-run` only
 prints the result.
 
 A drafted catalog names the metadata once, in `metadata` next to `entries`, and an
-entry only names its own if it differs. Imports are not drafted, because their
-entries also need facts from the documentation.
+entry only names its own if it differs.
 
 #### Pin Windows SDK metadata and documentation
 
 Extract `Windows.Win32.winmd` from an exact version of the
-`Microsoft.Windows.SDK.Win32Metadata` package. Save the relevant official
-API documentation from an immutable revision of MicrosoftDocs/sdk-api. Keep
-both local snapshots under the component root and record their SHA-256
-hashes. The reviewer checks the documentation locator and the
-`setLastError` fact recorded in the catalog before approving it. HAIRS
-checks the documentation bytes against the pin and compares that reviewed
-fact with the import flag in metadata. [Win32 metadata package and provenance](https://github.com/microsoft/win32metadata)
+`Microsoft.Windows.SDK.Win32Metadata` package. Save it under the component root and
+record its version and its SHA-256 hash in the entries. HAIRS reads the file as data and
+checks it against the hash. [Win32 metadata package and provenance](https://github.com/microsoft/win32metadata)
 
-For example, the CloseHandle documentation specifies `GetLastError` for
-extended error information on failure. Use the qualified metadata type and
-export from the pinned package, and use the exact HAIRS subject from
-`assurance list --all-units`. Replace the version and fingerprint
-placeholders with the approved snapshot values. [CloseHandle documentation source](https://github.com/MicrosoftDocs/sdk-api/blob/docs/sdk-api-src/content/handleapi/nf-handleapi-closehandle.md)
+A page of the documentation is only needed to [settle the last
+error](#settle-the-last-error) of an import. Save it in the same way, from a fixed
+revision. Use the exact HAIRS subject from `assurance list --all-units` in an entry, and
+the qualified type from the metadata.
 
-```json
-{
-  "file": "src/Interop/NativeMethods.cs",
-  "assembly": "Interop",
-  "subject": "Interop.NativeMethods.CloseHandle(nint)",
-  "scope": "win32-pinvoke",
-  "locator": "Windows.Win32.Foundation.Apis.CloseHandle",
-  "win32": {
-    "metadata": {
-      "file": "references/Windows.Win32.winmd",
-      "version": "<NuGet package version>",
-      "fingerprint": "sha256:<lowercase hex>"
-    },
-    "metadataType": "Windows.Win32.Foundation.Apis",
-    "entryPoint": "CloseHandle",
-    "documentation": {
-      "file": "references/nf-handleapi-closehandle.md",
-      "version": "<MicrosoftDocs/sdk-api commit>",
-      "fingerprint": "sha256:<lowercase hex>",
-      "locator": "nf-handleapi-closehandle.md#-returns",
-      "setLastError": true
-    }
-  }
-}
-```
+##### Types in other projects
 
-The verifier reads the import table and signature directly from the
-metadata. It reports the DLL, declared entry point, calling convention,
-parameter count, return and parameter types, marshalling, and
-`SetLastError` separately in the JSON check report. It compares calling
-conventions using Windows x86 conventions, where `Winapi` resolves to
-`StdCall`. The library and entry-point checks cover the declared import
-values. A library name without an extension stands for a `.dll`. Without
-`ExactSpelling = true`, an entry point may leave out a final `A`, which .NET
-adds. Runtime symbol resolution and platform availability require
-separate review. [Windows calling conventions](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/calling-conventions)
-
-Supported declarations use `static extern`, literal `DllImport` arguments,
-and fully qualified interop attributes and enum values such as
-`global::System.Runtime.InteropServices.DllImport`. `LibraryImport` and short
-attribute names are not supported yet. `DllImport` has to be the only attribute
-on the method itself, so an import that also carries
-`DefaultDllImportSearchPaths` or `SupportedOSPlatform` is incomplete. Its
-options can be `EntryPoint`, `CallingConvention`, `SetLastError`,
-`ExactSpelling` and `PreserveSig = true`. Any other option, such as `CharSet`,
-makes the result incomplete. The verifier supports
-numeric primitives, native-size integers, pointers to supported scalars,
-Win32 enum storage widths, and `HANDLE` and `BOOL` typedefs. `HWND` and
-`LPARAM` are compared as native-size integers.
-
-What counts is the storage. A type passes if it holds the same bytes, and fails
-only if the bytes cannot be the same:
-
-| The metadata has | Passes | Is incomplete | Fails, for example |
-|---|---|---|---|
-| An integer or an enum | An integer of the same size, with either sign | A type that your code defines | An integer of another size, `float` |
-| `BOOL` | `int`, `uint`, `bool` | A type that your code defines | A `bool` marked `U1` |
-| Any pointer, a handle, `LPARAM` | `nint`, `nuint`, `void*` | `long`, and other pointers except as below | `uint` |
-| `void*` | Any pointer | `byte[]` and strings | `uint` |
-| `uint*` | `uint*`, `int*` | `byte*`, a pointer to a type that your code defines | `ulong*` |
-| `byte*` | `byte*`, `sbyte*` | Any other pointer | `uint` |
-| An input `PWSTR` | `char*`, `ushort*`, a string marked `LPWStr` | `byte*` | `uint*`, a string without `LPWStr` |
-
-The metadata does not say how .NET has to pass a `byte[]` or a string for another
-type, so both are incomplete there. The exception is an input `byte[]` whose
-`LPArray` attribute names the parameter that the metadata gives for its size. A
-`long` can hold a pointer only where pointers have eight bytes. With
-`--platform x86` it fails, and an `int` is incomplete instead. Text and `bool`
-are incomplete in a project that uses `DefaultCharSet` or
-`DisableRuntimeMarshalling`, because .NET then passes them in another way. The
-review wizard lists every type that differs from the reference but has the same
-storage.
-
-`SECURITY_ATTRIBUTES*` and `OVERLAPPED*` can be passed as opaque
-`void*` or `nint` values, or as typed pointers to verify their layouts.
-For typed pointers, the managed structs may be in any covered source file
-in the import's project or in a covered referenced project. List the
-referenced projects in `hairs.config.json` and declare each dependency
-with `ProjectReference Include` in the project file, `Directory.Build.props`,
-or a supported local import. For
+The types of an import or a COM interface can be in any covered source file of its
+project or of a project that it references. List the referenced projects in
+`hairs.config.json` and declare each dependency with `ProjectReference Include` in the
+project file, `Directory.Build.props`, or a supported local import. Without a referenced
+project, what uses its types is incomplete, and nothing else. For
 configuration-, platform-, or framework-dependent references, select the build
 properties explicitly:
 
@@ -839,32 +910,12 @@ its `ProjectReference`, or the reference's `ReferenceOutputAssembly`
 metadata. For example,
 `Condition="'$(Configuration)|$(Platform)|$(TargetFramework)' == 'Release|x64|net10.0'"`
 activates a reference for that combination. If a condition requires a
-property that was not selected, the layout check is incomplete. [MSBuild condition syntax](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-conditions)
+property that was not selected, the referenced project counts as missing. [MSBuild condition syntax](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-conditions)
 
-HAIRS follows active references transitively, compiles the captured
-sources to metadata in memory, and compares
-the size and the bytes that each field covers with the pinned WinMD. A struct may nest its fields in another way or leave out an
-alternative of a union, as .NET's own `NativeOverlapped` does for
-`OVERLAPPED`. If it covers the same bytes with fields of another size or kind,
-the result is incomplete. So is a struct that names the padding, and one with an
-inline array or a fixed buffer. A field that covers only a part of a number is a
-contradiction, but incomplete in a union. A struct can leave out a field if it states
-its size or its offsets with `StructLayout`. Any other one is incomplete, even if it
-has the right size.
-Names of fields are not compared either, so check their order yourself.
-With `--platform x86`, `x64`, or `ARM64`, it computes
-byte sizes, alignment, and sequential offsets using the importing project's
-selected Windows ABI for both layouts. The calculation uses four-byte
-pointers for x86 and eight-byte pointers for x64 and ARM64. If the project sets
-`PlatformTarget` to one of them, that one counts. Without a selected platform, a
-runtime identifier such as `win-x64` can also name it. Otherwise, the layouts have to
-agree for both pointer sizes.
-The verifier inspects metadata without executing target-architecture code. The covered project
-sources must compile with the core library and the covered project
-references. HAIRS runs no source generators, so one `LibraryImport` method leaves
-every layout check of its project incomplete. It adds the usings from `Using` items
-and, with `ImplicitUsings`, those of the SDK. The report shows the first
-compiler errors. References are evaluated in import order and can use known
+HAIRS follows active references transitively. It reads the captured sources with the
+compiler, but builds and runs nothing. An error matters only where a declaration depends
+on it. HAIRS adds the usings from `Using` items and, with `ImplicitUsings`, those of the
+SDK. References are evaluated in import order and can use known
 properties in their paths and conditions. Conditional `ProjectReference Remove`
 items remove earlier references, including literal references to files
 that are absent. `Include`, `Exclude`, `Remove`, and `Update` support
@@ -1028,7 +1079,7 @@ takes precedence when both forms assign the same property.
 `GlobalPropertiesToRemove` takes a semicolon-separated list of names
 and removes them after applying the overrides. The referenced project
 can assign those names locally. A removed framework must resolve to a
-local `TargetFramework` value for layout verification to proceed.
+local `TargetFramework` value. Otherwise the project counts as missing.
 HAIRS uses the effective framework's reference pack. For `net10.0-windows`, that is
 the one of `net10.0`, because the rest comes from packages. It records the
 referenced project's build selection, pack, removed property names,
@@ -1045,10 +1096,10 @@ framework or platform rules outside that model, or when the selected
 framework's reference assemblies are unavailable.
 Explicit framework overrides still apply. The selected framework governs
 the referenced project's conditions, sources, symbols, and transitive
-references. Conflicting builds of the same project in one layout
-compilation also produce incomplete evidence. [ProjectReference metadata](https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items#projectreference) · [MSBuild task property precedence](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-task#additionalproperties-metadata)
-Unresolved references and dependency cycles leave layout evidence
-incomplete. Evaluation failures identify the owning project and the local
+references. Conflicting builds of the same project also produce incomplete
+evidence. [ProjectReference metadata](https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items#projectreference) · [MSBuild task property precedence](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-task#additionalproperties-metadata)
+With an unresolved reference or a dependency cycle, a project counts as missing. The
+output identifies the owning project and the local
 project or import containing the blocking item operation, condition, or
 metadata expression when available. A missing reference pack identifies
 the project and requested target framework. The JSON report records the selected configuration, platform,
@@ -1064,9 +1115,8 @@ use the supported build comparisons. An assignment can append to the
 previous value using `$(DefineConstants)`. For .NET SDK projects, it also
 adds the symbols of the selected configuration and of the framework, such
 as `RELEASE`, `NET10_0`, `NET8_0_OR_GREATER`, and `NET48`, subject to the
-SDK's implicit-define switches. For a layout check, the JSON report records
-these symbols per project so reviewers can reproduce the active `#if`
-branches.
+SDK's implicit-define switches. The JSON report records these symbols per
+project, so reviewers can reproduce the active `#if` branches.
 
 Options can stay open, and then several builds are possible. HAIRS reads the
 file as each of them does. If they read a declaration or a struct differently,
@@ -1134,17 +1184,17 @@ This evaluation covers top-level property assignments and supported
 conditions, including nested `Choose` blocks in project files and local
 imports. HAIRS uses the first matching `When` branch, or `Otherwise` if
 none matches. Only the selected branch contributes properties or item
-groups. A condition that cannot be evaluated leaves layout evidence
+groups. A condition that cannot be evaluated leaves the evidence
 incomplete. [MSBuild conditional constructs](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-conditional-constructs)
 
 The verifier evaluates the listed functions directly without executing
 build targets or loading imports outside the component root. Other
 property functions, unsupported
-imports and import cycles leave layout evidence incomplete. This symbol
+imports and import cycles leave the evidence incomplete. This symbol
 selection applies to Win32 verification. The existing scanner
 configuration governs annotation inventory and generation.
 
-The layout compilation also evaluates top-level `Compile Include` and
+HAIRS also evaluates top-level `Compile Include` and
 `Compile Remove` items from the project and its supported imports, in
 item order. It applies the selected build's conditions to item groups
 and individual items, and supports literal paths, semicolon-separated
@@ -1156,46 +1206,31 @@ and intermediate output directories. Explicit includes can still select
 covered files from those directories.
 The report fingerprints only the selected covered sources. Active literal
 includes of uncaptured files, duplicate items, and unsupported item
-expressions leave the layout evidence incomplete. [MSBuild default compile items](https://learn.microsoft.com/en-us/dotnet/core/tools/csproj#default-item-inclusion-properties)
+expressions leave the evidence incomplete. [MSBuild default compile items](https://learn.microsoft.com/en-us/dotnet/core/tools/csproj#default-item-inclusion-properties)
 
-With `--target-framework net<major>.<minor>`, HAIRS compiles the captured
-sources and their covered project references against the matching
+With `--target-framework net<major>.<minor>`, HAIRS reads the captured
+sources and their covered project references with the matching
 `Microsoft.NETCore.App.Ref` reference assemblies. It uses the newest stable
 matching pack from the first available .NET installation or local NuGet
-package cache. Each project's layout evidence also records the active .NET culture at
+package cache. Each project's evidence also records the active .NET culture at
 evaluation time in `culture`. An empty name represents the invariant culture.
 The report records the pack version, assembly count, and a
 fingerprint of the reference assembly set. An explicit framework whose
-pack is missing, unreadable, or unsupported produces incomplete layout
-evidence. With no target framework selected, HAIRS uses the core library and the
+pack is missing, unreadable, or unsupported produces incomplete
+evidence. Restoring the project installs a missing pack. With no target framework selected, HAIRS uses the core library and the
 interop library of the .NET version that it runs on. [Microsoft reference assembly documentation](https://learn.microsoft.com/dotnet/standard/assembly/reference-assemblies)
-Unsupported field storage
-or unresolved types produce incomplete evidence. Opaque arguments still verify only
-the pointer slot. For a managed `bool` projected
-from `BOOL`, supply explicit `MarshalAs(UnmanagedType.Bool)` using fully
-qualified names. The marshalling check assumes normal .NET runtime
-marshalling. Other string forms, array, custom, and by-reference marshalling and
-`LibraryImport` require separate review. [Microsoft .NET interop and Boolean marshalling guidance](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices)
 
-An unsupported signature or a disagreement
-between metadata and documentation leaves the evidence incomplete. So does a
-missing or changed snapshot, which also fails the check (`J12`). A match never
-satisfies J11 here. Review project-level interop
-settings, handle ownership, and lifetime in the usual human review.
-
-For legacy .NET Core layouts, HAIRS reads a local
+For legacy .NET Core, HAIRS reads a local
 `Microsoft.NETCore.App.Ref` reference pack for `netcoreapp3.0` or
 `netcoreapp3.1`. .NET Core 1.x and 2.x can be selected during framework
-evaluation, but their layout compilation is outside the supported
-reference sets.
+evaluation, but there is no supported reference set for them.
 
-For .NET Standard layouts, HAIRS reads the installed `NETStandard.Library.Ref`
+For .NET Standard, HAIRS reads the installed `NETStandard.Library.Ref`
 pack for `netstandard2.1` or the already-cached `NETStandard.Library` 2.0.3
 reference assemblies for `netstandard2.0`. It honors `NUGET_PACKAGES` for
 local package lookup. The verifier neither restores packages nor substitutes
 the host's assemblies for a missing reference set. .NET Standard 1.x
-can be selected, but its layout compilation is outside the supported
-reference sets.
+can be selected, but there is no supported reference set for it.
 
 ##### Compare project evaluation with the installed SDK
 
@@ -1214,8 +1249,7 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32ProjectEvaluat
 
 - `EnumWindows` compares an unmanaged function pointer's calling convention,
   arguments, and return storage against `WNDENUMPROC`. The fixture uses an
-  integer for the callback's native `BOOL` return. Other callback types are
-  not read yet and leave the result incomplete.
+  integer for the callback's native `BOOL` return.
 - `WriteFile` checks the input byte array's `LPArray` marshalling, element
   type, and zero-based `SizeParamIndex` against the WinMD byte-count
   annotation. This is a declaration check. Review call-site length bounds

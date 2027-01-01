@@ -180,15 +180,16 @@ internal sealed partial class Win32PInvoke
         string? refused = marshalling.Rules is not Rules.Function ? null
             : method.ReturnType is IArrayTypeSymbol ? "The runtime cannot return an array."
             : result is AbiNumber { IsHandle: true } && !marshalling.IsDelegate ? CannotMake(method.ReturnType)
-            : result is AbiStruct && !isPreserved ? "Without PreserveSig, the runtime cannot return a struct." : null;
+            : result is AbiStruct { IsConverted: true } && isPreserved ? "The runtime cannot return a VARIANT."
+            : result is AbiStruct { IsConverted: false } && !isPreserved ? "Without PreserveSig, the runtime cannot return a struct." : null;
         return refused is null ? result : new AbiUnknown(result.Name, refused) { IsRefused = true };
     }
 
     // Why the runtime cannot make an object of this class for a handle that it gets, or null.
     private static string? CannotMake(ITypeSymbol type) => IsHandleRef(type) ? $"The runtime cannot make a {type.Name} of a handle that it gets."
         : type.IsAbstract ? $"{type.Name} is abstract, so the runtime cannot make one of a handle that it gets."
-        // The reference assemblies of .NET leave out some constructors.
-        : type is INamedTypeSymbol { DeclaringSyntaxReferences.Length: not 0, InstanceConstructors: var constructors } && constructors.All(constructor => constructor.Parameters.Length != 0)
+        // The reference assemblies of .NET leave out some constructors, and generated code can add one to a partial class.
+        : type is INamedTypeSymbol { DeclaringSyntaxReferences.Length: not 0, InstanceConstructors: var constructors } && !IsPartial(type) && constructors.All(constructor => constructor.Parameters.Length != 0)
             ? $"{type.Name} has no constructor without parameters, so the runtime cannot make one of a handle that it gets." : null;
 
     // The array of a caller is as long as it is. Only for one from Windows, .NET needs the length. But whoever needs it, two

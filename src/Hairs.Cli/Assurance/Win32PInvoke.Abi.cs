@@ -252,6 +252,9 @@ internal sealed partial class Win32PInvoke
     private static Abi ManagedType(ITypeSymbol type, ImmutableArray<AttributeData> attributes, Marshalling marshalling, Form? element = null, int depth = 0)
     {
         type = type.WithNullableAnnotation(NullableAnnotation.None);
+        // A question mark makes a Nullable only of a struct, and nobody knows whether a missing type is one.
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [{ TypeKind: TypeKind.Error } missing] })
+            type = missing;
         string name = type is INamedTypeSymbol { SpecialType: SpecialType.None, IsGenericType: false } ? type.Name : type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
         if (type.TypeKind == TypeKind.Error)
             return new AbiUnknown(name, $"HAIRS does not find the type {name}. {OnlySources}");
@@ -399,12 +402,17 @@ internal sealed partial class Win32PInvoke
             }
         }
 
-        // The runtime looks at ArraySubType only where there is a choice.
+        // The runtime looks at ArraySubType only where there is a choice, and ignores what is none.
         Abi ElementOf(ITypeSymbol item)
         {
-            int subtype = isBuiltIn && item.SpecialType is not (SpecialType.System_Boolean or SpecialType.System_Char or SpecialType.System_String or SpecialType.System_Object) ? 0
-                : NumberOf(marshalAs, "ArraySubType") ?? 0;
-            return ManagedType(item, attributes, marshalling, subtype == 0 ? null : (Form)subtype, depth + 1);
+            var subtype = (Form)(NumberOf(marshalAs, "ArraySubType") ?? 0);
+            bool counts = subtype != 0 && (!isBuiltIn || item.SpecialType switch
+            {
+                SpecialType.System_Boolean => subtype is Form.Bool or Form.I1 or Form.U1 or Form.VariantBool,
+                SpecialType.System_Char => subtype is Form.I1 or Form.U1 or Form.I2 or Form.U2,
+                _ => item.SpecialType is SpecialType.System_String or SpecialType.System_Object,
+            });
+            return ManagedType(item, attributes, marshalling, counts ? subtype : null, depth + 1);
         }
 
         static AbiNumber Truth(string native, string code) => new(native, code) { IsConverted = true };
@@ -414,7 +422,7 @@ internal sealed partial class Win32PInvoke
         AbiUnknown Open() => form is null && isGenerated && type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char or SpecialType.System_String
                 ? new(name, $"The code does not say what Windows gets for this {name}.")
             : marshalling is { Rules: Rules.None, IsDisabled: true } ? Refused($"{WithoutMarshalling} cannot hand over this {name}.")
-            : form is not null && !(isBuiltIn && depth > 0) && Storage((type as INamedTypeSymbol)?.EnumUnderlyingType?.SpecialType ?? type.SpecialType) is not null ||
+            : form is not null && Storage((type as INamedTypeSymbol)?.EnumUnderlyingType?.SpecialType ?? type.SpecialType) is not null ||
                 form is Form.LPStruct && isBuiltIn && type.TypeKind is TypeKind.Struct ? Refused($".NET does not accept UnmanagedType.{form} for {name}.")
             : LostBase(type) is { } lost ? new(name, $"HAIRS does not find the type {lost.Name}, the base of {name}. {OnlySources}")
             : new(name, $"HAIRS cannot tell yet what Windows gets for this {name}." + (type.TypeKind is TypeKind.Class && IsPartial(type) ? " A part of it may be in generated code, which HAIRS does not read." : ""));
