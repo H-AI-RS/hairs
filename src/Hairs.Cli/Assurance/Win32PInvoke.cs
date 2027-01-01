@@ -274,9 +274,11 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             (Unsigned(other), pointerSize) is ("u4", 4) or ("u8", not 4) ? "incomplete" : "failed";
     }
 
-    // The platform of the build usually decides, but a project can also be for a single one.
-    private static int PointerSize(LayoutProject? project) =>
-        PointerSize(project?.References.PlatformTarget) is not 0 and var size ? size : PointerSize(project?.References.Build.Platform);
+    // The platform of the build usually decides, but a project can also be for a single one. Without any platform, the SDK takes
+    // it from win-x64.
+    private static int PointerSize(LayoutProject? project) => project is null ? 0
+        : new[] { project.References.PlatformTarget, project.References.Build.Platform }.Concat(project.References.RuntimeIdentifier?.Split('-') ?? [])
+            .Select(PointerSize).FirstOrDefault(size => size != 0);
 
     private static int PointerSize(string? platform) => platform?.ToUpperInvariant() switch
     {

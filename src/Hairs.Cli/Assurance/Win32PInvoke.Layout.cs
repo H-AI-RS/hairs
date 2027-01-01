@@ -12,6 +12,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Hairs.Assurance;
@@ -66,6 +67,7 @@ internal sealed partial class Win32PInvoke
         internal bool DisablesMarshalling { get; init; }
         internal IReadOnlyList<GlobalUsing> Usings { get; init; } = [];
         internal string? PlatformTarget { get; init; }
+        internal string? RuntimeIdentifier { get; init; }
         internal IReadOnlyList<OtherBuild> OtherBuilds { get; init; } = [];
         internal UnknownSymbols? UnknownSymbols { get; init; }
         internal string? Problem => SymbolProblem ?? CompileProblem ?? ReferenceProblem;
@@ -161,15 +163,21 @@ internal sealed partial class Win32PInvoke
              where unit.Declaration == reference.GetSyntax()
              select project.DoubtAbout(reference.SyntaxTree.FilePath, unit.Unit.Name)).FirstOrDefault(doubt => doubt is not null);
 
-        /// <summary>Whether this project references another one, directly or not.</summary>
-        internal bool Uses(LayoutProject other) => WithReferences().Any(reference => reference != this && reference.Path == other.Path);
+        /// <summary>
+        /// A file with all branches of its conditions at once, so that no type in it can be overlooked. Every token is where it is
+        /// in the file, but the whole does not have to make sense.
+        /// </summary>
+        internal SyntaxTree? EveryBranch(string file) => sources[file].Text is not { } text ? null
+            : CSharpSyntaxTree.ParseText(Conditional.Replace(text, line => new string(' ', line.Length)), CSharpAssuranceScanner.OptionsFor([]), path: file);
 
-        /// <summary>Why another build can have a class with an interface of this name that the selected one does not have, or null.</summary>
-        internal string? DoubtAboutClassesWith(string name) => SelectedPaths.Where(file => sources[file].Text?.Contains(name, StringComparison.Ordinal) == true)
-            .Select(file => Differs(file, tree => string.Join('\n', tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
-                .Where(type => type is not InterfaceDeclarationSyntax && type.BaseList?.DescendantNodes().OfType<IdentifierNameSyntax>().Any(part => part.Identifier.ValueText == name) == true)
-                .Select(type => type.Identifier.ValueText)) is { Length: > 0 } classes ? classes : null))
-            .FirstOrDefault(doubt => doubt is not null);
+        private static readonly Regex Conditional = new(@"^[ \t]*#[ \t]*(?:if|elif|else|endif)\b[^\r\n]*", RegexOptions.CultureInvariant | RegexOptions.Multiline);
+
+        /// <summary>Why another build can have a type at this place with other bases than the selected one, or null.</summary>
+        /// <param name="position">Where its name is.</param>
+        internal string? DoubtAboutBases(string file, int position) => Differs(file, tree => TypeAt(tree, position)?.BaseList is { } bases ? Text(bases) : null);
+
+        internal static TypeDeclarationSyntax? TypeAt(SyntaxTree tree, int position) =>
+            tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().FirstOrDefault(type => type.Identifier.SpanStart == position);
 
         /// <summary>
         /// Why HAIRS cannot tell how the selected build lays out structs, in this project or in one that it uses, or null.
@@ -308,7 +316,7 @@ internal sealed partial class Win32PInvoke
         IReadOnlyList<LayoutFileTime>? fileTimes = null;
         bool disablesMarshalling = false;
         IReadOnlyList<GlobalUsing> usings = [];
-        string? platformTarget = null;
+        string? platformTarget = null, runtimeIdentifier = null;
         IReadOnlyList<OtherBuild> otherBuilds = [];
         UnknownSymbols? unknownSymbols = null;
         var symbolImports = new List<LayoutSource>();
@@ -337,6 +345,7 @@ internal sealed partial class Win32PInvoke
             disablesMarshalling = inputs.DisablesMarshalling;
             usings = inputs.Usings;
             platformTarget = inputs.PlatformTarget;
+            runtimeIdentifier = inputs.RuntimeIdentifier;
             otherBuilds = inputs.OtherBuilds;
             unknownSymbols = inputs.UnknownSymbols;
             if (inputs.ProjectReferences is null)
@@ -368,7 +377,7 @@ internal sealed partial class Win32PInvoke
 
         LayoutReferences Result(bool supported) => new(fingerprint, references, supported, effectiveBuild, symbols, symbolProblem,
             symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem)
-            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling, Usings = usings, PlatformTarget = platformTarget, OtherBuilds = otherBuilds, UnknownSymbols = unknownSymbols };
+            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling, Usings = usings, PlatformTarget = platformTarget, RuntimeIdentifier = runtimeIdentifier, OtherBuilds = otherBuilds, UnknownSymbols = unknownSymbols };
     }
 
     internal static bool IsBuildSelectionName(string value) =>
@@ -452,8 +461,9 @@ internal sealed partial class Win32PInvoke
         // A field contradicts Windows if it covers only a part of a number, or more than that.
         if (expected.Size != actual.Size || actual.Fields.Except(expected.Fields).Any(IsCut))
             return "failed";
-        // A structure may leave a field out if it states its size or its offsets. Otherwise, somebody may have forgotten it.
-        return actual.Fields.All(expected.Fields.Contains) && (native.SetEquals(managed) || actual.IsPartial) ? "passed" : "incomplete";
+        // A structure may leave a field out where it states its size or its offsets. Otherwise, somebody may have forgotten it.
+        return actual.Fields.All(expected.Fields.Contains) && native.Except(managed).All(place => actual.Stated.Any(part => part.Offset <= place && place < part.Offset + part.Size))
+            ? "passed" : "incomplete";
 
         bool IsCut(LayoutField field)
         {
@@ -597,8 +607,8 @@ internal sealed partial class Win32PInvoke
     // are the numbers and pointers in it, wherever they are nested, and are known for one pointer size.
     private sealed record LayoutStorage(string Description, long Size, int Alignment, IReadOnlyList<LayoutField> Fields)
     {
-        /// <summary>Whether it states its size or its offsets, so that nobody expects it to name every field.</summary>
-        internal bool IsPartial { get; init; }
+        /// <summary>The parts that state their size or their offsets, so that nobody expects them to name every field.</summary>
+        internal IReadOnlyList<(long Offset, long Size)> Stated { get; init; } = [];
     }
 
     private enum LayoutKind { Integer, Pointer, Float }
@@ -658,6 +668,7 @@ internal sealed partial class Win32PInvoke
         int pack = packing == 0 ? 8 : packing;
         var descriptions = new List<string>();
         var storages = new List<LayoutField>();
+        var stated = new List<(long Offset, long Size)>();
         long extent = 0;
         int alignment = 1;
         foreach (var (position, storage) in fields)
@@ -670,6 +681,7 @@ internal sealed partial class Win32PInvoke
             alignment = Math.Max(alignment, fieldAlignment);
             extent = Math.Max(extent, offset + storage.Size);
             storages.AddRange(storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset }));
+            stated.AddRange(storage.Stated.Select(inner => (offset + inner.Offset, inner.Size)));
             descriptions.Add(isExplicit || pointerSize != 0
                 ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);
         }
@@ -682,10 +694,7 @@ internal sealed partial class Win32PInvoke
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
-        return new LayoutStorage(description, size, alignment, storages)
-        {
-            IsPartial = isExplicit || declaredSize != 0 || fields.Any(field => field.Storage.IsPartial),
-        };
+        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated };
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;

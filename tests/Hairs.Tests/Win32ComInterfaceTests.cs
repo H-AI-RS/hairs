@@ -53,6 +53,7 @@ public sealed class Win32ComInterfaceTests
             public unsafe struct PROPVARIANT { public ushort vt; public fixed ushort reserved[3]; public void* value; }
             public struct TWO { public long first; public int second; public int third; }
             public unsafe struct LINK { public void* next; public int value; }
+            public struct TAGGED { public ushort type; public ushort first; public ushort second; public ushort third; public long content; }
             public struct WIDE { public uint kind; public uint reserved; public WIDEUNION content; }
             public unsafe struct POINTERS { public void* first; public void* second; }
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct WIDEUNION { [System.Runtime.InteropServices.FieldOffset(0)] public long number; [System.Runtime.InteropServices.FieldOffset(0)] public POINTERS pointers; }
@@ -104,6 +105,7 @@ public sealed class Win32ComInterfaceTests
         public struct Around { public Pair Both; }
         public class Free { public int X; public int Y; }
         [NativeMarshalling(typeof(Kind))] public struct Special { public int X; public int Y; }
+        [NativeMarshalling(typeof(Kind))] public enum Converted { A }
         [GeneratedComInterface, Guid("00000005-0000-0000-0000-000000000000")] public partial interface IOther { void Nothing(); }
         [GeneratedComInterface, Guid("00000005-0000-0000-0000-000000000000")] public partial interface IOwnName { void Nothing(); }
         [GeneratedComInterface, Guid("00000006-0000-0000-0000-000000000000")] public partial interface IDerived { void Nothing(); void More(); }
@@ -184,7 +186,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint First, uint sec_ond)", "passed")]
     [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint one, uint two)", "passed")]
     [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint second, uint first)", "failed", "parameter[0].name", "first", "second", "Windows has second as parameter[1].")]
-    [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint other, uint first)", "failed", "parameter[1].name", "second", "first", "Windows has first as parameter[0].")]
+    [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint other, uint first)", "incomplete", "parameter[1].name", "second", "first", "Windows has first as parameter[0].")]
     [InlineData("HRESULT M([In] uint param0, [In] uint param1)", "[PreserveSig] int M(uint param1, uint param2)", "passed")]
     // Arrays
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] uint[] a)", "passed")]
@@ -210,7 +212,10 @@ public sealed class Win32ComInterfaceTests
     // Many interfaces leave out the parameters of a method that they do not use.
     [InlineData("HRESULT M([Out] uint* a)", "void M()", "incomplete", "parameterCount", "1", "0", "A method that only fills the slot is fine, as long as nobody calls it.")]
     [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] int M()", "incomplete", "parameterCount", "1", "0", "A method that only fills the slot is fine, as long as nobody calls it.")]
-    [InlineData("HRESULT M([In] uint a, [In] uint b)", "int M()", "failed", "parameterCount", "2", "1")]
+    [InlineData("HRESULT M([In] uint a, [In] uint b)", "int M()", "incomplete", "parameterCount", "2", "1", "A method that only fills the slot is fine, as long as nobody calls it.")]
+    [InlineData("HRESULT M([In] uint a)", "int M()", "incomplete", "parameter[0]", "uint", "int*", "Without PreserveSig, .NET adds what the C# method returns as a last parameter. A method that only fills the slot is fine, as long as nobody calls it.")]
+    [InlineData("void M([In] uint a)", "void M()", "incomplete", "return", "void", "HRESULT", "A method that only fills the slot is fine, as long as nobody calls it.")]
+    [InlineData("POINT M()", "void M()", "incomplete", "return", "POINT", "HRESULT", "Windows returns a struct through a pointer. Declare it as the first parameter, with out. A method that only fills the slot is fine, as long as nobody calls it.")]
     // Many forget PreserveSig.
     [InlineData("HRESULT M([In] uint a)", "int M(uint a)", "failed", "parameterCount", "1", "2",
         "Without PreserveSig, .NET adds what the C# method returns as a last parameter. If the int is the HRESULT, the method needs PreserveSig.")]
@@ -240,7 +245,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("POINT M([In] int a)", "[PreserveSig] void M(in Point p, int a)", "incomplete", "parameter[0].direction", "out", "in")]
     [InlineData("POINT M([In] int a)", "[PreserveSig] void M(int a, out Point p)", "failed", "parameter[0]", "POINT*", "int")]
     [InlineData("POINT M()", "void M(out Point p)", "failed", "return", "POINT*", "HRESULT")]
-    [InlineData("POINT M()", "[PreserveSig] void M()", "failed", "return", "POINT", "void", "Windows returns a struct through a pointer. Declare it as the first parameter, with out.")]
+    [InlineData("POINT M([In] int a)", "[PreserveSig] void M(int a)", "failed", "return", "POINT", "void", "Windows returns a struct through a pointer. Declare it as the first parameter, with out.")]
     [InlineData("POINT M()", "[PreserveSig] long M()", "failed", "return", "POINT", "long", "Windows returns a struct through a pointer. Declare it as the first parameter, with out.")]
     [InlineData("HWND M()", "[PreserveSig] Handle M()", "failed", "return", "HWND", "Handle", "Generated code gets Handle through a pointer, because it is a struct. Windows returns HWND without one.")]
     [InlineData("HRESULT M()", "[PreserveSig] Code M()", "failed", "return", "HRESULT", "Code", "Generated code gets Code through a pointer, because it is a struct. Windows returns HRESULT without one.")]
@@ -347,6 +352,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] PSTR a)", "[PreserveSig] int M(string a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Utf8)", "passed")]
     [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M(string a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)", "failed", "BSTR", "PWSTR")]
     [InlineData("HRESULT M([In] ushort a)", "[PreserveSig] int M(char a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)", "passed")]
+    [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M(string a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Custom, StringMarshallingCustomType = typeof(BStrStringMarshaller))", "passed")]
+    [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M(string a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Custom, StringMarshallingCustomType = typeof(Kind))", "incomplete", "BSTR", "string",
+        "string is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     public void What_Windows_gets_depends_on_who_converts_a_type(string native, string managed, string form, string result,
         string? expected = null, string? actual = null, string? reason = null, string? property = null) =>
         Compare(native, managed, result, property ?? (expected is null ? null : "parameter[0]"), expected, actual, reason, form);
@@ -412,6 +420,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] PSTR a)", "[PreserveSig] int M([MarshalUsing(typeof(Utf8StringMarshaller))] string a)", "passed")]
     [InlineData("HRESULT M([In] PSTR a)", "[PreserveSig] int M([MarshalUsing(typeof(AnsiStringMarshaller))] string a)", "passed")]
     [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M([MarshalUsing(typeof(Utf16StringMarshaller))] string a)", "failed", "parameter[0]", "BSTR", "PWSTR")]
+    [InlineData("HRESULT M([In] BSTR* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 2), MarshalUsing(typeof(BStrStringMarshaller), ElementIndirectionDepth = 1)] string[] a)", "passed")]
+    [InlineData("HRESULT M([In] PWSTR* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 2), MarshalUsing(typeof(Utf8StringMarshaller), ElementIndirectionDepth = 1)] string[] a)", "failed", "parameter[0]", "PWSTR*", "PSTR*")]
+    [InlineData("HRESULT M([In] BSTR* a)", "[PreserveSig] int M([MarshalUsing(typeof(BStrStringMarshaller))] string[] a)", "incomplete", "parameter[0]", "BSTR*", "string[]", "string[] is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M([MarshalUsing(typeof(Kind))] string a)", "incomplete", "parameter[0]", "BSTR", "string", "string is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     // A function cannot write into a string of C#.
     [InlineData("HRESULT M([Out] PWSTR a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPWStr)] string a)", "incomplete", "parameter[0].direction", "out", "in", "Windows writes here, but C# does not take over what it writes.")]
@@ -489,7 +500,9 @@ public sealed class Win32ComInterfaceTests
         "The struct has 12 bytes in the code, and 8 in Windows.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "Only one of POINT and int is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, "HAIRS cannot tell the layout of Loose. It reads only structs of the project whose fields are numbers, pointers or such structs.")]
-    [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Special a)", "incomplete", "parameter[0]", "POINT", "Special", "HAIRS cannot tell yet what Windows gets for this Special.")]
+    [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Special a)", "incomplete", "parameter[0]", "POINT", "Special", "Special is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
+    [InlineData("HRESULT M([In] KIND a)", "[PreserveSig] int M(Converted a)", "incomplete", "parameter[0]", "KIND", "Converted", "Converted is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
+    [InlineData("HRESULT M([Out] KIND* a)", "[PreserveSig] int M(Converted* a)", "passed")]
     // On x86, only the long needs an address that eight divides. Without that alternative of the union, nothing moves.
     [InlineData("HRESULT M([In] WIDE* a)", "[PreserveSig] int M(in Narrow a)", "passed")]
     [InlineData("HRESULT M([In] WIDE* a)", "[PreserveSig] int M(in Packed a)", "passed")]
@@ -500,6 +513,9 @@ public sealed class Win32ComInterfaceTests
         "At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     // The padding at the end hides that a field is missing.
     [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(in Short a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4, 12:i4]", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4]", "At byte 12, Windows has a number of 4 bytes, and the code has no field.")]
+    // Only the struct that states its offsets can leave something out, and not the one around it.
+    [InlineData("HRESULT M([In] TAGGED* a)", "[PreserveSig] int M(in Tagged a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=16, align=8)[0:u2, 2:u2, 4:u2, 6:u2, 8:i8]",
+        "sequential(pack=8, size=0, bytes=16, align=8)[0:u2, 8:explicit(pack=8, size=0, bytes=8, align=8)[0:i8]]", "At byte 2, Windows has a number of 2 bytes, and the code has no field.")]
     [InlineData("HRESULT M([In] PROPERTYKEY* a)", "[PreserveSig] int M(in Key a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(in Guid a)", "passed")]
     [InlineData("HRESULT M([In] Guid* a)", "[PreserveSig] int M(Guid a)", "failed", "parameter[0]", "Guid*", "Guid")]
@@ -508,7 +524,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] LIST* a)", "[PreserveSig] int M(in Point a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=20, align=4)[0:i4, 4:i4, 8:u2, 10:u1, 12:pointer-sized, 16:pointer-sized]", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]")]
     public void A_struct_needs_the_same_bytes(string native, string managed, string result, string? property = null,
         string? expected = null, string? actual = null, string? reason = null) =>
-        Compare(native, managed, result, property, expected, actual, reason, types: "public struct Items { public int Count; public Kind Kind; public ushort Letter; public byte Flag; public IntPtr Owner; public IntPtr Callback; }");
+        Compare(native, managed, result, property, expected, actual, reason, types: "[StructLayout(LayoutKind.Explicit)] public struct Exact { [FieldOffset(0)] public long Number; } public struct Tagged { public ushort Type; public Exact Content; } public struct Items { public int Count; public Kind Kind; public ushort Letter; public byte Flag; public IntPtr Owner; public IntPtr Callback; }");
 
     // The compiler knows the fields of a struct, whatever else the project lacks.
     [Theory(Timeout = 600000)]
@@ -526,6 +542,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(8)] public long Content; [FieldOffset(16)] public uint Tail; }", "passed", true, "The code does not name every field that Windows has.")]
     [InlineData("[StructLayout(LayoutKind.Sequential, Size = 24)] public struct Mine { public byte Kind; public long Content; }", "passed", true, "The code does not name every field that Windows has.")]
     [InlineData("struct Mine { public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(8)] public long Number; }", "passed", true, "The code does not name every field that Windows has.")]
+    [InlineData("struct Mine { public byte Kind; public Part Content; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(0)] public long Number; }", "passed", true, "The code does not name every field that Windows has.")]
+    [InlineData("struct Mine { public Part Content; } [StructLayout(LayoutKind.Explicit, Size = 24)] public struct Part { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Number; }", "passed", true, "The code does not name every field that Windows has.")]
+    [InlineData("struct Mine { public long First; public Part Content; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(0)] public long Number; [FieldOffset(8)] public uint Tail; }", "failed")]
     [InlineData("struct Mine { public byte Kind; public byte Padding; public long Content; public uint Tail; }", "incomplete")]
     [InlineData("struct Mine { public long Content; public long Second; public uint Tail; }", "failed")]
     // In a union, nobody says which field is meant. Outside of one, half a number is never right.
@@ -568,9 +587,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("void First(int a); void Second(in uint a); void Third(); void Fourth();", "failed", "slot[6]", null, "Fourth", "IWidget ends with slot 5.")]
     // Windows can have more methods, but only as long as nothing in C# implements the interface.
     [InlineData("void First(int a); void Second(in uint a);", "passed", "lastSlot", "5", "4", "The code ends with slot 4, and Windows has methods up to slot 5. That is fine as long as no C# class implements the interface.")]
-    [InlineData("void First(int a); void Second(in uint a);", "failed", "lastSlot", "5", "4", "Probe.Mine implements the interface, so Windows can call the methods that are missing.",
+    [InlineData("void First(int a); void Second(in uint a);", "failed", "lastSlot", "5", "4", "Probe.Mine implements the interface, so Windows can call every method.",
         "[GeneratedComClass] public partial class Mine : IWidget { public void First(int a) { } public void Second(in uint a) { } }")]
-    [InlineData("void First(int a); void Second(in uint a);", "failed", "lastSlot", "5", "4", "Probe.Outer.Mine implements the interface, so Windows can call the methods that are missing.",
+    [InlineData("void First(int a); void Second(in uint a);", "failed", "lastSlot", "5", "4", "Probe.Outer.Mine implements the interface, so Windows can call every method.",
         "public partial class Outer { [GeneratedComClass] partial class Mine : IWidget { public void First(int a) { } public void Second(in uint a) { } } }")]
     // Without the attribute, the class has no table, so Windows cannot call it.
     [InlineData("void First(int a); void Second(in uint a);", "passed", "lastSlot", "5", "4", null,
@@ -696,6 +715,17 @@ public sealed class Win32ComInterfaceTests
         Assert.Equal(reason, evidence.Properties.Single(property => property.Name == "base").Reason);
     }
 
+    // An interface that stands for a class has the ID of its base.
+    [Theory(Timeout = 600000)]
+    [InlineData(Widget, "passed")]
+    [InlineData("00000007-0000-0000-0000-000000000000", "incomplete")]
+    public void An_interface_for_a_class_has_the_ID_of_its_base(string id, string result)
+    {
+        Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT Own();", $"[ComImport, CoClass(typeof(object)), Guid(\"{Widget}\")] public interface IWidget : IReal {{ }}", form: null,
+            types: $"[{Old}, Guid(\"{id}\")] public interface IReal {{ void Own(); }}");
+        AssertProperty(evidence, "base", "IUnknown", "IReal", null, result);
+    }
+
     // The name comes first, so the output has to say whose ID the code has.
     [Theory(Timeout = 600000)]
     [InlineData("00000005-0000-0000-0000-000000000000", "This is the ID of Windows.Win32.Com.IOther.")]
@@ -708,26 +738,36 @@ public sealed class Win32ComInterfaceTests
         Assert.Equal(reason, evidence.Properties.Single(property => property.Name == "id").Reason);
     }
 
-    private const string Implements = "Probe.Mine implements the interface, so Windows can call this method.";
+    private const string Implements = "Probe.Mine implements the interface, so Windows can call every method.", CanImplement = "Probe.Mine implements the interface. If Windows gets such an object, it can call every method.";
 
     // Windows calls a class that implements the interface. Then what went in comes out, and nothing may be missing.
     [Theory(Timeout = 600000)]
-    [InlineData(Old, "HRESULT M([In] PWSTR a)", "void M(string a)", "failed", "parameter[0]", "PWSTR", "BSTR", Implements + " With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
+    [InlineData(Old, "HRESULT M([In] PWSTR a)", "void M(string a)", "incomplete", "parameter[0]", "PWSTR", "BSTR",
+        "What .NET gets as a BSTR has to be one. " + CanImplement + " With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
+    [InlineData(Generated, "HRESULT M([In] PWSTR a)", "void M([MarshalAs(UnmanagedType.BStr)] string a)", "failed", "parameter[0]", "PWSTR", "BSTR", "What .NET gets as a BSTR has to be one. " + Implements)]
     [InlineData(Old, "HRESULT M([In] PWSTR a)", "void M([MarshalAs(UnmanagedType.LPWStr)] string a)", "passed")]
     [InlineData(Old, "HRESULT M([Out] PWSTR* a)", "void M([MarshalAs(UnmanagedType.LPWStr)] out string a)", "passed")]
     [InlineData(Generated, "HRESULT M([In] IOther a)", "void M(IDerived a)", "incomplete", "parameter[0]", "IOther*", "IDerived*", "Windows hands over an object with IOther. It may not have IDerived. " + Implements)]
     [InlineData(Generated, "HRESULT M([In] IDerived a)", "void M(IOther a)", "incomplete", "parameter[0]", "IDerived*", "IOther*", "Windows needs IDerived, and the code only says IOther.")]
     [InlineData(Generated, "HRESULT M([In] IOther a)", "void M(IOther a)", "passed")]
     [InlineData(Generated, "HRESULT M([In] uint a)", "void M()", "failed", "parameterCount", "1", "0")]
+    [InlineData(Old, "HRESULT M([In] uint a)", "void M()", "incomplete", "parameterCount", "1", "0", CanImplement)]
+    [InlineData(Old, "HRESULT First([In] uint a)", "void M()", "incomplete", null, "First", "M", "Windows does not know this name, and First has another signature. " + CanImplement)]
     [InlineData(Generated, "HRESULT First([In] uint a)", "void M()", "failed", null, "First", "M", "Windows does not know this name, and First has another signature. " + Implements)]
     [InlineData(Generated, "HRESULT First([In] uint a)", "void M(uint a)", "incomplete", null, "First", "M", "Windows does not know this name. If First is meant, name it in members.")]
     // The runtime cannot know how long an array from Windows is, and then takes a single element.
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray)] byte[] a, uint b)", "incomplete", "parameter[0].length", "parameter[1]", null,
-        "MarshalAs does not say how many elements there are, so C# gets only the first one.")]
+        "MarshalAs does not say how many elements there are, so C# gets only the first one. " + CanImplement)]
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] byte[] a, uint b)", "passed")]
+    [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] int[] a, uint b)", "incomplete", "parameter[0].length", "parameter[1]", "parameter[1]",
+        "Windows counts bytes in parameter[1], and .NET counts elements. " + CanImplement)]
+    [InlineData(Generated, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b, [In] uint c)", "void M([MarshalUsing(CountElementName = \"c\")] uint[] a, uint b, uint c)",
+        "incomplete", "parameter[0].length", "parameter[1]", "parameter[2]", "Windows counts in parameter[1], but the code names parameter[2]. " + Implements)]
+    [InlineData(Generated, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b, [In] uint c)", "void M([MarshalUsing(CountElementName = \"b\")] uint[] a, uint b, uint c)", "passed")]
+    [InlineData(Generated, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "void M([MarshalUsing(ConstantElementCount = 4)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray, SizeConst = 8)] byte[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([In, NativeArrayInfo(CountFieldName = \"x\", CountConst = 3, CountParamIndex = 1)] uint* a, [In] uint b, [In] uint c)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] uint[] a, uint b, uint c)",
-        "incomplete", "parameter[0].length", "parameter[1]", "parameter[2]", "Windows counts the elements in parameter[1], but SizeParamIndex names parameter[2].")]
+        "incomplete", "parameter[0].length", "parameter[1]", "parameter[2]", "Windows counts in parameter[1], but the code names parameter[2]. " + CanImplement)]
     [InlineData(Old, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "POINT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "[PreserveSig] void M(out Point p, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([In] uint* a, [In] uint b)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] uint[] a, uint b)", "passed")]
@@ -742,25 +782,26 @@ public sealed class Win32ComInterfaceTests
             AssertProperty(evidence, property is null ? "slot[3]" : "slot[3].M." + property, expected, actual, reason, result);
     }
 
-    // Without such a class, C# only calls Windows, and the same declarations are less of a problem.
+    // A class with GeneratedComClass is for Windows. Any other one with the interface can also be for C# only.
     [Theory(Timeout = 600000)]
-    [InlineData(Old, "", "incomplete")]
-    [InlineData(Old, "public class Mine : IWidget { public void M(string a) { } }", "failed")]
-    [InlineData(Old, "public struct Mine : IWidget { public void M(string a) { } }", "failed")]
-    [InlineData(Old, "public interface IMore : IWidget { } public class Mine : IMore { public void M(string a) { } }", "failed")]
-    [InlineData(Old, "[ComImport, Guid(\"00000099-0000-0000-0000-000000000000\")] public class Mine : IWidget { public virtual extern void M(string a); }", "incomplete")]
-    [InlineData(Old, "[ComImport, Guid(\"00000099-0000-0000-0000-000000000000\")] public class Theirs : IWidget { public virtual extern void M(string a); } public class Mine : Theirs { }", "incomplete")]
-    [InlineData("GeneratedComInterface, Options", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", "failed")]
-    [InlineData("GeneratedComInterface, Options", "public partial class Mine : IWidget { public void M(string a) { } }", "incomplete")]
-    [InlineData("GeneratedComInterface, Options = ComInterfaceOptions.ManagedObjectWrapper", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", "failed")]
-    [InlineData("GeneratedComInterface, Options = ComInterfaceOptions.ComObjectWrapper", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", "incomplete")]
-    public void Only_a_class_that_Windows_can_reach_is_called(string form, string types, string result)
+    [InlineData(Old, "", null)]
+    [InlineData(Old, "public class Mine : IWidget { public void M(string a) { } }", CanImplement)]
+    [InlineData(Old, "public struct Mine : IWidget { public void M(string a) { } }", CanImplement)]
+    [InlineData(Old, "public interface IMore : IWidget { } public class Mine : IMore { public void M(string a) { } }", CanImplement)]
+    [InlineData(Old, "[ComImport, Guid(\"00000099-0000-0000-0000-000000000000\")] public class Mine : IWidget { public virtual extern void M(string a); }", null)]
+    [InlineData(Old, "[ComImport, Guid(\"00000099-0000-0000-0000-000000000000\")] public class Theirs : IWidget { public virtual extern void M(string a); } public class Mine : Theirs { }", null)]
+    [InlineData("", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", Implements)]
+    [InlineData("", "public class Base : IWidget { public void M(string a) { } } [GeneratedComClass] public partial class Mine : Base { }", Implements)]
+    [InlineData("", "public class Base<T> : IWidget { public void M(string a) { } } [GeneratedComClass] public partial class Mine : Base<int> { }", Implements)]
+    [InlineData("", "[GeneratedComClass] public partial class Mine { } public partial class Mine : IWidget { public void M(string a) { } }", Implements)]
+    [InlineData("", "public partial class Mine : IWidget { public void M(string a) { } }", null)]
+    [InlineData("(Options = ComInterfaceOptions.ManagedObjectWrapper)", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", Implements)]
+    [InlineData("(Options = ComInterfaceOptions.ComObjectWrapper)", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", null)]
+    public void Only_a_class_that_Windows_can_reach_is_called(string form, string types, string? reason)
     {
-        // The options are an argument of the attribute, and the text is a BSTR in both forms.
-        string attribute = form == Old ? Old : form == "GeneratedComInterface, Options" ? Generated : form.Replace(", ", "(", StringComparison.Ordinal) + ")";
-        Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT M([In] PWSTR a);", form == Old ? "void M(string a);" : "void M([MarshalAs(UnmanagedType.BStr)] string a);", attribute, types: types);
-        AssertProperty(evidence, "slot[3].M.parameter[0]", "PWSTR", "BSTR", null, result);
-        Assert.Equal(result == "failed", evidence.Properties.Single(property => property.Name == "slot[3].M.parameter[0]").Reason!.Contains(Implements));
+        Win32PInvoke.Evidence evidence = Check("IWidget : IUnknown { HRESULT M([In] PWSTR a);", form == Old ? "void M(string a);" : "void M([MarshalAs(UnmanagedType.BStr)] string a);", form == Old ? Old : Generated + form, types: types);
+        AssertProperty(evidence, "slot[3].M.parameter[0]", "PWSTR", "BSTR", (reason is null ? "Windows can read a BSTR like any other text, as long as it does not keep or release it." : "What .NET gets as a BSTR has to be one. " + reason) +
+            (form == Old ? " With ComImport, string becomes BSTR unless MarshalAs says otherwise." : ""), reason == Implements ? "failed" : "incomplete");
     }
 
     // The table of an interface for IDispatch goes on with four methods, and ComImport counts them unless told otherwise.
@@ -910,38 +951,69 @@ public sealed class Win32ComInterfaceTests
         Assert.Equal(result == "incomplete", output.Contains("    The code depends on the configuration. Select one with --configuration."));
     }
 
-    // A project that uses this one can have the class, and the build decides whether it has.
+    private const string Listens = "{ public void Notify(string name, uint count) { } }";
+    private const string AppProject = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Probe.csproj\" /></ItemGroup></Project>";
+
+    // Another project can have the class. If HAIRS cannot tell whether it has the interface, somebody has to hear of it.
     [Theory(Timeout = 600000)]
-    [InlineData("class Listener : Probe.IWidget { public void Notify(string name, uint count) { } }", null, "failed")]
-    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget { public void Notify(string name, uint count) { } }\n#endif\n", null, "incomplete")]
-    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget { public void Notify(string name, uint count) { } }\n#endif\n", "Debug", "failed")]
-    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget { public void Notify(string name, uint count) { } }\n#endif\n", "Release", "passed")]
-    [InlineData("#if DEBUG\nclass Listener { Probe.IWidget widget; }\n#endif\n", null, "passed")]
-    [InlineData("class Listener { Probe.IWidget widget; }", null, "passed")]
-    [InlineData("class Listener : Probe.IWidget { public void Notify(string name, uint count) { } }", null, "passed", false)]
-    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget { public void Notify(string name, uint count) { } }\n#endif\n", null, "passed", false)]
-    public void A_class_in_another_project_can_implement_the_interface(string source, string? configuration, string result, bool isReferenced = true)
+    [InlineData("class Listener : Probe.IWidget " + Listens, null, "Listener implements the interface. If Windows gets such an object, it can call every method.")]
+    [InlineData("class Listener { Probe.IWidget widget; }", null, null)]
+    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget " + Listens + "\n#endif\n", null, "The code depends on the configuration. Select one with --configuration.")]
+    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget " + Listens + "\n#endif\n", "Debug", "Listener implements the interface. If Windows gets such an object, it can call every method.")]
+    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget " + Listens + "\n#endif\n", "Release", null)]
+    [InlineData("class Listener\n#if DEBUG\n: Probe.IWidget\n#endif\n" + Listens, null, "The code depends on the configuration. Select one with --configuration.")]
+    [InlineData("#if DEBUG\n[System.Obsolete]\n#endif\nclass Listener : Probe.IWidget " + Listens, null, "Listener implements the interface. If Windows gets such an object, it can call every method.")]
+    [InlineData("#if DEBUG\nclass Listener { Probe.IWidget widget; }\n#endif\n", null, null)]
+    // The name of the interface does not have to be there.
+    [InlineData("using Alias = Probe.IWidget;\n#if DEBUG\nclass Listener : Alias " + Listens + "\n#endif\n", null, "The code depends on the configuration. Select one with --configuration.")]
+    [InlineData("interface IMore : Probe.IWidget { }\n#if DEBUG\nclass Listener : IMore " + Listens + "\n#endif\n", null, "The code depends on the configuration. Select one with --configuration.")]
+    // It can also be the name of another interface.
+    [InlineData("interface IWidget { } class Listener : IWidget " + Listens, null, null)]
+    [InlineData("class Listener : Probe.IWidget " + Listens, null, "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. HAIRS does not find the type IWidget there.", "<ProjectReference Include=\"../Probe.csproj\" />", "")]
+    // HAIRS has to understand the project file, but not what an item says about a file.
+    [InlineData("class Listener : Probe.IWidget " + Listens, null, "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. In project 'App/App.csproj', 'App/App.csproj' could not be evaluated: Compile Include (uncaptured source) = Missing.cs.",
+        "</ItemGroup>", "<Compile Include=\"Missing.cs\" /></ItemGroup>")]
+    [InlineData("class Listener : Probe.IWidget " + Listens, null, "Listener implements the interface. If Windows gets such an object, it can call every method.", "</ItemGroup>", "<Compile Update=\"Listener.cs\"><DependentUpon>Form.cs</DependentUpon></Compile></ItemGroup>")]
+    [InlineData("class Listener : Probe.IWidget " + Listens, null, null, "</ItemGroup>", "<Compile Remove=\"Listener.cs\" /></ItemGroup>")]
+    public void A_class_in_another_project_can_implement_the_interface(string source, string? configuration, string? reason, string from = "", string to = "")
     {
         using var project = new TemporaryComponent();
         Verify(project, Interface("void Notify([MarshalAs(UnmanagedType.BStr)] string name, uint count);").Replace("GeneratedComInterface", Old), Entry(project), tier: 2);
+        AssertEnd(project, source, configuration, reason is null ? "passed" : "incomplete", reason, from.Length == 0 ? AppProject : AppProject.Replace(from, to));
+    }
+
+    // HAIRS does not see the internal types of another project, even if that allows it, and no attribute without its using.
+    [Theory(Timeout = 600000)]
+    [InlineData("using System.Runtime.InteropServices.Marshalling;\n[GeneratedComClass] partial class Listener : Probe.IWidget " + Listens, "public", "failed", "Listener implements the interface, so Windows can call every method.")]
+    [InlineData("using System.Runtime.InteropServices.Marshalling;\n[GeneratedComClass] partial class Listener : Probe.IWidget " + Listens, "internal", "incomplete",
+        "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. HAIRS does not find the type IWidget there.")]
+    [InlineData("[GeneratedComClass] partial class Listener : Probe.IWidget " + Listens, "public", "incomplete",
+        "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. HAIRS does not find the attribute GeneratedComClass there.")]
+    [InlineData("partial class Listener : Probe.IWidget " + Listens, "public", "passed", null)]
+    public void A_class_can_hide_from_HAIRS(string source, string access, string result, string? reason)
+    {
+        using var project = new TemporaryComponent();
+        project.Write("Friends.cs", "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App\")]");
+        Verify(project, Interface("void Notify([MarshalAs(UnmanagedType.BStr)] string name, uint count);").Replace("public partial", access + " partial"), Entry(project), tier: 2);
+        AssertEnd(project, source, null, result, reason, AppProject);
+    }
+
+    private static void AssertEnd(TemporaryComponent project, string source, string? configuration, string result, string? reason, string app)
+    {
         project.Write("Probe.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Compile Remove=\"App/**\" /></ItemGroup></Project>");
-        project.Write("App/App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>" +
-            $"<ItemGroup>{(isReferenced ? "<ProjectReference Include=\"../Probe.csproj\" />" : "")}</ItemGroup></Project>");
+        project.Write("App/App.csproj", app);
         project.Write("App/Listener.cs", source);
         project.Write("hairs.config.json", project.Read("hairs.config.json").Replace("[\"Probe.csproj\"]", "[\"Probe.csproj\", \"App/App.csproj\"]"));
         string output = project.Run(["check", "--root", project.Root, .. configuration is null ? [] : new[] { "--configuration", configuration }]).Output;
         Assert.Contains($"Probe.IWidget [win32-com-interface] {result}", output);
-        if (result != "passed")
-        {
-            Assert.Contains($"    lastSlot: {result} (expected 4, found 3). " + (result == "failed" ? "Listener implements the interface, so Windows can call the methods that are missing."
-                : "The code depends on the configuration. Select one with --configuration."), output);
-        }
+        if (reason is not null)
+            Assert.Contains($"    lastSlot: {result} (expected 4, found 3). {reason}", output);
     }
 
     // If nobody knows whether there is such a class, a difference that only matters for one is not certain.
     [Theory(Timeout = 600000)]
-    [InlineData(null, "incomplete (expected PWSTR, found BSTR). The code depends on the configuration. Select one with --configuration. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
-    [InlineData("Debug", "failed (expected PWSTR, found BSTR). Probe.Listener implements the interface, so Windows can call this method. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
+    [InlineData(null, "incomplete (expected PWSTR, found BSTR). What .NET gets as a BSTR has to be one. The code depends on the configuration. Select one with --configuration. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
+    [InlineData("Debug", "incomplete (expected PWSTR, found BSTR). What .NET gets as a BSTR has to be one. Probe.Listener implements the interface. If Windows gets such an object, it can call every method. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
     [InlineData("Release", "incomplete (expected PWSTR, found BSTR). Windows can read a BSTR like any other text, as long as it does not keep or release it. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
     public void The_build_decides_whether_Windows_calls_a_class(string? configuration, string result)
     {
@@ -1019,6 +1091,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("<PlatformTarget>AnyCPU</PlatformTarget>", null, "failed")]
     [InlineData("<PlatformTarget>AnyCPU</PlatformTarget>", "x86", "incomplete")]
     [InlineData("<PlatformTarget>ARM64</PlatformTarget>", null, "failed")]
+    [InlineData("<RuntimeIdentifier>win-x86</RuntimeIdentifier>", null, "incomplete")]
+    [InlineData("<RuntimeIdentifier>win-x86</RuntimeIdentifier>", "x64", "failed")]
+    [InlineData("<RuntimeIdentifier>win</RuntimeIdentifier>", null, "failed")]
     public void The_project_can_name_the_platform(string property, string? platform, string result)
     {
         using var project = new TemporaryComponent();

@@ -40,7 +40,8 @@ public sealed class Win32ProjectEvaluationTests
             <Project>
               <ItemGroup Condition="'$(Configuration)|$(Platform)|$(TargetFramework)' == 'Release|x64|net10.0'">
                 <Compile Remove="Removed.cs;Refs/**/*.cs" />
-                <Compile Include=".private/Explicit.cs" />
+                <Compile Include=".private/Explicit.cs" Link="Linked.cs" />
+                <Compile Update="Default.cs" DependentUpon="Parent.cs"><SubType>Code</SubType></Compile>
                 <ProjectReference Include="Refs/Layout/Layout.csproj" SetConfiguration="Configuration=Debug"
                                   SetPlatform="Platform=x86" SetTargetFramework="TargetFramework=net10.0"
                                   AdditionalProperties="LayoutFlavor=NATIVE" />

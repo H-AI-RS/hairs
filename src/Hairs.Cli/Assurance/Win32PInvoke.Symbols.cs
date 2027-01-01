@@ -16,7 +16,7 @@ internal sealed partial class Win32PInvoke
 {
     private sealed record ProjectInputs(IReadOnlyList<string> Symbols, IReadOnlySet<string>? CompileFiles,
         string? CompileProblem, IReadOnlyList<LayoutReference>? ProjectReferences, string? ReferenceProblem, BuildSelection EffectiveBuild,
-        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling, IReadOnlyList<GlobalUsing> Usings, string? PlatformTarget,
+        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling, IReadOnlyList<GlobalUsing> Usings, string? PlatformTarget, string? RuntimeIdentifier,
         IReadOnlyList<OtherBuild> OtherBuilds, UnknownSymbols? UnknownSymbols);
 
     /// <summary>Another build that the options and the project leave possible.</summary>
@@ -139,7 +139,7 @@ internal sealed partial class Win32PInvoke
             evaluator.SelectProjectReferences(), evaluator.ReferenceProblem, effective, evaluator.FileTimes,
             // The SDK turns this property into an attribute. A value that cannot be read may be true.
             DisablesMarshalling: !evaluator.TrySwitch("DisableRuntimeMarshalling", out bool disabled) || disabled,
-            Usings: dotnetSdk ? evaluator.SelectUsings() : [], evaluator["PlatformTarget"], others, unknown);
+            Usings: dotnetSdk ? evaluator.SelectUsings() : [], evaluator["PlatformTarget"], dotnetSdk ? evaluator["RuntimeIdentifier"] : null, others, unknown);
 
         string[] With(int configuration, int framework) =>
             [.. symbols.Union(configurations[configuration]).Union(frameworks[framework]).Order(StringComparer.Ordinal)];

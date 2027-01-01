@@ -140,7 +140,8 @@ internal sealed partial class Win32PInvoke
     /// <param name="Text">What a string becomes: BSTR, PWSTR or PSTR. Null if the code has to say it.</param>
     /// <param name="IsBuiltIn">Whether the runtime does it, as for ComImport, and not the source generator.</param>
     /// <param name="IsRaw">Whether nothing is converted, as behind a pointer of C#.</param>
-    private sealed record Marshalling(string? Text, bool IsBuiltIn = false, bool IsRaw = false);
+    /// <param name="IsCustom">Whether the code names a marshaller for strings that HAIRS does not know.</param>
+    private sealed record Marshalling(string? Text, bool IsBuiltIn = false, bool IsRaw = false, bool IsCustom = false);
 
     // The numbers of System.Runtime.InteropServices.UnmanagedType.
     private enum Form
@@ -153,19 +154,22 @@ internal sealed partial class Win32PInvoke
     /// <summary>What a C# type becomes on its way to Windows. The rules for ComImport are those of the runtime (mlinfo.cpp).</summary>
     /// <param name="attributes">The attributes of the parameter or of the return value.</param>
     /// <param name="element">For an element of an array, what MarshalAs says about it.</param>
-    private static Abi ManagedType(ITypeSymbol type, ImmutableArray<AttributeData> attributes, Marshalling marshalling, Form? element = null)
+    /// <param name="depth">0 for the type of the parameter itself, and 1 for the elements if it is an array.</param>
+    private static Abi ManagedType(ITypeSymbol type, ImmutableArray<AttributeData> attributes, Marshalling marshalling, Form? element = null, int depth = 0)
     {
         string name = type is INamedTypeSymbol { SpecialType: SpecialType.None } ? type.Name : type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
         if (type.TypeKind == TypeKind.Error)
             return new AbiUnknown(name, $"HAIRS does not find the type {name}. {OnlySources}");
 
         bool isBuiltIn = marshalling.IsBuiltIn;
-        AttributeData? marshalAs = InteropAttribute(attributes, "MarshalAsAttribute");
+        AttributeData? marshalAs = depth == 0 ? InteropAttribute(attributes, "MarshalAsAttribute") : null;
         Form? form = element ?? (marshalAs is null ? null : FormOf(marshalAs));
         if (marshalAs is not null && form is null)
             return Custom();
-        if (InteropAttribute(attributes, "Marshalling.MarshalUsingAttribute") is { ConstructorArguments: [var marshaller] })
+        if (MarshalUsing(attributes, depth, isTyped: true) is { ConstructorArguments: [var marshaller] })
             return !isBuiltIn && type.SpecialType is SpecialType.System_String && TextOf(marshaller.Value as ITypeSymbol) is { } encoded ? new AbiText(encoded) : Custom();
+        if (!isBuiltIn && !marshalling.IsRaw && InteropAttribute(type.GetAttributes(), "Marshalling.NativeMarshallingAttribute") is not null)
+            return Custom();
 
         Abi abi = Read();
         return isBuiltIn && form is null && abi is not AbiUnknown &&
@@ -196,6 +200,7 @@ internal sealed partial class Win32PInvoke
                         Form.LPTStr when !isBuiltIn => new AbiText("PWSTR"),
                         Form.LPStr or Form.LPUTF8Str => new AbiText("PSTR"),
                         null when marshalling.Text is { } text => new AbiText(text),
+                        null when marshalling.IsCustom => Custom(),
                         _ => Open(),
                     };
                 case { SpecialType: SpecialType.System_Object }:
@@ -224,7 +229,7 @@ internal sealed partial class Win32PInvoke
                     return new AbiPointer(new AbiUnknown(item.Name, $"HAIRS cannot tell yet what Windows gets for a {item.Name} in an array.")) { IsArray = true };
                 case IArrayTypeSymbol { Rank: 1, ElementType: var item } when form is Form.LPArray || form is null && !isBuiltIn:
                     int subtype = isBuiltIn && item.TypeKind is TypeKind.Interface ? 0 : NumberOf(marshalAs, "ArraySubType") ?? 0;
-                    return new AbiPointer(ManagedType(item, [], marshalling, subtype == 0 ? null : (Form)subtype)) { IsArray = true };
+                    return new AbiPointer(ManagedType(item, attributes, marshalling, subtype == 0 ? null : (Form)subtype, depth + 1)) { IsArray = true };
                 case IArrayTypeSymbol when form is Form.SafeArray || form is null && isBuiltIn:
                     return new AbiPointer(Converted("SAFEARRAY"));
                 // Neither of the two ways to use COM knows the interfaces of the other one.
@@ -238,7 +243,7 @@ internal sealed partial class Win32PInvoke
                 // This is how generated code gets an HRESULT that is a struct in C#.
                 case { TypeKind: TypeKind.Struct } when form is Form.Error && !isBuiltIn && Layout(type, 8) is { Size: 4 }:
                     return new AbiNumber(name, "i4");
-                case { TypeKind: TypeKind.Struct } when form is null or Form.Struct && (isBuiltIn || InteropAttribute(type.GetAttributes(), "Marshalling.NativeMarshallingAttribute") is null):
+                case { TypeKind: TypeKind.Struct } when form is null or Form.Struct:
                     return new AbiStruct(name, size => Layout(type, size));
                 case { TypeKind: TypeKind.Class } when form is null && IsDerivedFrom(type, InteropName + "SafeHandle"):
                     return new AbiNumber(name, "intptr");
@@ -260,6 +265,11 @@ internal sealed partial class Win32PInvoke
             : form is not null && Storage((type as INamedTypeSymbol)?.EnumUnderlyingType?.SpecialType ?? type.SpecialType) is not null ? $".NET does not accept UnmanagedType.{form} for {name}."
             : $"HAIRS cannot tell yet what Windows gets for this {name}.");
     }
+
+    // The attribute for a parameter or, with the depth, for the elements of an array. Another one can say how long the array is.
+    private static AttributeData? MarshalUsing(IEnumerable<AttributeData> attributes, int depth, bool isTyped = false) => attributes.FirstOrDefault(attribute =>
+        attribute.AttributeClass?.ToDisplayString() == InteropName + "Marshalling.MarshalUsingAttribute" && (NumberOf(attribute, "ElementIndirectionDepth") ?? 0) == depth &&
+        attribute.ConstructorArguments.Length != 0 == isTyped);
 
     // What the marshallers of .NET for text make, or null for any other one.
     private static string? TextOf(ITypeSymbol? marshaller) => marshaller?.ToDisplayString() switch
@@ -382,8 +392,9 @@ internal sealed partial class Win32PInvoke
     // front of the text, and releases it in another way.
     private static Comparison CompareTexts(AbiText native, AbiText managed, bool isInput) =>
         native.Name == managed.Name ? Same
-        : isInput && (native.Name, managed.Name) is ("PWSTR", "BSTR") ? Undecided("Windows can read a BSTR like any other text, as long as it does not keep or release it.")
-        : Contradiction;
+        : managed.Name != "BSTR" ? Contradiction
+        : isInput && native.Name == "PWSTR" ? Undecided("Windows can read a BSTR like any other text, as long as it does not keep or release it.")
+        : isInput ? Contradiction : new("failed", "What .NET gets as a BSTR has to be one.");
 
     private static Comparison CompareUnits(AbiText text, AbiNumber unit) =>
         unit.IsRaw && text.Name != "PSTR" ? Undecided($"Bytes can be anything, also {text.Name}.")
