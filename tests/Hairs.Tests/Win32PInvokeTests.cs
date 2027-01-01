@@ -1341,9 +1341,9 @@ public sealed class Win32PInvokeTests
 
     [Theory(Timeout = 600000)]
     [InlineData("[DllImport(\"kernel32.dll\")] static extern int CloseHandle(nint handle);", "HAIRS does not find the attribute DllImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
-    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]
-    [InlineData("[I.LibraryImport(Library)] static partial int CloseHandle(nint handle);", "HAIRS cannot read the name of the library or of the function.")]
-    [InlineData("[I.LibraryImport(\"kernel32.dll\", EntryPoint = Name)] static partial int CloseHandle(nint handle);", "HAIRS cannot read the name of the library or of the function.")]
+    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "HAIRS does not find Library in the attribute DllImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("[I.LibraryImport(Library)] static partial int CloseHandle(nint handle);", "HAIRS does not find Library in the attribute LibraryImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("[I.LibraryImport(\"kernel32.dll\", EntryPoint = Name)] static partial int CloseHandle(nint handle);", "HAIRS does not find Name in the attribute LibraryImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
     [InlineData("[I.LibraryImport(\"kernel32.dll\")] static int CloseHandle(nint handle) => 0;", "With LibraryImport, only a static partial method without a body can be compared.")]
     [InlineData("[I.DllImport(\"kernel32.dll\")] extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]
     [InlineData("[System.Obsolete] static extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]

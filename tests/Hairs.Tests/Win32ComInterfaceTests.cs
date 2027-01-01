@@ -913,6 +913,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("ComImport, InterfaceType((short)1)", "void _VtblGap1_4(); void Own();", "passed")]
     [InlineData("GeneratedComInterface, InterfaceType(ComInterfaceType.InterfaceIsDual)", "void Own();", "incomplete", "HAIRS compares only the methods of InterfaceIsIUnknown and InterfaceIsDual.")]
     [InlineData("GeneratedComInterface, InterfaceType(ComInterfaceType.InterfaceIsIUnknown)", "void Own();", "failed")]
+    [InlineData("ComImport, InterfaceType(Names.Kind)", "void _VtblGap1_4(); void Own();", "incomplete", "HAIRS does not find Names.Kind in the attribute InterfaceType, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
     // The generator does not know gaps.
     [InlineData(Generated, "void _VtblGap1_4(); void Own();", "failed")]
     public void The_kind_of_an_interface_decides_where_its_methods_begin(string form, string managed, string result, string? problem = null)
@@ -926,6 +927,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("[GeneratedComInterface, Guid(\"{" + Widget + "}\")] public partial interface IWidget { void Own(); }", "passed", null)]
     [InlineData("[GeneratedComInterface, Guid(\"00000001-0002-0003-0405-060708090a0c\")] public partial interface IWidget { void Own(); }", "failed", null)]
     [InlineData("[GeneratedComInterface] public partial interface IWidget { void Own(); }", "incomplete", null)]
+    [InlineData("[GeneratedComInterface, Guid(Names.Id)] public partial interface IWidget { void Own(); }", "incomplete", null)]
     // The ID counts, even if the methods cannot be compared.
     [InlineData("[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIDispatch), Guid(\"" + Widget + "\")] public interface IWidget { void Own(); }", "incomplete", "HAIRS compares only the methods of InterfaceIsIUnknown and InterfaceIsDual.")]
     [InlineData("[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIDispatch), Guid(\"00000001-0002-0003-0405-060708090a0c\")] public interface IWidget { void Own(); }", "failed", "HAIRS compares only the methods of InterfaceIsIUnknown and InterfaceIsDual.")]
@@ -940,7 +942,8 @@ public sealed class Win32ComInterfaceTests
         if (problem?.StartsWith("Only an interface", StringComparison.Ordinal) != true)
         {
             Win32PInvoke.Property id = evidence.Properties.Single(property => property.Name == "id");
-            Assert.Equal((result == "incomplete" && problem is not null ? "passed" : result, declaration.Contains("Guid(") ? null : "The interface has no Guid attribute."), (id.Result, id.Reason));
+            Assert.Equal((result == "incomplete" && problem is not null ? "passed" : result, declaration.Contains("Names.Id") ? "HAIRS does not find Names.Id in the attribute Guid. It reads the source files of the project, but no packages and no generated code."
+                : declaration.Contains("Guid(") ? null : "The interface has no Guid attribute."), (id.Result, id.Reason));
         }
     }
 
@@ -1211,7 +1214,7 @@ public sealed class Win32ComInterfaceTests
         Verify(project, Interface("[PreserveSig] int Notify(IntPtr name, Count count);"), Entry(project), tier: 2);
         string output = project.Run("check", "--root", project.Root).Output;
         Assert.Contains($"Probe.IWidget [win32-com-interface] {result}", output);
-        Assert.Equal(result == "incomplete", output.Contains("    slot[3].Notify.parameter[1]: incomplete (expected uint, found Count). HAIRS cannot tell the size of Count."));
+        Assert.Equal(result == "incomplete", output.Contains("    slot[3].Notify.parameter[1]: incomplete (expected uint, found Count). HAIRS does not find "));
     }
 
     // A project can be for one platform only.

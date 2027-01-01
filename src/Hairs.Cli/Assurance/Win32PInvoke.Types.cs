@@ -44,7 +44,7 @@ internal sealed partial class Win32PInvoke
             TypeDeclarationSyntax type and not InterfaceDeclarationSyntax when node.AttributeLists.SelectMany(list => list.Attributes)
                 .FirstOrDefault(attribute => DeclarationFacts.AttributeName(attribute) == "StructLayout") is { } layout =>
                 layout.ArgumentList?.Arguments.FirstOrDefault()?.Expression.ToString().Split('.')[^1] == "Auto" ? null : "struct",
-            TypeDeclarationSyntax type and (StructDeclarationSyntax or RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: (int)SyntaxKind.StructKeyword }) => type.Members.OfType<FieldDeclarationSyntax>().Any(field => field.Modifiers.Any(SyntaxKind.FixedKeyword) ||
+            TypeDeclarationSyntax type when IsStruct(type) => type.Members.OfType<FieldDeclarationSyntax>().Any(field => field.Modifiers.Any(SyntaxKind.FixedKeyword) ||
                 field.AttributeLists.SelectMany(list => list.Attributes).Any(attribute => DeclarationFacts.AttributeName(attribute) == "MarshalAs")) ? "struct" : "plain",
             _ => null,
         };
@@ -74,9 +74,9 @@ internal sealed partial class Win32PInvoke
             inputs = CaptureLayoutInputs(project, ReferencesFor(project.References.Build.TargetFramework).Pack);
             if (compiled?.Compilation.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration) is not INamedTypeSymbol symbol)
                 return Incomplete(problem ?? missing);
-            if (symbol.GetAttributes().Concat(symbol.DelegateInvokeMethod is { } invoke ? invoke.GetReturnTypeAttributes().Concat(invoke.Parameters.SelectMany(parameter => parameter.GetAttributes())) : [])
-                .Select(MissingName).FirstOrDefault(name => name is "UnmanagedFunctionPointer" or "MarshalAs" or "In" or "Out" or "StructLayout" or "InlineArray") is { } lost)
-                return Incomplete($"HAIRS does not find the attribute {lost}, so it cannot tell what .NET does. {OnlySources}");
+            if (LostIn(symbol.GetAttributes().Concat(symbol.DelegateInvokeMethod is { } invoke ? invoke.GetReturnTypeAttributes().Concat(invoke.Parameters.SelectMany(parameter => parameter.GetAttributes())) : []),
+                "UnmanagedFunctionPointer", "MarshalAs", "In", "Out", "StructLayout", "InlineArray") is { } lost)
+                return Incomplete(lost);
             if ((DoubtAbout(project, [], [], symbol) ?? project.RulesDoubt) is { } doubt)
                 return Incomplete(doubt);
             return compare(image, reference, symbol, PlatformOf(project), properties) is { } open ? Incomplete(open)

@@ -150,7 +150,7 @@ internal sealed partial class Win32PInvoke
     private static (string? Convention, Marshalling Marshalling, bool SavesError) ReadDelegate(INamedTypeSymbol type)
     {
         AttributeData? attribute = InteropAttribute(type.GetAttributes(), "UnmanagedFunctionPointerAttribute");
-        return (attribute?.ConstructorArguments is [var convention] ? ConventionOf(NumberOf(convention)) : "StdCall",
+        return (attribute is not null && LostValue(attribute) is not null ? null : attribute?.ConstructorArguments is [var convention] ? ConventionOf(NumberOf(convention)) : "StdCall",
             FunctionRules(type.ContainingAssembly, NumberOf(attribute, "CharSet")) with { IsDelegate = true },
             attribute?.NamedArguments.Any(argument => argument is { Key: "SetLastError", Value.Value: true }) == true);
     }

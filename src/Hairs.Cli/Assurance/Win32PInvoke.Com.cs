@@ -85,15 +85,17 @@ internal sealed partial class Win32PInvoke
             inputs = CaptureLayoutInputs(project, ReferencesFor(project.References.Build.TargetFramework).Pack);
             if (compiled?.Compilation.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration) is not { } symbol)
                 return Incomplete(problem ?? missing);
-            if (MissingAttribute(symbol) is { } lost)
-                return Incomplete($"HAIRS does not find the attribute {lost}, so it cannot tell what .NET does. {OnlySources}");
+            if (LostIn(symbol.AllInterfaces.Prepend(symbol).SelectMany(type => type.GetMembers().OfType<IMethodSymbol>().SelectMany(method => method.GetAttributes().Concat(method.GetReturnTypeAttributes())
+                .Concat(method.Parameters.SelectMany(parameter => parameter.GetAttributes()))).Concat(type.GetAttributes())),
+                "GeneratedComInterface", "ComImport", "Guid", "InterfaceType", "PreserveSig", "MarshalAs", "MarshalUsing", "In", "Out", "LCIDConversion") is { } lost)
+                return Incomplete(lost);
             if (IsGenerated(symbol) == symbol.IsComImport)
                 return Incomplete("Only an interface with either GeneratedComInterface or ComImport can be compared.");
 
             Guid? id = IdOf(symbol);
             string[] owners = id is { } own && own != native.Id ? [.. image.InterfacesById[own].Order(StringComparer.Ordinal)] : [];
             properties.Add(new("id", native.Id is null || id is null ? "incomplete" : native.Id == id ? "passed" : "failed", native.Id?.ToString(), id?.ToString(),
-                native.Id is null ? $"The metadata has no ID for {native.Name}." : id is null ? "The interface has no Guid attribute."
+                native.Id is null ? $"The metadata has no ID for {native.Name}." : id is null ? WithoutId(symbol, "The interface")
                 : owners.Length != 0 ? $"This is the ID of {string.Join(" and ", owners)}." : null));
             foreach (INamedTypeSymbol parent in symbol.Interfaces.Where(parent => IsComInterface(parent) || parent.TypeKind is TypeKind.Error))
                 properties.Add(CompareBase(native, symbol, parent));
@@ -146,6 +148,9 @@ internal sealed partial class Win32PInvoke
         return found;
     }
 
+    private static string WithoutId(INamedTypeSymbol symbol, string name) => InteropAttribute(symbol.GetAttributes(), "GuidAttribute") is { } attribute && LostValue(attribute) is { } value
+        ? $"HAIRS does not find {value} in the attribute Guid. {OnlySources}" : $"{name} has no Guid attribute.";
+
     private static Property CompareBase(NativeInterface native, INamedTypeSymbol symbol, INamedTypeSymbol parent)
     {
         Guid? id = IdOf(parent);
@@ -153,7 +158,7 @@ internal sealed partial class Win32PInvoke
         bool isBase = id is not null && (native.Bases.Any(other => other.Id == id) || symbol.IsComImport && id == native.Id);
         string? open = isBase ? null
             : parent.TypeKind is TypeKind.Error ? $"HAIRS does not find the type {parent.Name}. {OnlySources}"
-            : id is null ? $"{parent.Name} has no Guid attribute."
+            : id is null ? WithoutId(parent, parent.Name)
             : native.Bases.FirstOrDefault(other => other.Id is null) is { } unnamed ? $"The metadata has no ID for {unnamed.Name}."
             // The slots do not depend on it.
             : symbol.IsComImport ? "With ComImport, a base only says that the object has this interface as well, and the metadata does not say so." : null;
@@ -168,12 +173,31 @@ internal sealed partial class Win32PInvoke
 
     private const string OnlySources = "It reads the source files of the project, but no packages and no generated code.";
 
-    // An attribute that the compiler does not find changes what .NET does, and nothing else would show that.
-    private static string? MissingAttribute(INamedTypeSymbol symbol) => symbol.AllInterfaces.Prepend(symbol)
-        .SelectMany(type => type.GetMembers().OfType<IMethodSymbol>().SelectMany(method => method.GetAttributes().Concat(method.GetReturnTypeAttributes())
-            .Concat(method.Parameters.SelectMany(parameter => parameter.GetAttributes()))).Concat(type.GetAttributes()))
-        .Select(MissingName).FirstOrDefault(name => name is "GeneratedComInterface" or "ComImport" or "Guid" or "InterfaceType" or "PreserveSig" or "MarshalAs" or "MarshalUsing"
-            or "In" or "Out" or "LCIDConversion");
+    // An attribute that the compiler does not find changes what .NET does, and so does a value in one. Nothing else would show that.
+    // For an ID and for MarshalAs, only a part of the comparison is open then.
+    private static string? LostIn(IEnumerable<AttributeData> attributes, params string[] names)
+    {
+        foreach (AttributeData attribute in attributes)
+        {
+            string? missing = MissingName(attribute);
+            if (missing is not null && names.Contains(missing))
+                return $"HAIRS does not find the attribute {missing}, so it cannot tell what .NET does. {OnlySources}";
+            if (names.FirstOrDefault(name => attribute.AttributeClass?.Name == name + "Attribute") is { } known and not ("Guid" or "MarshalAs") && LostValue(attribute) is { } value)
+                return $"HAIRS does not find {value} in the attribute {known}, so it cannot tell what .NET does. {OnlySources}";
+        }
+
+        return null;
+    }
+
+    // What the code writes for a value that the compiler does not find, or null. The compiler only leaves it out.
+    private static string? LostValue(AttributeData attribute)
+    {
+        if (attribute.ApplicationSyntaxReference?.GetSyntax() is not AttributeSyntax { ArgumentList.Arguments: var arguments })
+            return null;
+        bool isLost = attribute.ConstructorArguments.Length == 0 || attribute.ConstructorArguments.Any(known => known.Kind is TypedConstantKind.Error);
+        return arguments.FirstOrDefault(argument => argument.NameEquals is { Name.Identifier.ValueText: var name }
+            ? !attribute.NamedArguments.Any(known => known.Key == name && known.Value.Kind is not TypedConstantKind.Error) : isLost)?.Expression.ToString();
+    }
 
     // The name of an attribute without a type, as the code writes it, or null.
     private static string? MissingName(AttributeData attribute) => attribute.AttributeClass is { TypeKind: TypeKind.Error, Name: var name }

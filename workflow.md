@@ -662,9 +662,11 @@ of a number, or if one field reaches from a number into the middle of the next.
 
 Two fields of the same size can change places without a trace in the layout. Only their names
 show it, in the output as `layout[8].name`. It is a contradiction if names from Windows have
-changed places among each other, or if at least two have moved by the same distance. C# often
-leaves out letters for the type such as `dw` or `lpsz`, so `Flags` stands for `dwFlags`. Names
-of your own say nothing, so check the order of such fields yourself.
+changed places among each other, or if at least two have moved by the same distance. Two fields
+of a nested struct, such as `x` and `y` of a `POINT`, count as one for that. C# often leaves out
+the small letters at the start of a name, and what all fields of a struct begin with. So `Flags`
+stands for `dwFlags`, and `Comment` for `usri1_comment`. Names of your own say nothing, so check
+the order of such fields yourself.
 
 These cases are incomplete:
 
@@ -700,8 +702,9 @@ Without a selected platform, a runtime identifier such as `win-x64` can also nam
 
 HAIRS finds the types in the source files of the project and of the covered projects that
 it references, even if other parts of them do not compile. It does not run source
-generators and reads no packages, so an import is incomplete if it uses a type from there.
-It does not see an import that is declared inside of a method.
+generators and reads no packages, so an import is incomplete if it uses a type from there,
+or if one of its attributes uses a constant from there. It does not see an import that is
+declared inside of a method.
 
 A match never replaces a signature. These questions stay with the reviewer:
 
@@ -942,12 +945,14 @@ For a struct or a delegate, the name alone is often not enough. Then HAIRS also 
 `Hairs-Falsified-If` line next to the declaration:
 
 - A struct or a delegate with a name of its own gets an entry if this line names exactly one
-  type as it is written in Windows, such as `RAWMOUSE` or `WNDPROC`.
+  type as it is written in Windows, such as `RAWMOUSE` or `WNDPROC`. If its name is similar
+  to that of another type, you choose between the two.
 - Many interfaces have a method called `SetTransform`. If the line names
   `ID2D1RenderTarget`, that one is meant.
 - `EnumWindowsProc` is found without it, because `EnumWindows` takes one function.
 - Without the line, a method or an export needs as many parameters as the delegate. If
-  several have the name, you choose, and those that fit come first.
+  several have the name, you choose, and those that fit come first. A name that ends with
+  `Callback` or `Handler` leads to neither, so `SleepCallback` does not stand for `Sleep`.
 - A struct or a delegate that does not say that it is for other code than C# gets an entry
   only if its name is written as in Windows, such as `POINT`.
 
@@ -966,7 +971,8 @@ The output starts with what needs a decision:
 - **Declarations without an entry, although Windows has the name.** HAIRS cannot
   read the declaration, or Windows has the name for something else, such as text
   instead of a number. It can also be the same by accident, for example if it is a
-  single word such as `Matrix`, or if a function has other parameters.
+  single word such as `Matrix`, if it belongs to a part of another struct, or if a
+  function has other parameters.
 - **Names that Windows does not have.** The declaration can still mean a Windows
   constant with another or a longer name. Then add an entry by hand.
 

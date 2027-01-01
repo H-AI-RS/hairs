@@ -113,10 +113,9 @@ internal sealed partial class Win32PInvoke
     private static ManagedFunction? ReadFunction(IMethodSymbol method, out string? problem)
     {
         var attributes = method.GetAttributes();
-        if (attributes.Concat(method.GetReturnTypeAttributes()).Concat(method.Parameters.SelectMany(parameter => parameter.GetAttributes())).Concat(method.ContainingAssembly.GetAttributes())
-            .Select(MissingName).FirstOrDefault(name => name is "DllImport" or "LibraryImport" or "UnmanagedCallConv" or "PreserveSig" or "LCIDConversion" or "MarshalAs" or "MarshalUsing"
-                or "In" or "Out" or "DisableRuntimeMarshalling") is { } lost)
-            return Unsupported($"HAIRS does not find the attribute {lost}, so it cannot tell what .NET does. {OnlySources}", out problem);
+        if (LostIn(attributes.Concat(method.GetReturnTypeAttributes()).Concat(method.Parameters.SelectMany(parameter => parameter.GetAttributes())).Concat(method.ContainingAssembly.GetAttributes()),
+            "DllImport", "LibraryImport", "UnmanagedCallConv", "PreserveSig", "LCIDConversion", "MarshalAs", "MarshalUsing", "In", "Out", "DisableRuntimeMarshalling") is { } lost)
+            return Unsupported(lost, out problem);
 
         AttributeData? convention = InteropAttribute(attributes, "UnmanagedCallConvAttribute");
         string? stated = ConventionOf(convention?.NamedArguments.FirstOrDefault(argument => argument.Key == "CallConvs").Value is { Kind: TypedConstantKind.Array } types

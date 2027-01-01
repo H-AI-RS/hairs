@@ -616,13 +616,10 @@ internal sealed partial class Win32PInvoke
         internal IReadOnlyList<(long Offset, long Size)> Stated { get; init; } = [];
 
         /// <summary>What the pointers and the handles in it are for, and the characters, because their places do not show that.</summary>
-        internal IReadOnlyList<(long Offset, Abi Type, string Name)> Types { get; init; } = [];
+        internal IReadOnlyList<(long Offset, Abi Type, FieldName? Name)> Types { get; init; } = [];
 
-        /// <summary>
-        /// The names of the fields, also of those inside of others. Two of the same size differ in nothing else. The code says what
-        /// a field is that holds one value, or several of one kind.
-        /// </summary>
-        internal IReadOnlyList<(long Offset, long Size, string Name, string? Code)> Names { get; init; } = [];
+        /// <summary>The names of the fields, also of those inside of others. Two of the same size differ in nothing else.</summary>
+        internal IReadOnlyList<NamedField> Names { get; init; } = [];
 
         /// <summary>The fields of each alternative, for every union in it. Those inside of others come first.</summary>
         internal IReadOnlyList<IReadOnlyList<IReadOnlyList<LayoutField>>> Unions { get; init; } = [];
@@ -637,6 +634,16 @@ internal sealed partial class Win32PInvoke
             Unions = [.. Unions.Select(union => union.Select(alternative => alternative.Where(field => field.Offset < end).ToArray()).Where(alternative => alternative.Length != 0).ToArray()).Where(union => union.Length > 1)],
         };
     }
+
+    /// <param name="Short">What is left without the letters for a type or a struct, in the form of <see cref="Plain"/>.</param>
+    private sealed record FieldName(string Full, string Short)
+    {
+        internal string Plain { get; } = Win32PInvoke.Plain(Full);
+    }
+
+    /// <param name="Code">What the field is, if it holds one value, or several of one kind.</param>
+    /// <param name="Group">Where the struct begins that the field is in, if that one has a name. Such fields go together.</param>
+    private sealed record NamedField(long Offset, long Size, FieldName Name, string? Code, long? Group);
 
     private enum LayoutKind { Integer, Pointer, Float }
 
@@ -656,36 +663,51 @@ internal sealed partial class Win32PInvoke
             return null;
 
         bool isExplicit = kind == TypeAttributes.ExplicitLayout;
-        var fields = new List<(long? Offset, LayoutStorage Storage, string Name)>();
-        foreach (FieldDefinition field in type.GetFields().Select(image.Reader.GetFieldDefinition).Where(field => !field.Attributes.HasFlag(FieldAttributes.Static)))
+        var fields = new List<(long? Offset, LayoutStorage Storage, FieldName? Name)>();
+        FieldDefinition[] own = [.. type.GetFields().Select(image.Reader.GetFieldDefinition).Where(field => !field.Attributes.HasFlag(FieldAttributes.Static))];
+        string start = StartOf([.. own.Select(field => image.Reader.GetString(field.Name)).Where(name => !Invented.IsMatch(name))]);
+        foreach (FieldDefinition field in own)
         {
             Abi abi = field.DecodeSignature(new NativeTypes(image, processors, type, depth + 1), null);
             if (!field.GetMarshallingDescriptor().IsNil || StorageOf(abi, pointerSize) is not { } storage)
                 return null;
             if (abi is AbiArray { Element: var element } && AttributeValue(image.Reader, field.GetCustomAttributes(), Annotations, "FlexibleArrayAttribute") is not null)
                 storage = storage with { List = (0, StorageOf(element, pointerSize)!) };
-            fields.Add((isExplicit ? field.GetOffset() : null, storage, image.Reader.GetString(field.Name)));
+            string name = image.Reader.GetString(field.Name);
+            fields.Add((isExplicit ? field.GetOffset() : null, storage, new(name, Plain(SmallLetters.Replace(name.StartsWith(start, StringComparison.Ordinal) ? name[start.Length..] : name, "")))));
         }
 
         TypeLayout layout = type.GetLayout();
         return Layout(isExplicit, layout.PackingSize, layout.Size, fields, pointerSize);
     }
 
+    // What all fields of a struct begin with, such as usri1_ for a user, or the c of cx and cy.
+    private static string StartOf(string[] names)
+    {
+        string shortest = names.MinBy(name => name.Length) ?? "";
+        string start = string.Concat(shortest.TakeWhile((letter, index) => !char.IsUpper(letter) && names.All(name => name[index] == letter)));
+        // Each field keeps a name, and the words behind the first underscore count, as in sv101_version_major.
+        return start == shortest ? "" : start[..(start.IndexOf('_') is > 0 and var end ? end : start.Length)];
+    }
+
+    // Such as dw in dwFlags, and lb in lbStyle.
+    private static readonly Regex SmallLetters = new("^_*[a-z]+(?=[A-Z])", RegexOptions.CultureInvariant);
+
     // The rules of C, which .NET follows as well. A field without an offset comes after the one before it.
-    private static LayoutStorage? Layout(bool isExplicit, int packing, int declaredSize, IReadOnlyList<(long? Offset, LayoutStorage Storage, string Name)> fields, int pointerSize)
+    private static LayoutStorage? Layout(bool isExplicit, int packing, int declaredSize, IReadOnlyList<(long? Offset, LayoutStorage Storage, FieldName? Name)> fields, int pointerSize)
     {
         if (fields.Count == 0)
             return null;
         // HANDLE, BOOL and HRESULT are structs around one field, and take up what the field does.
         if (!isExplicit && packing == 0 && declaredSize == 0 && fields is [var (_, only, called)])
-            return called.Length == 0 ? only : only with { Names = [NameFor(0, only, called), .. only.Names] };
+            return called is null ? only : only with { Names = [new(0, only.Size, called, CodeOf(only), null), .. only.Names] };
 
         int pack = packing == 0 ? 8 : packing;
         var descriptions = new List<string>();
         var storages = new List<LayoutField>();
         var stated = new List<(long Offset, long Size)>();
-        var types = new List<(long Offset, Abi Type, string Name)>();
-        var names = new List<(long Offset, long Size, string Name, string? Code)>();
+        var types = new List<(long Offset, Abi Type, FieldName? Name)>();
+        var names = new List<NamedField>();
         var unions = new List<IReadOnlyList<IReadOnlyList<LayoutField>>>();
         var parts = new List<(long Start, LayoutField[] Fields)>();
         (long Offset, LayoutStorage Element)? list = null;
@@ -705,9 +727,14 @@ internal sealed partial class Win32PInvoke
             parts.Add((offset, own));
             unions.AddRange(storage.Unions.Select(union => union.Select(alternative => alternative.Select(inner => inner with { Offset = offset + inner.Offset }).ToArray()).ToArray()));
             stated.AddRange(storage.Stated.Select(inner => (offset + inner.Offset, inner.Size)));
-            types.AddRange(storage.Types.Select(inner => (offset + inner.Offset, inner.Type, inner.Name.Length == 0 ? name : inner.Name)));
-            names.Add(NameFor(offset, storage, name));
-            names.AddRange(storage.Names.Select(inner => inner with { Offset = offset + inner.Offset }));
+            types.AddRange(storage.Types.Select(inner => (offset + inner.Offset, inner.Type, inner.Name ?? name)));
+            if (name is not null)
+                names.Add(new(offset, storage.Size, name, CodeOf(storage), null));
+            // The fields of a struct without a name belong to the one around it.
+            names.AddRange(storage.Names.Select(inner => inner with
+            {
+                Offset = offset + inner.Offset, Group = inner.Group is { } place ? offset + place : name is null || Invented.IsMatch(name.Full) ? null : offset,
+            }));
             list = storage.List is var (start, element) ? (offset + start, element) : null;
             descriptions.Add(isExplicit || pointerSize != 0
                 ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);
@@ -725,8 +752,7 @@ internal sealed partial class Win32PInvoke
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
         return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Types = types, Names = names, Unions = unions, List = isExplicit ? null : list };
 
-        static (long Offset, long Size, string Name, string? Code) NameFor(long offset, LayoutStorage storage, string name) =>
-            (offset, storage.Size, name, storage.Description.Contains('(') ? null : storage.Description);
+        static string? CodeOf(LayoutStorage storage) => storage.Description.Contains('(') ? null : storage.Description;
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;

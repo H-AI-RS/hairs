@@ -288,7 +288,9 @@ internal sealed partial class Win32PInvoke
     {
         MetadataImage image = Open(metadata);
         var layout = declaration.AttributeLists.SelectMany(list => list.Attributes).FirstOrDefault(attribute => DeclarationFacts.AttributeName(attribute) == "StructLayout");
-        return FindType(image, metadata, declaration.Identifier.ValueText, layout, "ValueType", criterion, isPlain) ?? (isPlain ? Nowhere : Choose(metadata, TypesIn(image, criterion, "ValueType")));
+        // A struct such as Section inside of another one is a part of that one, and seldom the SECTION of Windows.
+        bool isPart = IsWord(declaration.Identifier.ValueText) && declaration.Parent is TypeDeclarationSyntax around && IsStruct(around);
+        return FindType(image, metadata, declaration.Identifier.ValueText, layout, "ValueType", criterion, isPlain, isPart) ?? (isPlain ? Nowhere : Choose(metadata, TypesIn(image, criterion, "ValueType")));
     }
 
     /// <summary>
@@ -309,6 +311,8 @@ internal sealed partial class Win32PInvoke
 
         // SetConsoleCtrlHandler is a function by itself. But EnumWindowsProc is what EnumWindows calls, and not that function.
         string[] exports = Exports(name), callbacks = [];
+        // Somebody calls back what has such a name, unless the criterion says something else.
+        bool isCalledBack = exports.Length == 0 && (name.EndsWith("Callback", StringComparison.Ordinal) || name.EndsWith("Handler", StringComparison.Ordinal));
         if (exports.Length == 0)
         {
             exports = Exports(own);
@@ -333,11 +337,10 @@ internal sealed partial class Win32PInvoke
             return Choose(metadata, stated);
 
         // Without the criterion, only the name says what is meant. So at least the number of parameters has to fit. Nothing in COM has
-        // the convention of C, and a name such as ImportCallback is for what somebody calls back.
+        // the convention of C.
         bool isC = attribute?.ArgumentList?.Arguments.FirstOrDefault()?.Expression.ToString().Split('.')[^1] == "Cdecl";
-        methods = !hasObject || isC ? [] : image.MethodsByName[Plain(name)].Any() ? [.. image.MethodsByName[Plain(name)]] : name.EndsWith("Callback", StringComparison.Ordinal) || name.EndsWith("Handler", StringComparison.Ordinal) ? []
-            : [.. image.MethodsByName[Plain(own)]];
-        functions = callbacks.Length != 0 ? [] : FunctionsIn(exports);
+        methods = !hasObject || isC ? [] : image.MethodsByName[Plain(name)].Any() ? [.. image.MethodsByName[Plain(name)]] : isCalledBack ? [] : [.. image.MethodsByName[Plain(own)]];
+        functions = callbacks.Length != 0 || isCalledBack ? [] : FunctionsIn(exports);
         var all = methods.Select(method => (method.Owner, method.Name, Fits: IsFittingMethod(method))).Concat(functions.Select(function => (function.Owner, function.Name, Fits: IsFittingFunction(function)))).ToArray();
         return all switch
         {
@@ -384,7 +387,7 @@ internal sealed partial class Win32PInvoke
 
     // The type with the name of a C# type, or null if there is none. Windows has many types with text twice, and sometimes the one
     // for ANSI text has no letter.
-    private static NamedPlace? FindType(MetadataImage image, Snapshot metadata, string name, AttributeSyntax? attribute, string kind, string? criterion, bool isPlain)
+    private static NamedPlace? FindType(MetadataImage image, Snapshot metadata, string name, AttributeSyntax? attribute, string kind, string? criterion, bool isPlain, bool isPart = false)
     {
         if (isPlain && !IsCopied(name))
             return null;
@@ -400,10 +403,15 @@ internal sealed partial class Win32PInvoke
                 types = better;
         }
 
-        // GDI+ has classes such as Matrix and Image. Code can use such a word for anything.
-        return types is [var only] && IsWord(SimpleName(only)) && !WordsOf(criterion).Contains(SimpleName(only))
-            ? new(null, [], $"{only} has the name, but a single word can also mean something else. Add an entry if it is meant.")
-            : types.Length == 0 ? null : Choose(metadata, types);
+        if (types.Length == 0)
+            return null;
+        bool isNamed = types.Any(type => WordsOf(criterion).Contains(SimpleName(type))), isExact = IsCopied(name) && types.Any(type => SimpleName(type).StartsWith(name, StringComparison.Ordinal));
+        // Another type in the criterion counts as much as one whose name is only similar.
+        string[] others = isNamed || isExact ? [] : TypesIn(image, criterion, kind);
+        // GDI+ has classes such as Matrix and Image, and code can use such a word for anything.
+        if (!isNamed && types is [var only] && (isPart || IsWord(SimpleName(only))))
+            return others.Length != 0 ? Choose(metadata, others) : new(null, [], $"{only} has the name, but a single word can also mean something else. Add an entry if it is meant.");
+        return others.Length != 0 ? new(null, [.. others, .. types]) : Choose(metadata, types);
 
         string[] Named(string candidate) => [.. image.TypesByName[Plain(candidate)].Where(type => IsOfKind(image, type, kind) && (!isPlain || IsCopied(SimpleName(type))))];
     }
@@ -422,6 +430,8 @@ internal sealed partial class Win32PInvoke
         .Any(definition => kind is null ? definition.Attributes.HasFlag(TypeAttributes.Interface) : IsBasedOn(image.Reader, definition, kind) &&
             // The metadata has a struct without fields for the ID of each class.
             (kind != "ValueType" || definition.GetFields().Any(field => !image.Reader.GetFieldDefinition(field).Attributes.HasFlag(FieldAttributes.Static))));
+
+    private static bool IsStruct(TypeDeclarationSyntax type) => type is StructDeclarationSyntax or RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.StructKeyword };
 
     private static bool IsWord(string name) => name.Any(char.IsLower) && name.Count(char.IsUpper) <= 1 && !name.Contains('_');
 

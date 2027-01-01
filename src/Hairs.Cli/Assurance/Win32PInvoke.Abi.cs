@@ -282,6 +282,8 @@ internal sealed partial class Win32PInvoke
         bool isBuiltIn = marshalling.IsBuiltIn, isGenerated = rules is Rules.Generated;
         // Nothing but the type counts if nobody converts it.
         AttributeData? marshalAs = depth == 0 && rules is not Rules.None ? InteropAttribute(attributes, "MarshalAsAttribute") : null;
+        if (marshalAs is not null && LostValue(marshalAs) is { } lost)
+            return new AbiUnknown(name, $"HAIRS does not find {lost} in the attribute MarshalAs. {OnlySources}");
         Form? form = element ?? (marshalAs is null ? null : FormOf(marshalAs));
         if (marshalAs is not null && form is null)
             return Custom();
@@ -411,8 +413,8 @@ internal sealed partial class Win32PInvoke
                     return new AbiStruct(name, size => Layout(type, size, marshalling))
                     {
                         Problem = size => ProblemOf(type, size, marshalling), Origin = (type, rules),
-                        Doubt = IsPartial(type) && !type.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic)
-                            ? $"HAIRS finds no fields in {name}. They may be in generated code, which HAIRS does not read." : null,
+                        Doubt = LostInStruct(type) ?? (IsPartial(type) && !type.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic)
+                            ? $"HAIRS finds no fields in {name}. They may be in generated code, which HAIRS does not read." : null),
                     };
                 case { TypeKind: TypeKind.Class } when form is null && rules is not Rules.None && IsHandle(type):
                     return new AbiNumber(name, "intptr") { IsHandle = true };
