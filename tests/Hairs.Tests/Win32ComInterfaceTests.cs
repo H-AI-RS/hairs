@@ -325,6 +325,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out] PWSTR a)", "[PreserveSig] int M([Out, MarshalAs(UnmanagedType.LPArray)] char[] a)", Old, "passed")]
     [InlineData("HRESULT M([Out] IOther* a)", "[PreserveSig] int M([Out, MarshalAs(UnmanagedType.LPArray)] IOtherOld[] a)", Old, "passed")]
     [InlineData("HRESULT M([Out] IOther* a)", "[PreserveSig] int M([Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.IUnknown)] IOtherOld[] a)", Old, "passed")]
+    [InlineData("HRESULT M([Out] int** a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray)] out int[] a)", Old, "incomplete", null, null, "MarshalAs does not say how many elements there are, so C# gets only the first one.", "parameter[0].length")]
+    [InlineData("HRESULT M([Out] int** a, [In] int b)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] out int[] a, int b)", Old, "passed")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray)] Pair[] a)", Old, "incomplete", "POINT*", "Pair*", "HAIRS cannot tell yet what Windows gets for a Pair in an array.")]
     // .NET has some types of its own for COM. They have the ID and the name of those in Windows.
     [InlineData("HRESULT M([In] IStream a)", "[PreserveSig] int M(System.Runtime.InteropServices.ComTypes.IStream a)", Old, "passed")]
@@ -346,7 +348,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] ushort a)", "[PreserveSig] int M(char a)", "GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)", "passed")]
     public void What_Windows_gets_depends_on_who_converts_a_type(string native, string managed, string form, string result,
         string? expected = null, string? actual = null, string? reason = null, string? property = null) =>
-        Compare(native, managed, result, expected is null ? null : property ?? "parameter[0]", expected, actual, reason, form);
+        Compare(native, managed, result, property ?? (expected is null ? null : "parameter[0]"), expected, actual, reason, form);
 
     // The table that the source generator of the SDK has made is the one that counts. It becomes metadata, and HAIRS has to
     // read the same from the code.
@@ -705,7 +707,7 @@ public sealed class Win32ComInterfaceTests
         Assert.Equal(reason, evidence.Properties.Single(property => property.Name == "id").Reason);
     }
 
-    private const string Implements = "Probe.Mine implements the interface, so Windows calls this method.";
+    private const string Implements = "Probe.Mine implements the interface, so Windows can call this method.";
 
     // Windows calls a class that implements the interface. Then what went in comes out, and nothing may be missing.
     [Theory(Timeout = 600000)]
@@ -720,7 +722,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData(Generated, "HRESULT First([In] uint a)", "void M(uint a)", "incomplete", null, "First", "M", "Windows does not know this name. If First is meant, name it in members.")]
     // The runtime cannot know how long an array from Windows is, and then takes a single element.
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray)] byte[] a, uint b)", "incomplete", "parameter[0].length", "parameter[1]", null,
-        "MarshalAs does not say how many elements there are. Windows calls Probe.Mine, which then gets only the first one.")]
+        "MarshalAs does not say how many elements there are, so C# gets only the first one.")]
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] byte[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray, SizeConst = 8)] byte[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([In, NativeArrayInfo(CountFieldName = \"x\", CountConst = 3, CountParamIndex = 1)] uint* a, [In] uint b, [In] uint c)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] uint[] a, uint b, uint c)",

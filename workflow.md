@@ -603,11 +603,14 @@ the three methods that every interface has, the first one is `slot[3]`.
   `"members": { "Activate": "ActivateObject" }`.
 - **What a method returns.** Without `PreserveSig`, .NET checks the `HRESULT` by
   itself, and the result of the C# method is the last parameter in Windows. A method
-  that returns anything else than an `HRESULT` needs `PreserveSig`.
+  that returns anything else than an `HRESULT` needs `PreserveSig`. Without it, a method
+  with several codes for success, such as `S_FALSE`, is incomplete, because .NET only
+  reports errors.
 - **The parameters.** Their number has to agree, and each one has to take up the same
-  bytes. A number can have the other sign, and an `int` can stand for an enum. A method
-  without parameters is incomplete if Windows has some, because it may only fill the
-  slot. Then check that nobody calls it.
+  bytes. A number can have the other sign, and an `int` can stand for an enum. If a
+  parameter has the name that Windows uses for another one, that is a contradiction. A
+  method without parameters is incomplete if Windows has some, because it may only fill
+  the slot. Then check that nobody calls it.
 
 | A parameter that is | Passes if | Fails, for example |
 |---|---|---|
@@ -617,9 +620,24 @@ the three methods that every interface has, the first one is `slot[3]`.
 | A `bool` | Windows has one of the same size | A `BOOL` marked `VariantBool` |
 | A struct | It has the same size, and its fields are at the same places, as [for imports](#pin-windows-sdk-metadata-and-documentation) | A struct of another size |
 
-If Windows reads a value that the C# method declares as `out`, or writes one that it
-does not take over, the result is incomplete, because the metadata is not always
-exact there.
+Some differences are for a person, and the output says why:
+
+- Windows reads a value that the C# method declares as `out`, or writes one that it
+  does not take over. The metadata is not always exact there.
+- Windows marks a text that it returns as `const`, so it can be one that it keeps. But
+  .NET releases every `string` that it gets. Declare it as an `IntPtr`.
+- Behind a pointer, a struct is longer than the one in Windows, but begins like it. Some
+  methods take such a struct, for example `WAVEFORMATEXTENSIBLE` instead of
+  `WAVEFORMATEX`.
+
+**If a C# class implements the interface,** Windows can call its methods. Then HAIRS
+also compares the other direction: an object from Windows has to have the interface
+that C# expects, and a `BSTR` no longer stands for other text. All methods have to be
+there, because Windows can call the missing ones as well. Without such a class, an
+interface can leave out methods at the end, and the review wizard says where it ends.
+
+HAIRS looks for the class in the project and in the covered projects that use it. For
+`GeneratedComInterface`, the class needs the attribute `GeneratedComClass`.
 
 The two ways to declare such an interface have different rules, and HAIRS follows
 those of the attribute:
@@ -630,19 +648,19 @@ those of the attribute:
 | The first slot | 3 | 7, but 3 with `InterfaceIsIUnknown` |
 | `bool` without an attribute | Incomplete | `VARIANT_BOOL`, not `BOOL` |
 | `string` without an attribute | What `StringMarshalling` says | `BSTR` |
+| An array without an attribute | A pointer to its elements | `SAFEARRAY` |
+| `object` without an attribute | Incomplete | `VARIANT` |
+| `ComTypes.IStream` and the like | Incomplete | Have the ID that Windows uses |
 | Slots without a method | Need a method of any name | Can also be left out with `_VtblGap1_3` |
 | A struct that Windows returns | The result, or the first parameter with `out` | Only the first parameter with `out` |
 | An `HRESULT` that is a struct in C# | Needs `[return: MarshalAs(UnmanagedType.Error)]` | Can be the result as it is |
 
-An interface can leave out methods at the end, and the review wizard says how many.
-But if a class in the same project implements such an interface, the result fails,
-because Windows can call the missing methods as well.
-
 HAIRS finds the types in the source files of the project and of the covered projects
 that it references, even if other parts of them do not compile. A type from a package
-or from generated code leaves its method incomplete. Select the build with
-`--platform` and the other options. Without a platform, everything has to fit
-pointers of four and of eight bytes.
+or from generated code leaves its method incomplete, and so does an internal type of
+another project. Select the build with `--platform` and the other options. Without a
+platform, everything has to fit pointers of four and of eight bytes, unless the project
+sets `PlatformTarget`.
 
 A match never replaces a signature. The review wizard shows the result for the
 interface, and for each of its methods the part that is about it, because a person
@@ -650,7 +668,9 @@ reviews them one by one. These questions stay with the reviewer:
 
 - What a number or an enum means, and whether a buffer is large enough
 - Who releases an object or a text
-- The order of parameters of the same type
+- The order of parameters of the same type, if the code does not use their names from
+  Windows
+- Whether a class in another component implements the interface
 - The methods of an interface with `InterfaceIsIDispatch`, because they have no slots
 
 #### Draft the entries
@@ -671,9 +691,9 @@ names. For example, `POLLIN` has another value on Linux.
 
 The output starts with what needs a decision:
 
-- **Contradictions.** Correct the code. If the name means something else here,
-  move the entry to `unrelated`, a list next to `entries`. Then the next draft
-  leaves it out as well.
+- **Contradictions.** Correct the code. If the name means something else here, or if
+  the metadata is wrong, move the entry to `unrelated`, a list next to `entries`. Then
+  the next draft leaves it out as well.
 - **Results that HAIRS cannot judge.** For example, name the missing members of an
   enum in `members`. For a COM interface, the output says which parameter to look at.
 - **Names that Windows has for different values.** Add an entry for the one that is
@@ -817,26 +837,26 @@ property that was not selected, the layout check is incomplete. [MSBuild conditi
 
 HAIRS follows active references transitively, compiles the captured
 sources to metadata in memory, and compares
-the size, the alignment and the bytes that each field covers with
-the pinned WinMD. A struct may nest its fields in another way or leave out an
+the size and the bytes that each field covers with the pinned WinMD. A struct may nest its fields in another way or leave out an
 alternative of a union, as .NET's own `NativeOverlapped` does for
 `OVERLAPPED`. If it covers the same bytes with fields of another size or kind,
 the result is incomplete. So is a struct that names the padding, and one with an
 inline array or a fixed buffer. A field that covers only a part of a number is a
-contradiction. A struct can leave out a field if it states its size or its offsets
-with `StructLayout`. Any other one is incomplete, even if it has the right size.
-If only `Pack` gives the struct another alignment, that is incomplete as well.
+contradiction, but incomplete in a union. A struct can leave out a field if it states
+its size or its offsets with `StructLayout`. Any other one is incomplete, even if it
+has the right size.
 Names of fields are not compared either, so check their order yourself.
 With `--platform x86`, `x64`, or `ARM64`, it computes
 byte sizes, alignment, and sequential offsets using the importing project's
 selected Windows ABI for both layouts. The calculation uses four-byte
-pointers for x86 and eight-byte pointers for x64 and ARM64. Without one of
-these platforms, the layouts have to agree for both pointer sizes.
+pointers for x86 and eight-byte pointers for x64 and ARM64. If the project sets
+`PlatformTarget` to one of them, that one counts. Without any of them, the layouts
+have to agree for both pointer sizes.
 The verifier inspects metadata without executing target-architecture code. The covered project
 sources must compile with the core library and the covered project
 references. HAIRS runs no source generators, so one `LibraryImport` method leaves
-every layout check of its project incomplete. It adds the usings that the SDK has
-for `ImplicitUsings`, but not those from `Using` items. The report shows the first
+every layout check of its project incomplete. It adds the usings from `Using` items
+and, with `ImplicitUsings`, those of the SDK. The report shows the first
 compiler errors. References are evaluated in import order and can use known
 properties in their paths and conditions. Conditional `ProjectReference Remove`
 items remove earlier references, including literal references to files
@@ -1002,7 +1022,8 @@ takes precedence when both forms assign the same property.
 and removes them after applying the overrides. The referenced project
 can assign those names locally. A removed framework must resolve to a
 local `TargetFramework` value for layout verification to proceed.
-HAIRS uses the effective framework's reference pack and records the
+HAIRS uses the effective framework's reference pack. For `net10.0-windows`, that is
+the one of `net10.0`, because the rest comes from packages. It records the
 referenced project's build selection, pack, removed property names,
 and a fingerprint of its custom global properties. During implicit SDK
 reference selection, HAIRS evaluates the referenced project's declared

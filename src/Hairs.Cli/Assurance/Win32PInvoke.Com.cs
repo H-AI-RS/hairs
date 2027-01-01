@@ -48,8 +48,11 @@ internal sealed partial class Win32PInvoke
         /// <summary>Whether the code has Out for a plain value, where it changes nothing.</summary>
         internal bool HasUselessOut { get; init; }
 
-        /// <summary>For an array of ComImport, the parameter with the number of elements, or null if the code names none.</summary>
-        internal (bool IsNamed, int? Count)? Length { get; init; }
+        /// <summary>For an array of ComImport, whether the code says how long it is, and which parameter has the length.</summary>
+        internal (bool IsStated, int? Count)? Length { get; init; }
+
+        /// <summary>Whether .NET makes a new value of what comes back.</summary>
+        internal bool IsReturned { get; init; }
     }
 
     /// <summary>The slot of a method in the table of its interface.</summary>
@@ -353,7 +356,7 @@ internal sealed partial class Win32PInvoke
 
     private const string OnlyFillsSlot = "A method that only fills the slot is fine, as long as nobody calls it.";
 
-    private static string IsCalled(string implementer) => $"{implementer} implements the interface, so Windows calls this method.";
+    private static string IsCalled(string implementer) => $"{implementer} implements the interface, so Windows can call this method.";
 
     // GetCount and get_Count have the same words. In C#, put_ and putref_ are both a set, unless the code writes them as they are.
     private static bool IsSameMethod(string native, string managed)
@@ -434,8 +437,9 @@ internal sealed partial class Win32PInvoke
             if (direction is not null)
                 properties.Add(new(part + ".direction", "incomplete", Direction(reads, writes), Direction(actual.IsRead == true, actual.IsWritten == true), direction));
 
-            string? length = managed.Implementer is not { } user || actual.Length is not var (isNamed, count) ? null
-                : !isNamed ? $"MarshalAs does not say how many elements there are. Windows calls {user}, which then gets only the first one."
+            // The array of a caller is as long as it is. Only for one from Windows, .NET needs the length.
+            string? length = actual.Length is not var (isStated, count) || managed.Implementer is null && !actual.IsReturned ? null
+                : !isStated ? "MarshalAs does not say how many elements there are, so C# gets only the first one."
                 : count is not null && expected.Count is not null && count != expected.Count
                     ? FormattableString.Invariant($"Windows counts the elements in parameter[{expected.Count}], but SizeParamIndex names parameter[{count}].") : null;
             if (length is not null)
@@ -524,6 +528,7 @@ internal sealed partial class Win32PInvoke
         return new(parameter.RefKind is RefKind.None ? type : new AbiPointer(type), direction.IsRead, direction.IsWritten, parameter.Name)
         {
             HasUselessOut = isOut && parameter.RefKind is RefKind.None && type is AbiNumber,
+            IsReturned = parameter.RefKind is RefKind.Ref or RefKind.Out,
             Length = marshalling.IsBuiltIn && type is AbiPointer { IsArray: true }
                 ? (NumberOf(marshalAs, "SizeParamIndex") is not null || NumberOf(marshalAs, "SizeConst") is not null, NumberOf(marshalAs, "SizeParamIndex")) : null,
         };
