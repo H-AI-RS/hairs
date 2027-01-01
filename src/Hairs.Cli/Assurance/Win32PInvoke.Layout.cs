@@ -497,8 +497,18 @@ internal sealed partial class Win32PInvoke
     private static IEnumerable<LayoutField> LeftOut(LayoutStorage expected, LayoutStorage actual)
     {
         HashSet<long> managed = BytesOf(actual.Fields);
-        LayoutField[] covered = [.. expected.Fields.Where(field => managed.IsSupersetOf(BytesOf([field])))];
-        return expected.Fields.Except(covered).Where(field => !covered.Any(field.Overlaps) &&
+        HashSet<LayoutField> covered = [.. expected.Fields.Where(field => managed.IsSupersetOf(BytesOf([field])))], unchosen = [];
+        // The code can have exactly one alternative of a union. Then it does not need what another one has in a gap of it.
+        foreach (var alternatives in expected.Unions)
+        {
+            LayoutField[] all = [.. alternatives.SelectMany(alternative => alternative)];
+            long start = all.Min(field => field.Offset), end = all.Max(field => field.Offset + field.Size);
+            LayoutField[] own = [.. actual.Fields.Where(field => start <= field.Offset && field.Offset < end)];
+            foreach (var chosen in alternatives.Where(alternative => alternative.All(field => covered.Contains(field) || unchosen.Contains(field)) && own.All(alternative.Contains)).ToArray())
+                unchosen.UnionWith(all.Except(chosen));
+        }
+
+        return expected.Fields.Except(covered).Except(unchosen).Where(field => !covered.Any(field.Overlaps) &&
             !BytesOf([field]).Except(managed).All(place => actual.Stated.Any(part => part.Offset <= place && place < part.Offset + part.Size)));
     }
 
@@ -614,8 +624,18 @@ internal sealed partial class Win32PInvoke
         /// </summary>
         internal IReadOnlyList<(long Offset, long Size, string Name, string? Code)> Names { get; init; } = [];
 
+        /// <summary>The fields of each alternative, for every union in it. Those inside of others come first.</summary>
+        internal IReadOnlyList<IReadOnlyList<IReadOnlyList<LayoutField>>> Unions { get; init; } = [];
+
         /// <summary>Where a list of any length begins, and what each of its elements takes up. It can only be at the end.</summary>
         internal (long Offset, LayoutStorage Element)? List { get; init; }
+
+        /// <summary>The same layout without what begins at a place or after it.</summary>
+        internal LayoutStorage Until(long end) => this with
+        {
+            Fields = [.. Fields.Where(field => field.Offset < end)],
+            Unions = [.. Unions.Select(union => union.Select(alternative => alternative.Where(field => field.Offset < end).ToArray()).Where(alternative => alternative.Length != 0).ToArray()).Where(union => union.Length > 1)],
+        };
     }
 
     private enum LayoutKind { Integer, Pointer, Float }
@@ -657,8 +677,8 @@ internal sealed partial class Win32PInvoke
         if (fields.Count == 0)
             return null;
         // HANDLE, BOOL and HRESULT are structs around one field, and take up what the field does.
-        if (!isExplicit && packing == 0 && declaredSize == 0 && fields.Count == 1)
-            return fields[0].Storage;
+        if (!isExplicit && packing == 0 && declaredSize == 0 && fields is [var (_, only, called)])
+            return called.Length == 0 ? only : only with { Names = [NameFor(0, only, called), .. only.Names] };
 
         int pack = packing == 0 ? 8 : packing;
         var descriptions = new List<string>();
@@ -666,6 +686,8 @@ internal sealed partial class Win32PInvoke
         var stated = new List<(long Offset, long Size)>();
         var types = new List<(long Offset, Abi Type, string Name)>();
         var names = new List<(long Offset, long Size, string Name, string? Code)>();
+        var unions = new List<IReadOnlyList<IReadOnlyList<LayoutField>>>();
+        var parts = new List<(long Start, LayoutField[] Fields)>();
         (long Offset, LayoutStorage Element)? list = null;
         long extent = 0;
         int alignment = 1;
@@ -678,10 +700,13 @@ internal sealed partial class Win32PInvoke
 
             alignment = Math.Max(alignment, fieldAlignment);
             extent = Math.Max(extent, offset + storage.Size);
-            storages.AddRange(storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset }));
+            LayoutField[] own = [.. storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset })];
+            storages.AddRange(own);
+            parts.Add((offset, own));
+            unions.AddRange(storage.Unions.Select(union => union.Select(alternative => alternative.Select(inner => inner with { Offset = offset + inner.Offset }).ToArray()).ToArray()));
             stated.AddRange(storage.Stated.Select(inner => (offset + inner.Offset, inner.Size)));
             types.AddRange(storage.Types.Select(inner => (offset + inner.Offset, inner.Type, inner.Name.Length == 0 ? name : inner.Name)));
-            names.Add((offset, storage.Size, name, storage.Description.Contains('(') ? null : storage.Description));
+            names.Add(NameFor(offset, storage, name));
             names.AddRange(storage.Names.Select(inner => inner with { Offset = offset + inner.Offset }));
             list = storage.List is var (start, element) ? (offset + start, element) : null;
             descriptions.Add(isExplicit || pointerSize != 0
@@ -690,13 +715,18 @@ internal sealed partial class Win32PInvoke
 
         if (isExplicit)
             descriptions.Sort(StringComparer.Ordinal);
+        // Fields that begin in one place are alternatives.
+        unions.AddRange(parts.GroupBy(part => part.Start).Where(group => group.Count() > 1).Select(group => group.Select(part => part.Fields).ToArray()));
 
         string layoutName = isExplicit ? "explicit" : "sequential";
         long size = declaredSize == 0 ? Align(extent, alignment) : Math.Max(declaredSize, extent);
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
-        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Types = types, Names = names, List = isExplicit ? null : list };
+        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Types = types, Names = names, Unions = unions, List = isExplicit ? null : list };
+
+        static (long Offset, long Size, string Name, string? Code) NameFor(long offset, LayoutStorage storage, string name) =>
+            (offset, storage.Size, name, storage.Description.Contains('(') ? null : storage.Description);
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;

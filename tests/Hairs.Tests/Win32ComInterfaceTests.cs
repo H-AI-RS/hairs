@@ -639,7 +639,6 @@ public sealed class Win32ComInterfaceTests
     [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Content; [FieldOffset(16)] public ushort Tail; }", "failed", true,
         "At byte 16, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(4)] public long Content; [FieldOffset(12)] public uint Tail; }", "failed")]
-    [InlineData("[StructLayout(LayoutKind.Auto)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "incomplete", false)]
     // Generated code hands a struct over as it is, whatever MarshalAs says.
     [InlineData("struct Mine { public byte Kind; public long Content; [MarshalAs(UnmanagedType.U4)] public uint Tail; }", "passed")]
     [InlineData("struct Mine { public byte Kind; public long Content; public string Tail; }", "incomplete", false)]
@@ -655,6 +654,14 @@ public sealed class Win32ComInterfaceTests
         if (result == "passed" || note is not null)
             Assert.Equal(note, layout.Reason);
     }
+
+    // Nobody knows the order that .NET chooses, and the runtime does not hand over such a struct.
+    [Theory(Timeout = 600000)]
+    [InlineData(Generated, "incomplete", ".NET orders the fields of Mine by itself.")]
+    [InlineData(Old, "failed", ".NET orders the fields of Mine by itself, so it cannot hand over the struct.")]
+    public void NET_can_order_the_fields_by_itself(string form, string result, string reason) =>
+        AssertProperty(Check("IWidget : IUnknown { HRESULT M([In] MIXED* a);", "[PreserveSig] int M(ref Mine a);", form, types: "[StructLayout(LayoutKind.Auto)] public struct Mine { public byte Kind; public long Content; public uint Tail; }"),
+            "slot[3].M.parameter[0]", "MIXED*", "Mine*", reason, result);
 
     [Theory(Timeout = 600000)]
     [InlineData("X86", "int", "incomplete")]
@@ -1436,7 +1443,7 @@ public sealed class Win32ComInterfaceTests
             found++;
         }
 
-        Assert.InRange(found, 4, 5);
+        Assert.InRange(found, 4, 6);
         return image;
     }
 }

@@ -122,7 +122,9 @@ internal sealed partial class Win32PInvoke
         return moved.Select(field =>
         {
             var ((offset, length), (name, places)) = field;
-            long? sure = LeadsBack(offset, length) ?? places.Cast<long?>().FirstOrDefault(place => distances[place!.Value - offset].Count() > 1);
+            // X can be short for tiltX, also if Windows has x somewhere else.
+            bool isShort = names[(offset, length)].Any(other => Plain(other).EndsWith(Plain(name), StringComparison.Ordinal));
+            long? sure = LeadsBack(offset, length) ?? (isShort ? null : places.Cast<long?>().FirstOrDefault(place => distances[place!.Value - offset].Count() > 1));
             return (offset, names[(offset, length)].FirstOrDefault(), name, sure is null ? "incomplete" : "failed", FormattableString.Invariant($"Windows has {name} at byte {sure ?? places[0]}."));
         });
 
@@ -162,7 +164,12 @@ internal sealed partial class Win32PInvoke
 
     private static HashSet<string> PlainNames(LayoutStorage layout) => [.. layout.Names.Select(field => Plain(field.Name))];
 
-    private static string WithoutType(string name) => name.TrimStart('_') is var text && text.AsSpan().IndexOfAnyExceptInRange('a', 'z') is > 0 and < 6 and var start && char.IsUpper(text[start]) ? text[start..] : name;
+    private static string WithoutType(string name) => TypeLetters.Replace(name, "");
+
+    // Some of them stand for a pointer, an array or a count of something else, as in lpsz, rgdw and cch. The last ones are for all
+    // fields of a struct, as in BITMAPINFOHEADER. But sizeX and dstX begin with a word, and mean another field than x.
+    private static readonly Regex TypeLetters = new("^(?:_+|m_)?(?:(?:lp|pp?|rgp?|prg|c)?(?:[bdq]?w|by?|w?ch|c[bh]|cch|[nileh]|u[bcils]?|u?l[il]|ull|fl?|flt|dbl|grf|fdw|hr|hwnd|hdc|hkey|hbm|hbr|[ct]?w?sz|[bw]?str|wz|var|fn|guid|uuid|clsid|iid|ptl?|rcl?|szl|[fs]t|clr|cr|idl|unk)|" +
+        "(?:l?p|pp)v?|p?rg|rgb|c[xy]?|bc|bf|bi|bm|dm|lf|pe|tm)(?=[A-Z])", RegexOptions.CultureInvariant);
 
     // What the fields lead to does not show in the layout: text, functions, objects and other structs. Returns only the differences.
     private IEnumerable<(long Offset, Abi Native, Abi Managed, Comparison Comparison)> CompareFields(MetadataImage image, AbiStruct native, AbiStruct managed, int pointerSize, bool isInput)
@@ -243,12 +250,15 @@ internal sealed partial class Win32PInvoke
 
         // Windows ends some structs with a list of any length, and declares only its first element.
         bool isTarget = pointer is { IsArray: false };
-        if (isTarget && expected.List is var (start, element) && expected.Size != actual.Size)
+        if (isTarget && expected.List is var (start, element))
         {
-            var before = expected with { Fields = [.. expected.Fields.Where(field => field.Offset < start)] };
+            LayoutStorage before = expected.Until(start);
             if (actual.Size < expected.Size && CompareStorage(before with { Size = Align(start, expected.Alignment) }, actual) == "passed")
                 return Undecided($"The struct leaves out the list at the end of {native.Name}. That is fine as long as Windows does not need it here.");
-            if (actual.Size > expected.Size && Repeat(element, (int)Math.Min(int.MaxValue, (actual.Size - start) / element.Size)) is { } list)
+            // The last bytes can be there only because the size has to be even.
+            long last = actual.Fields.Select(field => field.Offset + field.Size).DefaultIfEmpty().Max();
+            long count = ((Align(last, expected.Alignment) == actual.Size ? last : actual.Size) - start) / element.Size;
+            if (count > 1 && Repeat(element, (int)Math.Min(int.MaxValue, count)) is { } list)
             {
                 expected = before with
                 {
@@ -257,13 +267,18 @@ internal sealed partial class Win32PInvoke
             }
         }
 
+        // An element in the code can stand for several in Windows, such as a RECT for two points, or the other way around.
+        if (pointer is { IsArray: true } && expected.Size != actual.Size && (expected.Size < actual.Size ? (expected, actual) : (actual, expected)) is var (less, more) && more.Size % less.Size == 0 &&
+            Repeat(less, (int)Math.Min(int.MaxValue, more.Size / less.Size)) is { } several && (less == expected ? CompareStorage(several, actual) : CompareStorage(expected, several)) == "passed")
+            return Undecided(FormattableString.Invariant($"An element has {actual.Size} bytes in the code, and {expected.Size} in Windows. That is fine as long as the code counts those of Windows."));
+
         // A struct can have a field for its size, so that code for an older version still works. Then Windows also finds the next
         // one in an array. And behind a plain pointer, there can be more than the struct. Nobody reads the unused bytes after its
         // last field.
         bool canVary = isTarget || pointer is not null && native.SizeField is not null;
         if (canVary && actual.Size < expected.Size && (native.SizeField is not null || !pointer!.IsVariable) && actual.Fields.Count != 0 &&
             actual.Fields.Max(field => field.Offset + field.Size) is var end &&
-            CompareStorage(expected with { Size = actual.Size, Fields = [.. expected.Fields.Where(field => field.Offset < end)] }, actual) == "passed")
+            CompareStorage(expected.Until(end) with { Size = actual.Size }, actual) == "passed")
         {
             return Undecided(FormattableString.Invariant($"The struct begins like the one in Windows, but has only {actual.Size} of {expected.Size} bytes. ") + (native.SizeField is { } field
                 ? $"That is fine as long as the code says so in {field}." : "That is fine as long as the memory behind it belongs to it as well."));
@@ -371,6 +386,11 @@ internal sealed partial class Win32PInvoke
     // The compiler makes the field of a property, and of a parameter that a method uses. The latter comes first in the struct.
     private static string NameOf(IFieldSymbol field) => (field.AssociatedSymbol ?? field).Name is var name && name.StartsWith('<') && name.IndexOf('>') is > 1 and var end ? name[1..end] : field.AssociatedSymbol?.Name ?? name;
 
+    private static readonly Regex Wrapped = new("^M?(?:VALUE|HANDLE|PTR|POINTER|RAW)$", RegexOptions.CultureInvariant);
+
+    // .NET orders the fields of a tuple by itself, and those of a struct that asks for it.
+    private static bool IsAuto(ITypeSymbol type) => type.IsTupleType || type.TypeKind is TypeKind.Struct && LayoutOf(type)?.ConstructorArguments is [var kind] && NumberOf(kind) == 3;
+
     private static AttributeData? LayoutOf(ITypeSymbol type) => InteropAttribute(type.GetAttributes(), "StructLayoutAttribute");
 
     private static AttributeData? InlineLength(ITypeSymbol type) =>
@@ -408,6 +428,8 @@ internal sealed partial class Win32PInvoke
                 .Any(name => name is "StructLayout" or "FieldOffset" or "MarshalAs" or "InlineArray"))
             return null;
 
+        if (IsAuto(type))
+            return null;
         const int sequential = 0, explicitly = 2;
         AttributeData? layout = LayoutOf(type), inline = InlineLength(type);
         int? kind = layout is null && type.TypeKind is TypeKind.Struct ? sequential : layout is null ? null : layout.ConstructorArguments is [var value] ? NumberOf(value) : null;
@@ -425,6 +447,9 @@ internal sealed partial class Win32PInvoke
 
         if (kind == explicitly && MisplacedObject(type, pointerSize) is not null)
             return null;
+        // The name of the only field in a handle or in a number says nothing.
+        if (fields is [var wrapped] && Wrapped.IsMatch(Plain(wrapped.Name)))
+            fields = [wrapped with { Name = "" }];
         if (inline is not null)
             return fields is [var (_, item, _)] && inline.ConstructorArguments is [var length] && NumberOf(length) is { } count ? Repeat(item, count) : null;
         return Layout(kind == explicitly, NumberOf(layout, "Pack") ?? 0, NumberOf(layout, "Size") ?? 0, fields, pointerSize);

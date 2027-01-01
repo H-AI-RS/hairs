@@ -44,7 +44,7 @@ internal sealed partial class Win32PInvoke
             TypeDeclarationSyntax type and not InterfaceDeclarationSyntax when node.AttributeLists.SelectMany(list => list.Attributes)
                 .FirstOrDefault(attribute => DeclarationFacts.AttributeName(attribute) == "StructLayout") is { } layout =>
                 layout.ArgumentList?.Arguments.FirstOrDefault()?.Expression.ToString().Split('.')[^1] == "Auto" ? null : "struct",
-            StructDeclarationSyntax type => type.Members.OfType<FieldDeclarationSyntax>().Any(field => field.Modifiers.Any(SyntaxKind.FixedKeyword) ||
+            TypeDeclarationSyntax type and (StructDeclarationSyntax or RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: (int)SyntaxKind.StructKeyword }) => type.Members.OfType<FieldDeclarationSyntax>().Any(field => field.Modifiers.Any(SyntaxKind.FixedKeyword) ||
                 field.AttributeLists.SelectMany(list => list.Attributes).Any(attribute => DeclarationFacts.AttributeName(attribute) == "MarshalAs")) ? "struct" : "plain",
             _ => null,
         };
@@ -102,14 +102,14 @@ internal sealed partial class Win32PInvoke
             return $"{symbol.Name} has a marshaller of its own, so Windows gets another struct.";
         if (symbol.IsGenericType)
             return $"{symbol.Name} is generic, so its layout depends on how the code uses it.";
-        // The entry names the struct for one kind of text, so there is no doubt about it.
-        if (native is AbiStruct named)
-            native = named with { Wide = null };
         compared.Clear();
+        // An entry names the struct for one kind of text, so there is no doubt which one is meant.
         isAnsi = IsForAnsi(image, name, "ValueType");
 
         // .NET converts the fields of a struct that it copies, and nobody does so behind a pointer. Most structs are the same
-        // either way. A struct with text or objects is only for .NET, and so is one that says with MarshalAs what .NET has to do.
+        // either way. A struct with text or objects is only for .NET, and so is one that says with MarshalAs what .NET has to do,
+        // unless the project has switched that off for imports.
+        bool isOff = IsMarshallingDisabled(symbol.ContainingAssembly);
         Abi converted = ManagedType(symbol, [], new Marshalling("PSTR", Rules.Function)) switch { AbiPointer { Target: { } target } => target, var type => type };
         Abi asItIs = symbol.IsUnmanagedType ? ManagedType(symbol, [], Untouched) : converted;
         if (converted is not AbiStruct first || asItIs is not AbiStruct second)
@@ -119,13 +119,13 @@ internal sealed partial class Win32PInvoke
         if (sizes.All(size => first.Layout(size) is null))
             first = second;
         List<Property> results = Compare(first);
-        if (sizes.Any(size => first.Layout(size)?.Description != second.Layout(size)?.Description) && !HasMarshalAs(symbol, 0) &&
+        if (sizes.Any(size => first.Layout(size)?.Description != second.Layout(size)?.Description) && (isOff || !HasMarshalAs(symbol, 0)) &&
             Compare(second) is var others && (Overall(results), Overall(others)) is var (one, two) && one != two)
         {
             bool isFirst = two == "failed" || one == "passed";
             List<Property> better = isFirst ? results : others, worse = isFirst ? others : results;
             string result = Overall(worse);
-            results = [better[0] with { Result = "incomplete", Reason = Sentences(isFirst ? OnlyConverted : OnlyAsItIs, worse.First(property => property.Result == result).Reason, better[0].Reason) }, .. better.Skip(1)];
+            results = [better[0] with { Result = "incomplete", Reason = Sentences(OnlyOne(isFirst, isOff), worse.First(property => property.Result == result).Reason, better[0].Reason) }, .. better.Skip(1)];
         }
 
         properties.AddRange(results);
@@ -144,8 +144,12 @@ internal sealed partial class Win32PInvoke
             .Where(field => !field.IsStatic).Any(field => InteropAttribute(field.GetAttributes(), "MarshalAsAttribute") is not null || field.Type.TypeKind is TypeKind.Struct && HasMarshalAs(field.Type, depth + 1));
     }
 
-    private const string OnlyConverted = "This is so if .NET converts the struct, as with DllImport or Marshal.PtrToStructure. As it is in memory, for example behind a pointer, it differs.";
-    private const string OnlyAsItIs = "This is so for the struct as it is in memory, for example behind a pointer. If .NET converts it, as with DllImport or Marshal.PtrToStructure, it differs.";
+    private static string OnlyOne(bool isConverted, bool isOff)
+    {
+        string converting = isOff ? "Marshal.PtrToStructure" : "DllImport or Marshal.PtrToStructure", plain = isOff ? "with DllImport or behind a pointer" : "behind a pointer";
+        return isConverted ? $"This is so if .NET converts the struct, as with {converting}. As it is in memory, for example {plain}, it differs."
+            : $"This is so for the struct as it is in memory, for example {plain}. If .NET converts it, as with {converting}, it differs.";
+    }
 
     private string? CompareDelegate(MetadataImage image, Reference reference, INamedTypeSymbol symbol, Platform platform, List<Property> properties)
     {
@@ -177,13 +181,17 @@ internal sealed partial class Win32PInvoke
             return $"{name} is not the same on every processor. Select one with --platform.";
         if (types is not [var type] || !IsBasedOn(reader, type, "MulticastDelegate"))
             return types.Length == 0 ? $"The metadata does not define {name} for {ProcessorNames(platform.Processors)}." : $"{name} is no function in the metadata. For a method or an export, the entry also needs member or entryPoint.";
+        if (IsAnyFunction(name))
+            return $"{name} stands for any function, so there is nothing to compare.";
         if (ReadCallback(image, type, platform.Processors) is not { } wanted)
             return $"HAIRS cannot read the function {name} of the metadata.";
+        if (ReadCallback(invoke) is not { } found)
+            return $"{symbol.Name} returns a reference. HAIRS cannot tell what Windows gets for that.";
         compared.Clear();
         isAnsi = IsForAnsi(image, name, "MulticastDelegate");
         AddConvention(wanted.Convention);
         if (!IsGeneric())
-            CompareCalled(image, wanted, ReadCallback(invoke)!, platform.PointerSize, properties);
+            CompareCalled(image, wanted, found, platform.PointerSize, properties);
         return null;
 
         string? CompareCalls(string place, MethodDefinition native, bool hasObject)

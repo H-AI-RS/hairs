@@ -18,7 +18,8 @@ public sealed class Win32ImportTests
 
     private const string Types = """
         public enum Kind { A } public enum Small : byte { A }
-        public struct Point { public int X; public int Y; }
+        public struct Point { public int X; public int Y; } public struct Two<T> { public T First; public T Second; } public struct Both { public Two<bool> Values; }
+        public struct Line { public Point From; public Point To; } public struct Uneven { public Point From; public long To; } public struct Tupled { public (int, int) Value; }
         public struct Color { public byte Red; public byte Green; public byte Blue; public byte Unused; }
         public struct Triple { public int A; public int B; public int C; }
         public struct Halves { public ushort A; public ushort B; public uint C; }
@@ -454,6 +455,8 @@ public sealed class Win32ImportTests
     [InlineData("void M([Out] int* a)", Generated, "void M(int[] a)", "passed")]
     [InlineData("void M([Out] POINT* a)", Old, "void M(Point[] a)", "incomplete", "parameter[0].direction", "out", "in", "Windows writes here. Without [Out], .NET may not copy that back.")]
     [InlineData("void M([Out] POINT* a)", Old, "void M([Out] Point[] a)", "passed")]
+    [InlineData("void M([In] POINT* a)", Old, "void M((int, int)[] a)", "failed", "parameter[0]", "POINT*", "(int, int)*", ".NET orders the fields of (int, int) by itself, so it cannot hand over the struct.")]
+    [InlineData("void M([In] POINT* a)", Old, "void M(in Two<bool> a)", "failed", "parameter[0]", "POINT*", "Two<bool>*", "The runtime cannot hand over Two<bool>, because the struct is generic and has to be converted.")]
     [InlineData("void M([Out] POINT* a)", Generated, "void M(Point[] a)", "passed")]
     [InlineData("void M([Out] POINT* a)", Generated, "void M(Span<Point> a)", "passed")]
     [InlineData("void M([Out] POINT* a)", Generated, "void M(ReadOnlySpan<Point> a)", "incomplete", "parameter[0].direction", "out", "in", "Windows writes here, but C# does not take over what it writes.")]
@@ -513,6 +516,11 @@ public sealed class Win32ImportTests
     [InlineData("TIGHT", Generated, "in Loose", "failed", "The struct has 8 bytes in the code, and 5 in Windows.")]
     [InlineData("POINT", Generated, "in Point", "passed")]
     [InlineData("POINT", Generated, "in Cut", "failed", "At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
+    // The runtime hands over a generic struct only if there is nothing to convert. Inside of another struct, it does both.
+    [InlineData("POINT", Old, "in Two<int>", "passed")]
+    [InlineData("POINT", Generated, "in Two<int>", "passed")]
+    [InlineData("POINT", Old, "in Both", "passed")]
+    [InlineData("POINT", Generated, "in Both", "failed", "The struct has 2 bytes in the code, and 8 in Windows.")]
     // The code can name the parts of a number as well.
     [InlineData("SECURITY", Generated, "in Viewed", "passed")]
     [InlineData("POINT", Generated, "in Overlaid", "incomplete", "At byte 2, the code has a number of 4 bytes, and Windows has one at byte 0.")]
@@ -532,6 +540,13 @@ public sealed class Win32ImportTests
     [InlineData("VERSIONED", Generated, "Earlier[]", "incomplete", "The struct begins like the one in Windows, but has only 12 of 32 bytes. That is fine as long as the code says so in cbSize.")]
     [InlineData("VERSIONED", Generated, "Later[]", "incomplete", "The struct begins like the one in Windows, but has 40 bytes instead of 32. Some methods take a longer struct as well.")]
     [InlineData("POINT", Generated, "Triple[]", "failed", "The struct has 12 bytes in the code, and 8 in Windows.")]
+    // One element can stand for several in Windows.
+    [InlineData("POINT", Generated, "Line[]", "incomplete", "An element has 16 bytes in the code, and 8 in Windows. That is fine as long as the code counts those of Windows.")]
+    [InlineData("CORNERS", Generated, "Point[]", "incomplete", "An element has 8 bytes in the code, and 16 in Windows. That is fine as long as the code counts those of Windows.")]
+    [InlineData("POINT", Generated, "Uneven[]", "failed", "The struct has 16 bytes in the code, and 8 in Windows.")]
+    // .NET orders the fields of a tuple by itself.
+    [InlineData("POINT", Old, "in Tupled", "failed", ".NET cannot hand over Tupled because of its field Tupled.Value. .NET orders the fields of (int, int) by itself, so it cannot hand over the struct.")]
+    [InlineData("POINT", Generated, "in Tupled", "incomplete", "HAIRS cannot tell the layout of Tupled because of its field Tupled.Value. .NET orders the fields of (int, int) by itself.")]
     // Behind a plain pointer, there can be more than the struct. Behind a reference, there is nothing else.
     [InlineData("LINK", Generated, "in Handle", "failed", "The struct has 4 bytes in the code, and 8 in Windows.")]
     [InlineData("LINK", Generated, "Handle*", "incomplete", "The struct begins like the one in Windows, but has only 4 of 8 bytes. That is fine as long as the memory behind it belongs to it as well.")]

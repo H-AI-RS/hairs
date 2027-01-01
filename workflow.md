@@ -663,8 +663,8 @@ of a number, or if one field reaches from a number into the middle of the next.
 Two fields of the same size can change places without a trace in the layout. Only their names
 show it, in the output as `layout[8].name`. It is a contradiction if names from Windows have
 changed places among each other, or if at least two have moved by the same distance. C# often
-leaves out the letters for the type, so `Flags` stands for `dwFlags`. Names of your own say
-nothing, so check the order of such fields yourself.
+leaves out letters for the type such as `dw` or `lpsz`, so `Flags` stands for `dwFlags`. Names
+of your own say nothing, so check the order of such fields yourself.
 
 These cases are incomplete:
 
@@ -673,12 +673,16 @@ These cases are incomplete:
 - A single name from Windows is in another place. It can be the same by accident.
 - In a union, the field with the same name has another type in Windows, and only another
   alternative fits.
+- A field is a tuple, or the struct has `LayoutKind.Auto`. .NET orders such fields by itself. If
+  the runtime has to hand over the struct, it throws an exception, so this is a contradiction.
 - A field is missing. A struct can leave one out only if it states its size or its offsets
   with `StructLayout`. Otherwise, somebody may have forgotten it.
 - The struct is shorter, but begins like the one in Windows. That can be right if Windows
   has a field for the size, such as `cbSize`, or if the parameter is a plain pointer.
-- The struct is longer, but begins like the one in Windows. In an array, this can only be right
-  if Windows has a field for the size. Otherwise it is a contradiction.
+- The struct is longer, but begins like the one in Windows. For the elements of an array, this
+  is a contradiction, unless Windows has a field for the size.
+- One element of an array stands for several in Windows, such as a `RECT` for two points. That
+  is right if the code counts those of Windows.
 - Windows ends the struct with a list of any length, and the C# struct leaves it out. To
   declare more than the one element in the metadata is fine.
 - Windows writes the struct, and it has a `string` in C#. .NET releases every such text after
@@ -884,7 +888,8 @@ A struct can have two forms, and the code decides which one it uses. `DllImport`
 `Marshal.PtrToStructure` convert it. Behind a pointer and for `LibraryImport`, it stays as it
 is in memory. Most structs are the same in both, but a `bool` has four bytes in the first and
 one in the second. If only one of them fits, the result is incomplete, and the output says
-which. A struct with text, objects or `MarshalAs` is always compared as .NET converts it.
+which. A struct with text, objects or `MarshalAs` is compared as .NET converts it. But if the
+project uses `DisableRuntimeMarshalling`, only `Marshal.PtrToStructure` still converts.
 
 **A delegate** has an entry with the scope `win32-delegate`. It can stand for three things:
 
@@ -896,10 +901,12 @@ which. A struct with text, objects or `MarshalAs` is always compared as .NET con
 
 HAIRS compares the calling convention, the result and the parameters, as
 [for imports](#compare-imports-with-windows), and for an `entryPoint` also the last error.
+`FARPROC`, `NEARPROC` and `PROC` stand for any function, so there is nothing to compare.
 
 - **A method gets its object first,** so the delegate has one parameter more than the
   documentation shows. If a method returns a struct, Windows writes it to a place that the
-  second parameter names. Declare that one with `out`. Anything else is a contradiction.
+  second parameter names. Declare that one with `out` or as a pointer. A delegate that
+  returns the struct itself is a contradiction.
 - **The output names the slot,** for example `slot[30].SetTransform`. HAIRS does not know
   which number the code uses, so compare the two yourself. If an interface has several
   methods with one name, name the slot in the entry as well: `"member": "slot[8]"`.
@@ -934,11 +941,13 @@ the same names. For example, `POLLIN` has another value on Linux.
 For a struct or a delegate, the name alone is often not enough. Then HAIRS also reads the
 `Hairs-Falsified-If` line next to the declaration:
 
-- A struct with a name of its own gets an entry if this line names exactly one struct as it
-  is written in Windows, such as `RAWMOUSE`.
+- A struct or a delegate with a name of its own gets an entry if this line names exactly one
+  type as it is written in Windows, such as `RAWMOUSE` or `WNDPROC`.
 - Many interfaces have a method called `SetTransform`. If the line names
   `ID2D1RenderTarget`, that one is meant.
 - `EnumWindowsProc` is found without it, because `EnumWindows` takes one function.
+- Without the line, a method or an export needs as many parameters as the delegate. If
+  several have the name, you choose, and those that fit come first.
 - A struct or a delegate that does not say that it is for other code than C# gets an entry
   only if its name is written as in Windows, such as `POINT`.
 
@@ -956,7 +965,8 @@ The output starts with what needs a decision:
   is a constant of its own, but it can also mean `VK_XBUTTON1`.
 - **Declarations without an entry, although Windows has the name.** HAIRS cannot
   read the declaration, or Windows has the name for something else, such as text
-  instead of a number.
+  instead of a number. It can also be the same by accident, for example if it is a
+  single word such as `Matrix`, or if a function has other parameters.
 - **Names that Windows does not have.** The declaration can still mean a Windows
   constant with another or a longer name. Then add an entry by hand.
 

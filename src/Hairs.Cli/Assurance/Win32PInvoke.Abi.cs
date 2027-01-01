@@ -389,6 +389,8 @@ internal sealed partial class Win32PInvoke
                 case { TypeKind: TypeKind.Struct } when KnownFields(type) is not null:
                     var known = new AbiStruct(name, size => StorageOf(KnownFields(type)!, size));
                     return form is null or Form.Struct ? known : form is Form.LPStruct && isBuiltIn && rules is not Rules.Field && type.ToDisplayString() is GuidName or "decimal" ? new AbiPointer(known) : Open();
+                case { TypeKind: TypeKind.Struct } when IsAuto(type):
+                    return new AbiUnknown(name, $".NET orders the fields of {name} by itself{(isBuiltIn ? ", so it cannot hand over the struct" : "")}.") { IsRefused = isBuiltIn };
                 case { TypeKind: TypeKind.Struct } when form is null && BufferOf(type) is var (single, length):
                     Abi one = ManagedType(single, [], (isBuiltIn ? new Marshalling("PSTR", Rules.Field) : marshalling) with { Depth = marshalling.Depth + 1 });
                     return new AbiStruct(name, size => StorageOf(one, size) is { } storage ? Repeat(storage, length) : null) { Problem = _ => one is AbiUnknown unknown ? (name, unknown) : null };

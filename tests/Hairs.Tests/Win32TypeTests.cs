@@ -40,6 +40,20 @@ public sealed class Win32TypeTests
             [System.Runtime.InteropServices.FieldOffset(0)] public ushort*[,,,] chars;
         }
         public struct BOUNDS { public uint minCount; public uint count; public POINT place; public uint tiltX; }
+        public struct PEN { public POINT place; public uint flags; public int tiltX; public int tiltY; }
+        public struct PLACED { public int x; public int y; public int cx; public int cy; }
+        public unsafe struct FIRST { public void* pFirst; }
+        public unsafe struct SECOND { public void* pSecond; }
+        public struct PAIRED { public FIRST one; public SECOND two; }
+        public struct EVENTS { public uint type; public CHOICE Anonymous; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct CHOICE { [System.Runtime.InteropServices.FieldOffset(0)] public MOUSED mouse; [System.Runtime.InteropServices.FieldOffset(0)] public KEYED key; }
+        public struct MOUSED { public ushort usFlags; public uint buttons; public uint extra; }
+        public struct KEYED { public ushort code; public ushort scan; public uint flags; public uint extra; }
+        public struct PACKETS { public uint type; public CONTENT Anonymous; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct CONTENT { [System.Runtime.InteropServices.FieldOffset(0)] public KEYED key; [System.Runtime.InteropServices.FieldOffset(0)] public HALVED half; [System.Runtime.InteropServices.FieldOffset(0)] public SINGLE single; }
+        public struct HALVED { public ushort code; public byte scan; public uint flags; public uint extra; }
+        public struct SINGLE { public ushort code; }
+        public unsafe struct TITLED { public uint size; [FlexibleArray] public ushort*[,] title; }
         public unsafe struct BYTES { public uint size; public byte* data; }
         public unsafe struct METHODS { public uint kind; public BYTES blob; public uint rootCount; public void* roots; }
         public struct TRUTH { public BOOL first; public int second; }
@@ -50,14 +64,18 @@ public sealed class Win32TypeTests
         public struct ENTRY { public uint size; }
         public struct ENTRYW { public uint size; }
         public struct AREA { public int x; }
-        namespace Plus { public struct Area { public float X; } }
-        [System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate BOOL THINGPROCA(PSTR name);
-        [System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate BOOL THINGPROCW(PWSTR name);
-        [Guid(23, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IShape : IUnknown { HRESULT Draw(); HRESULT Open([Out] void** sink); HRESULT Close(); }
+        namespace Plus { public struct Area { public float X; } public struct Region { public float X; } }
+        [System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.Winapi)] public unsafe delegate BOOL THINGPROCA(PSTR name, RECORDA* record);
+        [System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.Winapi)] public unsafe delegate BOOL THINGPROCW(PWSTR name, RECORDW* record);
+        [Guid(23, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IShape : IUnknown { HRESULT Draw(); HRESULT Open([Out] void** sink); HRESULT Close(); HRESULT Flush(); }
+        [Guid(24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public struct Cluster { }
         public static unsafe class Apis
         {
             [DllImport("USER32.dll", ExactSpelling = true)] public static extern BOOL EnumThingsA([In] THINGPROCA callback);
             [DllImport("USER32.dll", ExactSpelling = true)] public static extern BOOL EnumThingsW([In] THINGPROCW callback);
+            [DllImport("USER32.dll", ExactSpelling = true)] public static extern BOOL SetThingHandler([In] THINGPROCW handler);
+            [DllImport("USER32.dll", ExactSpelling = true)] public static extern int DefThingProcW([In] HWND window);
+            [DllImport("USER32.dll", ExactSpelling = true)] public static extern BOOL Flush([In] HWND window, [In] int reason);
             [DllImport("USER32.dll", ExactSpelling = true)] public static extern BOOL EnumPlaces([In] THINGPROCW first, [In] WNDPROC second);
             [DllImport("USER32.dll", ExactSpelling = true, SetLastError = true)] public static extern BOOL Open([In] HWND window, [Out] POINT* place);
             [DllImport("USER32.dll", ExactSpelling = true, CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)] public static extern int Count([In] int a);
@@ -94,7 +112,10 @@ public sealed class Win32TypeTests
     [InlineData(Own + "BOUNDS", "struct Mine { public uint MinCount; public uint Count; public Point Place; public uint X; }", "passed")]
     [InlineData(Own + "BOUNDS", "struct Mine { public uint Count; public uint MinCount; public Point Place; public uint X; }", "failed", 0, "minCount", "Count", 4)]
     [InlineData(Own + "BOUNDS", "struct Mine { public uint First; public uint Second; public Point Place; public uint Count; }", "incomplete", 16, "tiltX", "Count", 4)]
-    // That holds only for the few letters of a type.
+    // That holds only for the letters of a type. These names begin with a word, so they do not mean x and y.
+    [InlineData(Own + "PLACED", "struct Mine { public int left; public int top; public int sizeX; public int sizeY; }", "passed")]
+    [InlineData(Own + "PLACED", "struct Mine { public int dstX; public int dstY; public int cX; public int cY; }", "passed")]
+    [InlineData(Own + "PLACED", "struct Mine { public int nY; public int nX; public int cx; public int cy; }", "failed", 0, "x", "nY", 4)]
     [InlineData(Own + "FRAMES", "struct Mine { public uint First; public uint Second; public uint RefreshCount; }", "incomplete", 8, "virtualRefreshCount", "RefreshCount", 4)]
     [InlineData(Own + "FRAMES", "struct Mine { public uint PresentCount; public uint RefreshCount; public uint VirtualRefreshCount; }", "passed")]
     [InlineData(Own + "FRAMES", "struct Mine { public uint PresentCount; public uint VirtualRefreshCount; public uint RefreshCount; }", "failed", 4, "refreshCount", "VirtualRefreshCount", 8)]
@@ -106,6 +127,14 @@ public sealed class Win32TypeTests
     [InlineData(Own + "MOUSEDATA", "[StructLayout(LayoutKind.Explicit)] struct Mine { [FieldOffset(0)] public ushort Flags; [FieldOffset(4)] public ushort ButtonFlags; [FieldOffset(6)] public ushort ButtonData; [FieldOffset(8)] public uint Raw; }", "passed")]
     // The metadata makes up names for unions, and the code can use them for others.
     [InlineData(Own + "MOUSEDATA", "[StructLayout(LayoutKind.Explicit)] struct Mine { [FieldOffset(0)] public ushort Flags; [FieldOffset(4)] public uint Buttons; [FieldOffset(8)] public Whole Anonymous; } public struct Whole { public uint Raw; }", "passed")]
+    // X can be short for tiltX, so this is worth a look, but no contradiction. Another name could not be short for it.
+    [InlineData(Own + "PEN", "struct Mine { public Spot Place; public uint Flags; public int X; public int Y; } public struct Spot { public int Left; public int Top; }", "incomplete", 12, "tiltX", "X", 0)]
+    [InlineData(Own + "PEN", "struct Mine { public Spot Spot; public int X; public int Y; public uint Flags; } public struct Spot { public int Left; public int Top; }", "failed", 8, "flags", "X", 0)]
+    [InlineData(Own + "PEN", "struct Mine { public Point Place; public uint Flags; public int X; public int Y; }", "passed")]
+    // The name can be in a struct with only this field. What such a struct is called in C# says nothing.
+    [InlineData(Own + "PAIRED", "struct Mine { public IntPtr pFirst; public IntPtr pSecond; }", "passed")]
+    [InlineData(Own + "PAIRED", "struct Mine { public IntPtr pSecond; public IntPtr pFirst; }", "failed", 0, "one", "pSecond", 8)]
+    [InlineData(Own + "SPARES", "struct Mine { public Number First; public uint Second; public Number Third; } public struct Number { public uint Value; }", "passed")]
     // A struct that stands for several pairs of fields has the same names again and again.
     [InlineData(Own + "METHODS", "struct Mine { public uint Kind; public Bytes Blob; public Bytes Roots; }", "passed")]
     [InlineData(Structs + "CORNERS", "struct Mine { public Point First; public Point Second; }", "passed")]
@@ -165,6 +194,24 @@ public sealed class Win32TypeTests
 
     private const string Several = "The layout does not show that, because there are several fields in this place.";
 
+    // If the code has one alternative as a whole, it does not need what another one has in between.
+    [Theory(Timeout = 600000)]
+    [InlineData("public uint Type; public ushort Flags; public uint Buttons; public uint Extra;", "passed")]
+    [InlineData("public uint Type; public ushort Code; public ushort Scan; public uint Flags; public uint Extra;", "passed")]
+    [InlineData("public uint Type;", "incomplete", "The struct begins like the one in Windows, but has only 4 of 16 bytes. That is fine as long as the memory behind it belongs to it as well.")]
+    [InlineData("public uint Type; public ushort Flags; public uint Buttons;", "incomplete", "The struct begins like the one in Windows, but has only 12 of 16 bytes. That is fine as long as the memory behind it belongs to it as well.")]
+    [InlineData("public uint Type; public ushort Code; private short gap; public uint Flags; public uint Extra;", "passed")]
+    public void A_struct_can_have_one_alternative_of_a_union(string fields, string result, string? reason = null) =>
+        AssertProperty(Check($"struct Mine {{ {fields} }}", Own + "EVENTS", platform: "x64"), result == "passed" ? null : "layout", null, null, reason, result);
+
+    // The first two alternatives have something at byte 6, and the third one is not what the code has.
+    [Theory(Timeout = 600000)]
+    [InlineData("public uint Type; public ushort Code; public ushort Scan; public uint Flags; public uint Extra;", "passed")]
+    [InlineData("public uint Type; public ushort Code; public byte Scan; public uint Flags; public uint Extra;", "passed")]
+    [InlineData("public uint Type; public ushort Code; public uint Flags; public uint Extra;", "incomplete", "At byte 6, Windows has a number of 2 bytes, and the code has no field.")]
+    public void A_forgotten_field_shows_in_a_union_as_well(string fields, string result, string? reason = null) =>
+        AssertProperty(Check($"struct Mine {{ {fields} }}", Own + "PACKETS", platform: "x64"), result == "passed" ? null : "layout", null, null, reason, result);
+
     // .NET converts a struct that it copies, and nobody does so behind a pointer.
     [Theory(Timeout = 600000)]
     [InlineData(Structs + "SECURITY", "struct Mine { public uint Length; public IntPtr Descriptor; public int Inherit; }", "passed")]
@@ -195,6 +242,15 @@ public sealed class Win32TypeTests
     [InlineData(Structs + "POINT", "struct Mine { public Two<short> Both; }", "failed", "The struct has 4 bytes in the code, and 8 in Windows.")]
     [InlineData(Structs + "POINT", "[StructLayout(LayoutKind.Sequential)] class Mine { public int X; public int Y; }", "passed")]
     [InlineData(Structs + "SECURITY", "[StructLayout(LayoutKind.Sequential)] class Mine { public uint Length; public IntPtr Descriptor; public bool Inherit; }", "passed")]
+    // Windows has only the first character of this text. The last bytes can be unused.
+    [InlineData(Own + "TITLED", "[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Mine { public uint Size; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 5)] public string Title; }", "passed")]
+    [InlineData(Own + "TITLED", "[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Mine { public uint Size; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 6)] public string Title; }", "passed")]
+    [InlineData(Own + "TITLED", "[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Mine { public uint Size; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 2)] public string Title; }", "passed")]
+    [InlineData(Own + "TITLED", "struct Mine { public uint Size; public char Title; }", "incomplete", 
+        AsItIs + "At byte 4, Windows has a number of 2 bytes, and the code has a single byte. In a struct, char becomes CHAR unless CharSet or MarshalAs says otherwise.")]
+    // Nobody knows the order of such fields, and .NET does not hand them over.
+    [InlineData(Structs + "POINT", "struct Mine { public (int X, int Y) Both; }", "incomplete",
+        "HAIRS cannot tell the layout of Mine because of its field Mine.Both. .NET orders the fields of (int X, int Y) by itself.")]
     // A handle is a struct only in the metadata.
     [InlineData(Structs + "HWND", "struct Mine { public IntPtr Value; }", "passed")]
     [InlineData(Structs + "HWND", "readonly struct Mine(nint value) { public readonly nint Value = value; }", "passed")]
@@ -203,6 +259,14 @@ public sealed class Win32TypeTests
     [InlineData(Structs + "HRESULT", "struct Mine { public int Value; }", "passed")]
     public void A_struct_can_have_an_entry_of_its_own(string native, string declaration, string result, string? reason = null) =>
         AssertProperty(Check(declaration, native, platform: "x64"), result == "passed" ? null : "layout", null, null, reason, result);
+
+    // Such a project does not convert anything for an import, whatever MarshalAs says.
+    [Theory(Timeout = 600000)]
+    [InlineData("[MarshalAs(UnmanagedType.Bool)] public bool First; public int Second;", "At byte 0, Windows has a number of 4 bytes, and the code has a single byte.")]
+    [InlineData("public bool First; public int Second;", "At byte 0, Windows has a number of 4 bytes, and the code has a single byte.")]
+    public void A_project_can_switch_the_conversion_off(string fields, string reason) =>
+        AssertProperty(Check($"struct Mine {{ {fields} }}", Own + "TRUTH", platform: "x64", assembly: "[assembly: DisableRuntimeMarshalling]"), "layout", null, null,
+            "This is so if .NET converts the struct, as with Marshal.PtrToStructure. As it is in memory, for example with DllImport or behind a pointer, it differs. " + reason, "incomplete");
 
     private const string Converted = "This is so if .NET converts the struct, as with DllImport or Marshal.PtrToStructure. As it is in memory, for example behind a pointer, it differs. ";
     private const string AsItIs = "This is so for the struct as it is in memory, for example behind a pointer. If .NET converts it, as with DllImport or Marshal.PtrToStructure, it differs. ";
@@ -221,11 +285,16 @@ public sealed class Win32TypeTests
     public void A_type_can_be_for_one_processor(string native, string declaration, string? platform, string result, string? reason = null) =>
         AssertProperty(Check(declaration, Own + native, platform: platform, metadata: Contexts.Value), result == "passed" ? null : "layout", null, null, reason, result);
 
-    [Fact(Timeout = 600000)]
-    public void A_type_for_other_processors_has_no_result()
+    [Theory(Timeout = 600000)]
+    [InlineData("CONTEXT+PART", "struct Mine { public uint Size; }", "ARM64", "The metadata does not define CONTEXT+PART for ARM64.")]
+    [InlineData("CONTEXTPROC", "delegate void Mine(uint a);", "x86", null)]
+    [InlineData("CONTEXTPROC", "delegate void Mine(ulong a);", "x64", null)]
+    [InlineData("CONTEXTPROC", "delegate void Mine(uint a);", "ARM64", "The metadata does not define CONTEXTPROC for ARM64.")]
+    [InlineData("CONTEXTPROC", "delegate void Mine(uint a);", null, "CONTEXTPROC is not the same on every processor. Select one with --platform.")]
+    public void A_type_for_other_processors_has_no_result(string native, string declaration, string? platform, string? problem)
     {
-        Win32PInvoke.Evidence evidence = Check("struct Mine { public uint Size; }", Own + "CONTEXT+PART", platform: "ARM64", metadata: Contexts.Value);
-        Assert.Equal(("incomplete", "The metadata does not define CONTEXT+PART for ARM64."), (evidence.Result, evidence.Problem));
+        Win32PInvoke.Evidence evidence = Check(declaration, Own + native, platform: platform, metadata: Contexts.Value);
+        Assert.Equal((problem is null ? "passed" : "incomplete", problem), (evidence.Result, evidence.Problem));
     }
 
     // C# cannot declare a name twice, so the second one gets it afterwards.
@@ -234,13 +303,27 @@ public sealed class Win32TypeTests
         byte[] image = [.. Win32ComInterfaceTests.MetadataWith("""
             IWidget : IUnknown { }
             [SupportedArchitecture(Architecture.X86)] public struct CONTEXT { public uint flags; public PART part; public struct PART { public uint size; } }
-            [SupportedArchitecture(Architecture.X64)] public struct CONTEXU { public uint flags; public PART part; public struct PART { public ulong size; }
+            [SupportedArchitecture(Architecture.X64)] public struct CONTEXU { public uint flags; public PART part; public struct PART { public ulong size; } }
+            [SupportedArchitecture(Architecture.X86), System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate void CONTEXTPROC(uint a);
+            [SupportedArchitecture(Architecture.X64), System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate void CONTEXUPROC(ulong a);
+            public struct LAST { public int a;
             """)];
-        int place = image.AsSpan().IndexOf("CONTEXU\0"u8);
-        Assert.True(place > 0);
-        "CONTEXT"u8.CopyTo(image.AsSpan(place));
+        int found = 0;
+        for (int place; (place = image.AsSpan().IndexOf("CONTEXU"u8)) >= 0; found++)
+            "CONTEXT"u8.CopyTo(image.AsSpan(place));
+        Assert.Equal(2, found);
         return image;
     });
+
+    // An entry names the struct for one kind of text, so there is no doubt which one is meant.
+    [Theory(Timeout = 600000)]
+    [InlineData(Structs + "RECORDA", "struct Mine { public IntPtr Next; [MarshalAs(UnmanagedType.LPStr)] public string Name; }")]
+    [InlineData(Structs + "RECORDA", "unsafe struct Mine { public Mine* Next; public byte* Name; }")]
+    [InlineData(Structs + "RECORDW", "unsafe struct Mine { public Mine* Next; public char* Name; }")]
+    [InlineData(Own + "THINGPROCA", "unsafe delegate bool Mine(byte* name, Record* record); public unsafe struct Record { public Record* Next; public byte* Name; }")]
+    [InlineData(Own + "THINGPROCW", "unsafe delegate bool Mine(char* name, Record* record); public unsafe struct Record { public Record* Next; public char* Name; }")]
+    public void An_entry_can_be_for_either_kind_of_text(string native, string declaration) =>
+        AssertProperty(Check(declaration, native, platform: "x64"), null, null, null, null, "passed");
 
     // The metadata often has only the interface for ANSI text, as with structs.
     [Theory(Timeout = 600000)]
@@ -278,6 +361,10 @@ public sealed class Win32TypeTests
     [InlineData("GETPROC", "delegate void Mine(LongHandler other);", "failed", "signature.parameter[0]", "WNDPROC", "LongHandler", "In the function, its parameter[0] is long, and Windows has int.")]
     public void A_delegate_can_stand_for_a_function_that_Windows_calls(string native, string declaration, string result, string? property = null, string? expected = null, string? actual = null, string? reason = null) =>
         AssertProperty(Check(declaration, Structs + native, platform: "x64"), property, expected, actual, reason, result);
+
+    [Fact(Timeout = 600000)]
+    public void A_generic_delegate_is_not_compared_any_further() => Assert.Equal(["callingConvention", "signature"],
+        Check("delegate T Mine<T>(T message, int more);", Structs + "WNDPROC", platform: "x64").Properties.Select(property => property.Name));
 
     // The code finds a method by its slot. Its delegate gets the object first.
     [Theory(Timeout = 600000)]
@@ -341,11 +428,14 @@ public sealed class Win32TypeTests
     [InlineData("struct Mine { public int X; }", Own + "IWidget", null, null, "IWidget is no struct in the metadata.")]
     [InlineData("struct Mine { public int X; }", null, null, null, "The entry has to name the metadata and a type in it.")]
     [InlineData("class Mine { public int X; }", Structs + "POINT", null, null, "HAIRS cannot tell yet what Windows gets for this Mine.")]
+    [InlineData("[StructLayout(LayoutKind.Auto)] struct Mine { public int X; public int Y; }", Structs + "POINT", null, null, ".NET orders the fields of Mine by itself, so it cannot hand over the struct.")]
     [InlineData("[NativeMarshalling(typeof(Point))] struct Mine { public int X; }", Structs + "POINT", null, null, "Mine has a marshaller of its own, so Windows gets another struct.")]
     [InlineData("struct Mine<T> { public T X; public T Y; }", Structs + "POINT", null, null, "Mine is generic, so its layout depends on how the code uses it.")]
     [InlineData("[Missing.StructLayout(0)] struct Mine { public int X; }", Structs + "POINT", null, null, "HAIRS does not find the attribute StructLayout, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
     [InlineData("[Missing.UnmanagedFunctionPointer(0)] delegate int Mine(int message);", Structs + "WNDPROC", null, null, "HAIRS does not find the attribute UnmanagedFunctionPointer, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
     [InlineData("delegate int Mine([Missing.MarshalAs(0)] int message);", Structs + "WNDPROC", null, null, "HAIRS does not find the attribute MarshalAs, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("delegate ref int Mine(int message);", Structs + "WNDPROC", null, null, "Mine returns a reference. HAIRS cannot tell what Windows gets for that.")]
+    [InlineData("delegate int Mine(int message);", Structs + "FARPROC", null, null, "FARPROC stands for any function, so there is nothing to compare.")]
     [InlineData("delegate int Mine(int message);", Structs + "POINT", null, null, "POINT is no function in the metadata. For a method or an export, the entry also needs member or entryPoint.")]
     [InlineData("delegate int Mine(IntPtr self);", Own + "IWidget", "Paint", null, "IWidget has no method Paint.")]
     [InlineData("delegate int Mine(IntPtr self);", Own + "IWidget", "slot[10]", null, "IWidget has no method slot[10].")]
@@ -374,6 +464,9 @@ public sealed class Win32TypeTests
     [InlineData("[StructLayout(LayoutKind.Sequential)] struct POINT<T> { }", "-")]
     [InlineData("[NativeMarshalling(typeof(Other))] struct POINT { }", "-")]
     [InlineData("interface POINT { }", "-")]
+    [InlineData("readonly record struct POINT(int X, int Y);", "POINT")]
+    [InlineData("record struct Point(int X, int Y);", null)]
+    [InlineData("record POINT(int X, int Y);", "-")]
     // The name of an interface or a function says nothing about a struct.
     [InlineData(Layout + "IWidget { }", null)]
     [InlineData(Layout + "WNDPROC { }", null)]
@@ -393,11 +486,17 @@ public sealed class Win32TypeTests
     [InlineData("struct AREA { }", "AREA")]
     [InlineData(Layout + "Area { }", "?AREA, Plus.Area")]
     [InlineData(Layout + "Area { }", "AREA", "AREA begins with something else")]
+    // A single word in the style of C# can mean anything, unless the criterion names it. And an ID has no fields to compare.
+    [InlineData(Layout + "REGION { }", "!Plus.Region has the name, but a single word can also mean something else. Add an entry if it is meant.")]
+    [InlineData(Layout + "Region { }", "Plus.Region", "Region differs")]
+    [InlineData(Layout + "Cluster { }", null)]
+    [InlineData("struct REGION { }", null)]
     // The criterion next to the declaration can name the struct. BOOL and HWND are in there only for a field.
     [InlineData(Layout + "Position { }", "POINT", "the header has another order in POINT, or x is no BOOL")]
     [InlineData(Layout + "Position { }", "?POINT, TOKEN", "POINT or TOKEN differs")]
     [InlineData(Layout + "Position { }", null, "the field is no HWND")]
     [InlineData(Layout + "Position { }", null, "a point differs")]
+    [InlineData(Layout + "Position { }", null, "Area differs")]
     [InlineData("struct Position { }", null, "POINT differs")]
     // Functions that Windows calls.
     [InlineData(Function + "WNDPROC(int a);", "WNDPROC")]
@@ -406,13 +505,20 @@ public sealed class Win32TypeTests
     [InlineData("delegate int WndProc(int a);", null)]
     [InlineData("delegate int WNDPROC<T>(T a);", "-")]
     [InlineData(Function + "POINT(int a);", null)]
+    [InlineData(Function + "WndProcDelegate(int a);", "WNDPROC")]
+    [InlineData(Function + "Procedure(int a);", "WNDPROC", "WNDPROC has other parameters")]
+    [InlineData(Function + "Procedure(int a);", "?CPROC, WNDPROC", "WNDPROC or CPROC has other parameters")]
     [InlineData(Function + "ThingProc(string a);", "THINGPROCW")]
     [InlineData("[UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Ansi)] delegate int ThingProc(string a);", "THINGPROCA")]
     // EnumThingsProc is what EnumThings calls. EnumPlaces takes two functions, so the name does not say which one it is.
     [InlineData(Function + "EnumThingsProc(string a);", "THINGPROCW")]
     [InlineData(Function + "EnumThingsACallback(string a);", "THINGPROCA")]
     [InlineData("delegate int EnumThingsProc(string a);", "THINGPROCW")]
-    [InlineData(Function + "EnumPlacesProc(string a);", null)]
+    [InlineData("[UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Ansi)] delegate int EnumThingsProc(string a);", "THINGPROCA")]
+    [InlineData(Function + "EnumPlacesProc(string a);", "?THINGPROCW, WNDPROC")]
+    // These functions have such a name themselves.
+    [InlineData(Function + "SetThingHandler(IntPtr handler);", "Apis.SetThingHandler")]
+    [InlineData(Function + "DefThingProc(IntPtr window);", "Apis.DefThingProcW")]
     [InlineData(Function + "EnumPlacesProc(string a);", "Apis.EnumPlaces", "BOOL EnumPlaces(THINGPROC, WNDPROC) has another convention")]
     // Methods of an object, which they get first.
     [InlineData(Function + "GetCountProc(IntPtr self);", "IWidget.GetCount")]
@@ -420,25 +526,40 @@ public sealed class Win32TypeTests
     [InlineData("[UnmanagedFunctionPointer(CallingConvention.Winapi)] unsafe delegate int GetCountMethod(void* self);", "IWidget.GetCount")]
     [InlineData(Function + "GetCountProc(int a);", null)]
     [InlineData(Function + "GetCountProc();", null)]
+    [InlineData(Function + "GetCountProc(int a);", null, "IWidget::GetCount differs")]
     [InlineData("delegate int GetCountProc(IntPtr self);", null)]
+    // Without the criterion, those with the same number of parameters come first. A struct that the method returns is one more.
     [InlineData(Function + "DrawProc(IntPtr self);", "?IShape.Draw, IWidget.Draw")]
-    [InlineData(Function + "DrawProc(IntPtr self);", "IShape.Draw", "IShape has Draw in another slot")]
+    [InlineData(Function + "DrawProc(IntPtr self, IntPtr place, uint color);", "?IWidget.Draw, IShape.Draw")]
+    [InlineData(Function + "DrawProc(IntPtr self, int a);", "?IShape.Draw, IWidget.Draw")]
+    [InlineData(Function + "DrawProc(IntPtr self, int a);", "IShape.Draw", "IShape has Draw in another slot")]
+    [InlineData(Function + "GetSizeProc(IntPtr self, IntPtr size);", "IWidget.GetSize")]
+    [InlineData(Function + "GetCountProc(IntPtr self, int a);", "!IWidget.GetCount has the name, but another number of parameters. Add an entry if it is meant.")]
+    // Nothing in COM has the convention of C or is a callback, unless the criterion says that it is meant.
+    [InlineData(Function + "GetCountCallback(IntPtr self);", null)]
+    [InlineData(Function + "GetCountCallback(IntPtr self);", "IWidget.GetCount", "IWidget::GetCount differs")]
+    [InlineData("[UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int GetCountProc(IntPtr self);", null)]
+    [InlineData("[UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int GetCountProc(IntPtr self);", "IWidget.GetCount", "IWidget::GetCount differs")]
     // The criterion can name an interface that gets the method from its base.
     [InlineData(Function + "ClearProc(IntPtr self);", "IWidget2.Clear", "IWidget2::Clear differs")]
     [InlineData(Function + "GetCountProc(IntPtr self);", "IWidget2.GetCount", "IWidget2::GetCount differs")]
     [InlineData(Function + "CreateProc(IntPtr self);", "IShape.Open", "IShape has no HRESULT Open(void **sink)")]
     [InlineData(Function + "CreateProc(IntPtr self);", null, "IShape has no Open")]
-    // Functions that the code looks up. For Windows, a name with Proc at the end is rather what it calls.
+    // Functions that the code looks up. With Proc at the end, this is clear if they do not take another one.
+    [InlineData(Function + "FlushProc(IntPtr window, int reason);", "?Apis.Flush, IShape.Flush")]
+    [InlineData(Function + "FlushProc(IntPtr self);", "?IShape.Flush, Apis.Flush")]
+    [InlineData(Function + "CountDelegate(int a, int b);", "!Apis.Count has the name, but another number of parameters. Add an entry if it is meant.")]
     [InlineData(Function + "CountDelegate(int a);", "Apis.Count")]
     [InlineData(Function + "Count(int a);", "Apis.Count")]
     [InlineData(Function + "CountFn(int a);", "Apis.Count")]
     [InlineData("delegate int Count(int a);", null)]
-    [InlineData(Function + "CountProc(int a);", null)]
+    [InlineData(Function + "CountProc(int a);", "Apis.Count")]
     [InlineData(Function + "CountProc(int a);", "Apis.Count", "int Count(int a) differs")]
     [InlineData(Function + "OpenDelegate(IntPtr window);", "?Apis.Open, IShape.Open")]
     [InlineData(Function + "OpenDelegate(IntPtr window);", "Apis.Open", "BOOL Open(HWND, POINT*) differs")]
     [InlineData(Function + "OpenDelegate(IntPtr window);", "IShape.Open", "IShape::Open differs")]
-    [InlineData(Function + "OpenDelegate(HWND window);", "Apis.Open")]
+    [InlineData(Function + "OpenDelegate(IntPtr window);", "IShape.Open", "IShape has HRESULT Open(void **sink)")]
+    [InlineData(Function + "OpenDelegate(HWND window, IntPtr place);", "Apis.Open")]
     public void A_draft_finds_what_a_type_stands_for(string declaration, string? place, string? criterion = null)
     {
         byte[] metadata = Win32ComInterfaceTests.MetadataWith(Native);
@@ -454,7 +575,7 @@ public sealed class Win32TypeTests
         var source = new Win32PInvoke.Snapshot("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata));
         Win32PInvoke.NamedPlace found = declared is DelegateDeclarationSyntax function ? verifier.FindDelegate(source, function, criterion, kind == "plain")
             : verifier.FindStruct(source, (TypeDeclarationSyntax)declared, criterion, kind == "plain");
-        Assert.Equal(place, found.Choices.Count != 0 ? "?" + string.Join(", ", found.Choices.Select(Short)) : found.Reference is not { } reference ? null
+        Assert.Equal(place, found.Choices.Count != 0 ? "?" + string.Join(", ", found.Choices.Select(Short)) : found.Unfit is { } unfit ? "!" + Short(unfit) : found.Reference is not { } reference ? null
             : Short(reference.MetadataType + ((reference.Member ?? reference.EntryPoint) is { } member ? "." + member : "")));
         // A method and an export have different places in an entry.
         if (found.Reference is { } entry)

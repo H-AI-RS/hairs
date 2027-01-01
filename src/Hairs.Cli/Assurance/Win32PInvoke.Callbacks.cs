@@ -20,11 +20,12 @@ internal sealed partial class Win32PInvoke
 
     private bool isInCallback;
 
+    private static bool IsAnyFunction(string name) => name is "FARPROC" or "NEARPROC" or "PROC";
+
     // The parameters come from Windows, and the result goes there.
     private Comparison CompareCallbacks(MetadataImage image, AbiCallback native, AbiCallback managed, int pointerSize)
     {
-        // These names stand for any function.
-        if (native.Name is "FARPROC" or "NEARPROC" or "PROC")
+        if (IsAnyFunction(native.Name))
             return Same;
         if (isInCallback || native.Native is null || managed.Managed is null)
             return Undecided("HAIRS does not compare a function that another function gets.");
