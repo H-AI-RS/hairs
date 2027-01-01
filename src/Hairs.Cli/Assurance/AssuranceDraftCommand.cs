@@ -65,7 +65,7 @@ internal static partial class AssuranceCommand
         Write("The code contradicts Windows. Correct it. If the name means something else here, move the entry to the list \"unrelated\":", results["failed"]);
         Write("HAIRS cannot judge these. Complete the entry, or check the declaration yourself:", results["incomplete"].Concat(results["ambiguous"]));
 
-        List("No entry, because Windows has the name for different values. Add the one that is meant:", draft.Choices);
+        List("No entry, because Windows has the name for different things. Add the one that is meant:", draft.Choices);
         List("No entry, although Windows has the name:", draft.Unfit);
         List("No entry, because Windows does not have the name:", draft.Unknown.Select(declaration => (declaration, "")));
         if (draft.Unrelated != 0)

@@ -103,6 +103,10 @@ internal sealed partial class Win32PInvoke
     private static int ProcessorsOf(MetadataReader reader, CustomAttributeHandleCollection attributes) =>
         AttributeValue(reader, attributes, Annotations, "SupportedArchitectureAttribute")?.ReadInt32() ?? EveryProcessor;
 
+    // A type inside of another one exists only where that one does.
+    private static int ProcessorsOf(MetadataReader reader, TypeDefinition type) => ProcessorsOf(reader, type.GetCustomAttributes()) &
+        (type.IsNested ? ProcessorsOf(reader, reader.GetTypeDefinition(type.GetDeclaringType())) : EveryProcessor);
+
     private static string ProcessorNames(int processors) => string.Join(" and ", new[] { "x86", "x64", "ARM64" }.Where((_, index) => (processors & 1 << index) != 0));
 
     /// <summary>What an import says to .NET, or null if HAIRS cannot tell it.</summary>

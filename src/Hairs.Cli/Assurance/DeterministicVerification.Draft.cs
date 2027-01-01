@@ -27,7 +27,7 @@ internal sealed partial class DeterministicVerification
     /// <param name="Kept">How many entries it had before.</param>
     /// <param name="Added">How many are new.</param>
     /// <param name="Comparison">What the new entries would give.</param>
-    /// <param name="Choices">The declarations whose name has different values in Windows, with the places of those.</param>
+    /// <param name="Choices">The declarations whose name stands for different things in Windows, with the places of those.</param>
     /// <param name="Unfit">The declarations whose name Windows has, although an entry would not make sense, and why.</param>
     /// <param name="Unknown">The declarations whose name Windows does not have.</param>
     /// <param name="Unrelated">How many declarations are left out because a person has decided so.</param>

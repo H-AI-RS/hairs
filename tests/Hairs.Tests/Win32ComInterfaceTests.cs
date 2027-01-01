@@ -1413,29 +1413,30 @@ public sealed class Win32ComInterfaceTests
     });
 
     // C# has no field with an array inside, as the metadata has them. So the samples have a table of pointers in its place, and
-    // this turns its signature into the shorter one of int[1], POINT[1] or char[32]. With a third dimension, it becomes POINT[2].
+    // this turns its signature into the shorter one of int[1], POINT[1] or char[32]. With a third dimension, it becomes POINT[2],
+    // and with a fourth one ushort[3].
     // Nobody reads the bytes that are left.
     private static byte[] WithArrays(byte[] image)
     {
-        const byte pointer = 0x0f, table = 0x14, structure = 0x11, character = 0x03, integer = 0x08;
-        byte[] shape = [2, 0, 2, 0, 0], deeper = [3, 0, 3, 0, 0, 0];
+        const byte pointer = 0x0f, table = 0x14, structure = 0x11, character = 0x03, integer = 0x08, half = 0x07;
         int found = 0;
-        for (int place = 0; place < image.Length - 10; place++)
+        for (int place = 0; place < image.Length - 12; place++)
         {
-            if (image[place] != table || image[place + 1] != pointer || image[place + 2] is not (structure or character or integer))
+            if (image[place] != table || image[place + 1] != pointer || image[place + 2] is not (structure or character or integer or half))
                 continue;
             byte element = image[place + 2];
             // The number of a type takes two bytes if it is over 127.
             int end = place + (element != structure ? 3 : image[place + 3] < 0x80 ? 4 : 5);
-            bool isDeeper = image.AsSpan(end, deeper.Length).SequenceEqual(deeper);
-            if (!isDeeper && !image.AsSpan(end, shape.Length).SequenceEqual(shape))
+            byte rank = image[end];
+            byte[] shape = [rank, 0, rank, .. new byte[rank]];
+            if (rank is not (2 or 3 or 4) || !image.AsSpan(end, shape.Length).SequenceEqual(shape))
                 continue;
             image.AsSpan(place + 2, end - place - 2).CopyTo(image.AsSpan(place + 1));
-            new byte[] { 1, 1, (byte)(element == character ? 32 : isDeeper ? 2 : 1), 0, 0, 0 }.CopyTo(image, end - 1);
+            new byte[] { 1, 1, (byte)(element == character ? 32 : rank - 1), 0, 0, 0 }.CopyTo(image, end - 1);
             found++;
         }
 
-        Assert.Equal(4, found);
+        Assert.InRange(found, 4, 5);
         return image;
     }
 }

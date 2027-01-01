@@ -74,7 +74,7 @@ The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 In Broiler.Native, the pilot component, 723 of 768 falsification criteria name a platform header that the declaration has to match. HAIRS can check most of that for Windows now. The [deterministic verification roadmap](deterministic-verification-roadmap.md#next) puts the next checks in this order:
 
-1. [Read more from the Windows metadata](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) that is already pinned. Constants, enums, GUIDs, COM interfaces and imports are done. Structs and callbacks on their own follow.
+1. [Read more from the Windows metadata](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) that is already pinned. Constants, enums, GUIDs, COM interfaces, imports, structs and delegates are done. Slot numbers follow.
 2. [Secure the signature](deterministic-verification-roadmap.md#3-secure-the-signature) with a longer fingerprint and a check of who wrote it.
 3. [Catch what a review cannot show](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show), such as hidden characters and version tags that can move.
 4. [Add other sources](deterministic-verification-roadmap.md#5-add-other-sources) for generated files, tables, Linux, Android and ported code.

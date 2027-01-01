@@ -412,7 +412,7 @@ lineage when multiple references appear to agree.
 
 #### Scopes and Results
 
-Each catalog entry names one of five scopes:
+Each catalog entry names one of seven scopes:
 
 | `scope` | What is compared | A match can satisfy `J11` |
 |---|---|---|
@@ -421,6 +421,8 @@ Each catalog entry names one of five scopes:
 | `win32-constant` | A constant, an enum, or a GUID or handle made of literals, with [Windows metadata](#compare-constants-enums-and-guids-with-windows) | Only for a constant with the same name and type |
 | `win32-pinvoke` | A function that is imported with `LibraryImport` or `DllImport`, with [Windows metadata](#compare-imports-with-windows) | No |
 | `win32-com-interface` | The ID, the base and the methods of a COM interface, with [Windows metadata](#compare-com-interfaces-with-windows) | No |
+| `win32-struct` | A struct that is not part of an import or an interface, with [Windows metadata](#compare-structs-and-delegates-with-windows) | No |
+| `win32-delegate` | A delegate for a function or a method of Windows, with [Windows metadata](#compare-structs-and-delegates-with-windows) | No |
 
 The ruleset `HAIRS.CSharp.Declaration` compares what a declaration means, not
 how it is written:
@@ -473,9 +475,11 @@ without anyone noticing:
 - **A pinned file that is missing or has changed.** The checks that need it are
   incomplete.
 
-`assurance check` ends its list with the number of imports, COM interfaces and
-constants that no catalog mentions. GUIDs and handles made of literals count as
-constants. The JSON report names them in `withoutReference`. It also
+`assurance check` ends its list with the number of imports, COM interfaces, structs,
+delegates and constants that no catalog mentions. GUIDs and handles made of literals
+count as constants. A struct or a delegate counts only if the code says that it is for
+other code than C#, for example with `StructLayout` or `UnmanagedFunctionPointer`. The
+JSON report names them in `withoutReference`. It also
 records the scope, catalog, locator, result, compared properties and SHA-256 of
 the scanned source text, and in `runtime` the .NET version, which the verifier
 fingerprint does not cover. For a COM interface, `slots` says which method is where.
@@ -654,24 +658,35 @@ output, `layout[8]` stands for the field at byte 8.
 A struct may nest its fields in another way. It may leave out an alternative of a union, as
 .NET's own `NativeOverlapped` does for `OVERLAPPED`. Next to a number, it may name the parts
 of it, such as the bytes of a color. But it is a contradiction if the fields cover only a part
-of a number, or if one field reaches from a number into the middle of the next. These cases
-are incomplete:
+of a number, or if one field reaches from a number into the middle of the next.
+
+Two fields of the same size can change places without a trace in the layout. Only their names
+show it, in the output as `layout[8].name`. It is a contradiction if names from Windows have
+changed places among each other, or if at least two have moved by the same distance. C# often
+leaves out the letters for the type, so `Flags` stands for `dwFlags`. Names of your own say
+nothing, so check the order of such fields yourself.
+
+These cases are incomplete:
 
 - The same bytes have fields of another size or kind, or the struct names the padding.
+- A field also covers bytes that Windows does not use, because they can have any content.
+- A single name from Windows is in another place. It can be the same by accident.
+- In a union, the field with the same name has another type in Windows, and only another
+  alternative fits.
 - A field is missing. A struct can leave one out only if it states its size or its offsets
   with `StructLayout`. Otherwise, somebody may have forgotten it.
 - The struct is shorter, but begins like the one in Windows. That can be right if Windows
   has a field for the size, such as `cbSize`, or if the parameter is a plain pointer.
-- The struct is longer, but begins like the one in Windows.
+- The struct is longer, but begins like the one in Windows. In an array, this can only be right
+  if Windows has a field for the size. Otherwise it is a contradiction.
 - Windows ends the struct with a list of any length, and the C# struct leaves it out. To
   declare more than the one element in the metadata is fine.
 - Windows writes the struct, and it has a `string` in C#. .NET releases every such text after
   the call, also one that belongs to Windows.
 - The metadata has the struct for ANSI text, such as `DEVMODEA`, although the function has no
   letter in its name, and the code fits only one of the two. The metadata often names that
-  one, also where Windows uses UTF-16.
-
-Names of fields are not compared, so check the order of those with the same type yourself.
+  one, also where Windows uses UTF-16. The same is true for a few interfaces, such as
+  `IShellLinkA`.
 
 **Processors** can differ. Windows has some functions and structs only on some of them, or
 another one on each. Select one with `--platform x86`, `x64` or `ARM64`. Without it,
@@ -690,8 +705,8 @@ A match never replaces a signature. These questions stay with the reviewer:
 - Who releases a handle or memory, and when
 - Whether the code reads the last error, if the code and the metadata differ there
 - Which versions of Windows have the function
-- The order of parameters of the same type, if the code does not use their names from
-  Windows
+- The order of parameters and fields of the same type, if the code does not use their names
+  from Windows
 
 A few functions take a parameter in more than one way, and the metadata knows only one.
 `LoadStringW`, for example, writes a pointer instead of text if the length is 0. The
@@ -831,16 +846,79 @@ reviews them one by one. These questions stay with the reviewer:
 - Who releases an object or a text
 - Whether a method has several codes for success, because the metadata does not mark
   all of them
-- The order of parameters of the same type, if the code does not use their names from
-  Windows
+- The order of parameters and fields of the same type, if the code does not use their names
+  from Windows
 - Whether a class in another component implements the interface
 - The methods of an interface with `InterfaceIsIDispatch`, because they have no slots
+
+#### Compare structs and delegates with Windows
+
+HAIRS compares the structs and delegates that an import or an interface uses together with
+it. Others need an entry of their own, for example a struct that the code reads from a buffer.
+
+**A struct** has an entry with the scope `win32-struct`, which names it in the metadata:
+
+```json
+{
+  "file": "src/Interop/RawInput.cs",
+  "assembly": "Interop",
+  "subject": "Interop.RawMouse",
+  "scope": "win32-struct",
+  "locator": "Windows.Win32.UI.Input.RAWMOUSE",
+  "win32": {
+    "metadata": {
+      "file": "references/Windows.Win32.winmd",
+      "version": "<NuGet package version>",
+      "fingerprint": "sha256:<lowercase hex>"
+    },
+    "metadataType": "Windows.Win32.UI.Input.RAWMOUSE"
+  }
+}
+```
+
+In C#, it can also be a class with `StructLayout`. A type inside of another one has a plus in
+its name, such as `Windows.Win32.UI.Input.RAWINPUT+_data_e__Union`. The rules are those
+[for imports](#compare-imports-with-windows).
+
+A struct can have two forms, and the code decides which one it uses. `DllImport` and
+`Marshal.PtrToStructure` convert it. Behind a pointer and for `LibraryImport`, it stays as it
+is in memory. Most structs are the same in both, but a `bool` has four bytes in the first and
+one in the second. If only one of them fits, the result is incomplete, and the output says
+which. A struct with text, objects or `MarshalAs` is always compared as .NET converts it.
+
+**A delegate** has an entry with the scope `win32-delegate`. It can stand for three things:
+
+| The entry has | The delegate stands for | For example |
+|---|---|---|
+| `metadataType` | A function that Windows calls | `Windows.Win32.UI.WindowsAndMessaging.WNDPROC` |
+| Also `member` | A method of a COM interface, which the code finds by its slot | `Windows.Win32.Graphics.Direct2D.ID2D1RenderTarget`, `SetTransform` |
+| Also `entryPoint` | A function that the code looks up while it runs, for example with `NativeLibrary.GetExport` | `Windows.Win32.UI.HiDpi.Apis`, `GetDpiForWindow` |
+
+HAIRS compares the calling convention, the result and the parameters, as
+[for imports](#compare-imports-with-windows), and for an `entryPoint` also the last error.
+
+- **A method gets its object first,** so the delegate has one parameter more than the
+  documentation shows. If a method returns a struct, Windows writes it to a place that the
+  second parameter names. Declare that one with `out`. Anything else is a contradiction.
+- **The output names the slot,** for example `slot[30].SetTransform`. HAIRS does not know
+  which number the code uses, so compare the two yourself. If an interface has several
+  methods with one name, name the slot in the entry as well: `"member": "slot[8]"`.
+- **A `SafeHandle` only works if the code calls the function.** If Windows calls it, .NET
+  throws an exception. For a function type, HAIRS cannot tell who does, so this is
+  incomplete.
+
+A match never replaces a signature. Next to the questions [for imports](#compare-imports-with-windows),
+these stay with the reviewer:
+
+- Whether a buffer really contains the struct, and is large enough for it
+- Whether the code uses the right slot, and a pointer to the right object
+- Whether a delegate lives as long as Windows can call it
 
 #### Draft the entries
 
 Nobody has to write these entries by hand. `draft-catalog` writes them for the
-constants, enums, GUIDs, handles, COM interfaces and imports that have a name from
-Windows and no entry yet:
+constants, enums, GUIDs, handles, COM interfaces, imports, structs and delegates that
+have a name from Windows and no entry yet:
 
 ```powershell
 hairs assurance draft-catalog --root . --catalog references/windows.json --metadata references/Windows.Win32.winmd --metadata-version 71.0.60-preview --path src/Interop
@@ -853,6 +931,17 @@ an import, HAIRS looks for the name that the attribute gives, and adds the lette
 .NET would add. Use `--path` to select the code for Windows, because other code can have
 the same names. For example, `POLLIN` has another value on Linux.
 
+For a struct or a delegate, the name alone is often not enough. Then HAIRS also reads the
+`Hairs-Falsified-If` line next to the declaration:
+
+- A struct with a name of its own gets an entry if this line names exactly one struct as it
+  is written in Windows, such as `RAWMOUSE`.
+- Many interfaces have a method called `SetTransform`. If the line names
+  `ID2D1RenderTarget`, that one is meant.
+- `EnumWindowsProc` is found without it, because `EnumWindows` takes one function.
+- A struct or a delegate that does not say that it is for other code than C# gets an entry
+  only if its name is written as in Windows, such as `POINT`.
+
 The output starts with what needs a decision:
 
 - **Contradictions.** Correct the code. If the name means something else here, or if
@@ -862,7 +951,7 @@ The output starts with what needs a decision:
   enum in `members`. For a COM interface and for an import, the output says which
   parameter to look at. For many imports, only
   [the last error](#settle-the-last-error) is open, and the output names the page to read.
-- **Names that Windows has for different values.** Add an entry for the one that is
+- **Names that Windows has for different things.** Add an entry for the one that is
   meant. A single word is often short for a longer name. `XBUTTON1`, for example,
   is a constant of its own, but it can also mean `VK_XBUTTON1`.
 - **Declarations without an entry, although Windows has the name.** HAIRS cannot

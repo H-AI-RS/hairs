@@ -104,17 +104,18 @@ internal sealed partial class Win32PInvoke
             return [];
 
         // A name that the code also has in the right place has not moved from there.
+        HashSet<string> stated = PlainNames(actual);
         var names = expected.Names.Where(field => !Invented.IsMatch(field.Name)).ToLookup(field => (field.Offset, field.Size), field => field.Name);
         var own = actual.Names.ToLookup(field => (field.Offset, field.Size), field => field.Name);
         var moved = new Dictionary<(long Offset, long Size), (string Name, long[] Places)>();
-        foreach (var (offset, length, name) in actual.Names.Where(field => !Reserved.IsMatch(Plain(field.Name))))
+        foreach (var (offset, length, name, _) in actual.Names.Where(field => !Reserved.IsMatch(Plain(field.Name))))
         {
-            if (names[(offset, length)].Any(other => IsSameField(other, name)))
+            if (names[(offset, length)].Any(other => IsSameField(other, name, stated)))
                 continue;
-            long[] places = [.. names.Where(place => place.Key.Size == length && place.Any(other => IsSameField(other, name)) && !own[place.Key].Any(other => IsSameField(other, name)))
-                .Select(place => place.Key.Offset)];
-            if (places.Length != 0)
-                moved.TryAdd((offset, length), (name, places));
+            var places = names.Where(place => place.Key.Size == length && place.Any(other => IsSameField(other, name, stated) && !own[place.Key].Any(mine => IsSameField(other, mine, stated))))
+                .ToLookup(place => place.Any(other => Plain(other) == Plain(name)), place => place.Key.Offset);
+            if (places.Count != 0)
+                moved.TryAdd((offset, length), (name, [.. places[places.Contains(true)]]));
         }
 
         ILookup<long, string> distances = moved.SelectMany(field => field.Value.Places, (field, place) => (Distance: place - field.Key.Offset, field.Value.Name)).Distinct().ToLookup(field => field.Distance, field => field.Name);
@@ -154,10 +155,14 @@ internal sealed partial class Win32PInvoke
     // What nobody uses can have any name.
     private static readonly Regex Reserved = new("^.{0,4}(?:RESERVED|PADDING|PAD|UNUSED|SPARE|FILLER|DUMMY)[0-9]*$", RegexOptions.CultureInvariant);
 
-    // C# often leaves out what the start of a name says about its type, so dwFlags is Flags there.
-    private static bool IsSameField(string one, string other) => Plain(one) == Plain(other) || Plain(WithoutType(one)) == Plain(other) || Plain(one) == Plain(WithoutType(other));
+    // C# often leaves out what the start of a name says about its type, so dwFlags is Flags there. But it means another field if
+    // the code also has dwFlags.
+    private static bool IsSameField(string native, string managed, HashSet<string> stated) => Plain(native) == Plain(managed) ||
+        !stated.Contains(Plain(native)) && (Plain(WithoutType(native)) == Plain(managed) || Plain(native) == Plain(WithoutType(managed)));
 
-    private static string WithoutType(string name) => name.TrimStart('_') is var text && text.AsSpan().IndexOfAnyExceptInRange('a', 'z') is > 0 and var start && char.IsUpper(text[start]) ? text[start..] : name;
+    private static HashSet<string> PlainNames(LayoutStorage layout) => [.. layout.Names.Select(field => Plain(field.Name))];
+
+    private static string WithoutType(string name) => name.TrimStart('_') is var text && text.AsSpan().IndexOfAnyExceptInRange('a', 'z') is > 0 and < 6 and var start && char.IsUpper(text[start]) ? text[start..] : name;
 
     // What the fields lead to does not show in the layout: text, functions, objects and other structs. Returns only the differences.
     private IEnumerable<(long Offset, Abi Native, Abi Managed, Comparison Comparison)> CompareFields(MetadataImage image, AbiStruct native, AbiStruct managed, int pointerSize, bool isInput)
@@ -166,10 +171,11 @@ internal sealed partial class Win32PInvoke
         if (managed.IsBuiltIn || native.Layout(size) is not { } expected || managed.Layout(size) is not { } actual)
             yield break;
 
-        ILookup<long, Abi> places = expected.Types.ToLookup(field => field.Offset, field => field.Type);
-        foreach (var (offset, type) in actual.Types)
+        HashSet<string> stated = PlainNames(actual);
+        var places = expected.Types.ToLookup(field => field.Offset, field => (field.Type, field.Name));
+        foreach (var (offset, type, name) in actual.Types)
         {
-            Abi[] alternatives = [.. places[offset]];
+            Abi[] alternatives = [.. places[offset].Select(field => field.Type)];
             // A plain number claims nothing. But in a union, a character can be meant for the other half of Windows.
             if (type is AbiNumber)
             {
@@ -180,11 +186,31 @@ internal sealed partial class Win32PInvoke
 
             if (alternatives.Length == 0 || type is AbiPointer { Target: null })
                 continue;
-            // In a union, one of the alternatives has to fit.
-            var (closest, comparison) = alternatives.Select(one => (one, CompareField(image, one, type, pointerSize, isInput))).MinBy(found => (Severity(found.Item2), found.one.GetType() != type.GetType()));
+            // In a union, one of the alternatives has to fit. If one of them has the same name, it is the one that is meant.
+            var (closest, comparison) = Closest(alternatives, type);
+            if (comparison.Result == "passed" && places[offset].Where(field => IsSameField(field.Name, name, stated)).Select(field => field.Type).ToArray() is { Length: > 0 } named &&
+                Closest(named, type) is var (meant, difference) && difference.Result != "passed")
+                (closest, comparison) = (meant, Undecided(Sentences(OnlyAnother(name), difference.Reason)!));
             if (comparison.Result != "passed")
                 yield return (offset, closest, type, comparison);
         }
+
+        // The layout shows a wrong number, unless there is another field in the same place.
+        foreach (var (offset, length, name, code) in actual.Names.Where(field => field.Code is not null))
+        {
+            if (expected.Names.Where(other => other.Offset == offset && IsSameField(other.Name, name, stated)).ToArray() is [var wanted, ..] named &&
+                named.All(other => other.Code is not null && !IsSameNumber(other.Code, other.Size, code!, length)) &&
+                actual.Fields.Where(field => offset <= field.Offset && field.Offset < offset + length).All(field => expected.Fields.Contains(field) || actual.Fields.Any(other => other != field && other.Overlaps(field))))
+                yield return (offset, new AbiNumber(InCSharp(wanted.Code!), wanted.Code!), new AbiNumber(InCSharp(code!), code!), Undecided(OnlyAnother(name)));
+        }
+
+        (Abi Native, Comparison Comparison) Closest(Abi[] alternatives, Abi type) =>
+            alternatives.Select(one => (one, CompareField(image, one, type, pointerSize, isInput))).MinBy(found => (Severity(found.Item2), found.one.GetType() != type.GetType()));
+        static string OnlyAnother(string name) => $"Windows has {name} here with another type. The layout does not show that, because there are several fields in this place.";
+        // The code can also name only the first element of an array.
+        static bool IsSameNumber(string native, long size, string managed, long length) =>
+            size == length && (native[0] == 'r') == (managed[0] == 'r') || WithoutSign(native).StartsWith(WithoutSign(managed) + "[", StringComparison.Ordinal);
+        static string WithoutSign(string code) => code[0] == 'i' ? "u" + code[1..] : code;
     }
 
     // Compares the layouts of two structs, for each size of pointers that is possible.
@@ -414,16 +440,18 @@ internal sealed partial class Win32PInvoke
     private static LayoutStorage? StorageOf(Abi abi, int pointerSize) => abi switch
     {
         AbiUnknown or AbiNumber { Code: "void" } => null,
-        AbiNumber { Code: not ("intptr" or "uintptr") } number => NumberStorage(number.Code) with { Types = number.Hint is null && number.Name is not (SingleByte or WideCharacter) ? [] : [(0, number)] },
+        AbiNumber { Code: not ("intptr" or "uintptr") } number => NumberStorage(number.Code) with { Types = number.Hint is null && number.Name is not (SingleByte or WideCharacter) ? [] : [(0, number, "")] },
         AbiStruct value => value.Layout(pointerSize),
         AbiArray array => StorageOf(array.Element, pointerSize) is { } element ? Repeat(element, array.Count) : null,
-        _ => PointerStorage(pointerSize) with { Types = [(0, abi)] },
+        _ => PointerStorage(pointerSize) with { Types = [(0, abi, "")] },
     };
 
     // An array in a struct takes up what its elements do, one after the other.
     private static LayoutStorage? Repeat(LayoutStorage element, int count)
     {
         const long most = 4096;
+        // The names in the first elements say as much as those in all of them.
+        const int named = 8;
         if (count <= 0 || element.Fields.Count * (long)count > most)
             return null;
         long[] starts = [.. Enumerable.Range(0, count).Select(index => index * element.Size)];
@@ -433,8 +461,8 @@ internal sealed partial class Win32PInvoke
             [.. starts.SelectMany(start => element.Fields.Select(field => field with { Offset = start + field.Offset }))])
         {
             Stated = [.. starts.SelectMany(start => element.Stated.Select(part => (start + part.Offset, part.Size)))],
-            Types = [.. types[true], .. starts.SelectMany(start => types[false].Select(field => (start + field.Offset, field.Type)))],
-            Names = [.. starts.SelectMany(start => element.Names.Select(field => (start + field.Offset, field.Size, field.Name)))],
+            Types = [.. types[true], .. starts.SelectMany(start => types[false].Select(field => field with { Offset = start + field.Offset }))],
+            Names = [.. starts.Take(named).SelectMany(start => element.Names.Select(field => field with { Offset = start + field.Offset }))],
         };
     }
 }

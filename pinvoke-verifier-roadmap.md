@@ -2,7 +2,7 @@
 
 The Windows baseline covers `CloseHandle`, `CreateFileW`, `ReadFile`, `EnumWindows`, `WriteFile`, and the change-notification handle APIs with the pinned Microsoft.Windows.SDK.Win32Metadata package (`71.0.60-preview`) and commit-pinned Microsoft documentation. The `Release` and `net10.0` fixture covers x86, x64, and ARM64. Each platform has 15 pending human-review findings (`J11`). See the [verification workflow](workflow.md#deterministic-verification) for the supported project expressions and current limits.
 
-The items under "Next" were inferred from those limits and from test runs, most of them in December 2026. A maintainer has not confirmed them yet. This verifier is one part of [deterministic verification](deterministic-verification-roadmap.md), whose roadmap covers constants, COM interfaces, other sources and what a result is worth. The overall plan is in the [roadmap](roadmap.md).
+The items under "Next" were inferred from those limits and from test runs, most of them in December 2026. A maintainer has not confirmed them yet. This verifier is one part of [deterministic verification](deterministic-verification-roadmap.md), whose roadmap covers constants, COM interfaces, structs and delegates on their own, other sources and what a result is worth. The overall plan is in the [roadmap](roadmap.md).
 
 ## Done
 
@@ -46,7 +46,7 @@ HAIRS reads imports as people write them now ([how it works](workflow.md#compare
 | Parameters | Numbers, enums, handles, text, objects, by value or by reference | Types with a marshaller of their own |
 | Arrays | Numbers, text and structs, also as spans | Arrays of classes |
 | Callbacks | Function pointers and delegates, also in structs | A function that gets another function |
-| Structs | Numbers, pointers, text, and arrays of a fixed length | Generic structs |
+| Structs | Numbers, pointers, text, arrays of a fixed length, and the names of fields | Lists of more than 4,096 numbers |
 | Owned handles | Every `SafeHandle` as a handle. Who releases it, for a `SafeHandleMinusOneIsInvalid` with a function of `kernel32.dll` | Who releases other handles |
 
 **Result.** Broiler.Native (commit `837aec7`) has 191 Windows imports. Before, all of them came back as incomplete. Now 147 match on x64, and none contradicts Windows. In 40 others, only the last error differs from the metadata. HAIRS cannot judge the remaining four:
@@ -67,7 +67,7 @@ HAIRS reads imports as people write them now ([how it works](workflow.md#compare
 - [ ] Report imports that do not say where to look for their library. By default, .NET also searches the current directory, where someone could plant another DLL ([CA5392](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca5392)). None of the imports in Broiler.Native sets `DefaultDllImportSearchPaths`.
 - [ ] Notice imports inside of methods. C# allows them as local functions. HAIRS neither compares them nor lists them as imports without a reference. The pilot has none.
 - [ ] Compare the minimum Windows version. The metadata gives it for 11,021 of its 18,364 functions.
-- [ ] Notice swapped fields. HAIRS compares fields only by their place and size, so two of the same type can change places. The metadata has their names, and the review wizard could show both lists.
+- [x] Notice swapped fields. Two of the same size can change places without a trace in the layout, so HAIRS compares their names as well. [How it works](workflow.md#compare-imports-with-windows)
 - [ ] Compare who releases a handle. The metadata names the function for 153 types of handles and for 82 single results and parameters. This is last, because no class in the pilot wraps a handle.
 
 ### 4. Decide what a passed check is worth

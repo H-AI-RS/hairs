@@ -32,6 +32,14 @@ public sealed class Win32TypeTests
             [System.Runtime.InteropServices.FieldOffset(0)] public uint ulButtons; [System.Runtime.InteropServices.FieldOffset(0)] public PRESSED Anonymous;
             public struct PRESSED { public ushort usButtonFlags; public ushort usButtonData; }
         }
+        public struct FRAMES { public uint presentCount; public uint refreshCount; public uint virtualRefreshCount; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public unsafe struct VALUE
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public int lValue; [System.Runtime.InteropServices.FieldOffset(0)] public float fltValue; [System.Runtime.InteropServices.FieldOffset(0)] public long llValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public PWSTR pwszValue; [System.Runtime.InteropServices.FieldOffset(0)] public PSTR pszValue; [System.Runtime.InteropServices.FieldOffset(0)] public POINT place;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort*[,,,] chars;
+        }
+        public struct BOUNDS { public uint minCount; public uint count; public POINT place; public uint tiltX; }
         public unsafe struct BYTES { public uint size; public byte* data; }
         public unsafe struct METHODS { public uint kind; public BYTES blob; public uint rootCount; public void* roots; }
         public struct TRUTH { public BOOL first; public int second; }
@@ -80,20 +88,82 @@ public sealed class Win32TypeTests
     [InlineData(Own + "COUNTS", "struct Mine { public uint Size; public uint Flags; public uint Items; }", "passed")]
     [InlineData(Own + "COUNTS", "struct Mine { public uint Size; public uint Items; public uint Flags; }", "failed", 4, "dwFlags", "Items", 8)]
     [InlineData(Own + "MARKS", "struct Mine { public uint dwItems; public uint dwFlags; }", "failed", 0, "Flags", "dwItems", 4)]
+    [InlineData(Own + "MARKS", "struct Mine { private uint _dwItems; private uint _dwFlags; }", "failed", 0, "Flags", "_dwItems", 4)]
     [InlineData(Own + "MARKS", "struct Mine { public uint _flags; public uint m_items; }", "passed")]
+    // A shorter name fits as well, unless the code has the exact one somewhere else.
+    [InlineData(Own + "BOUNDS", "struct Mine { public uint MinCount; public uint Count; public Point Place; public uint X; }", "passed")]
+    [InlineData(Own + "BOUNDS", "struct Mine { public uint Count; public uint MinCount; public Point Place; public uint X; }", "failed", 0, "minCount", "Count", 4)]
+    [InlineData(Own + "BOUNDS", "struct Mine { public uint First; public uint Second; public Point Place; public uint Count; }", "incomplete", 16, "tiltX", "Count", 4)]
+    // That holds only for the few letters of a type.
+    [InlineData(Own + "FRAMES", "struct Mine { public uint First; public uint Second; public uint RefreshCount; }", "incomplete", 8, "virtualRefreshCount", "RefreshCount", 4)]
+    [InlineData(Own + "FRAMES", "struct Mine { public uint PresentCount; public uint RefreshCount; public uint VirtualRefreshCount; }", "passed")]
+    [InlineData(Own + "FRAMES", "struct Mine { public uint PresentCount; public uint VirtualRefreshCount; public uint RefreshCount; }", "failed", 4, "refreshCount", "VirtualRefreshCount", 8)]
     // Nobody uses these, so their names do not matter.
     [InlineData(Own + "SPARES", "struct Mine { public uint Reserved2; public uint Value; public uint Reserved1; }", "passed")]
     // Windows begins the buttons at byte 4, so both names have moved by two bytes.
     [InlineData(Own + "MOUSEDATA", "struct Mine { public ushort Flags; public ushort ButtonFlags; public ushort ButtonData; public uint Raw; }", "failed", 2, null, "ButtonFlags", 4)]
     [InlineData(Own + "MOUSEDATA", "struct Mine { public ushort Flags; public ushort ButtonFlags; public ushort ButtonData; public uint Raw; }", "failed", 4, "usButtonFlags", "ButtonData", 6)]
     [InlineData(Own + "MOUSEDATA", "[StructLayout(LayoutKind.Explicit)] struct Mine { [FieldOffset(0)] public ushort Flags; [FieldOffset(4)] public ushort ButtonFlags; [FieldOffset(6)] public ushort ButtonData; [FieldOffset(8)] public uint Raw; }", "passed")]
+    // The metadata makes up names for unions, and the code can use them for others.
+    [InlineData(Own + "MOUSEDATA", "[StructLayout(LayoutKind.Explicit)] struct Mine { [FieldOffset(0)] public ushort Flags; [FieldOffset(4)] public uint Buttons; [FieldOffset(8)] public Whole Anonymous; } public struct Whole { public uint Raw; }", "passed")]
     // A struct that stands for several pairs of fields has the same names again and again.
     [InlineData(Own + "METHODS", "struct Mine { public uint Kind; public Bytes Blob; public Bytes Roots; }", "passed")]
     [InlineData(Structs + "CORNERS", "struct Mine { public Point First; public Point Second; }", "passed")]
     [InlineData(Structs + "CORNERS", "struct Mine { [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2)] public Point[] Corners; }", "passed")]
     [InlineData(Structs + "CORNERS", "struct Mine { public Point First; public int Y; public int X; }", "failed", 8, "x", "Y", 12)]
+    // The same name in two places is still a single one.
+    [InlineData(Structs + "CORNERS", "struct Mine { public Half First; public Half Second; } public struct Half { public int Left; public int X; }", "incomplete", 4, "y", "X", 0)]
     public void The_names_of_fields_show_their_order(string native, string declaration, string result, int? place = null, string? expected = null, string? actual = null, int? other = null) =>
         AssertProperty(Check(declaration, native, platform: "x64"), place is null ? null : FormattableString.Invariant($"layout[{place}].name"), expected, actual, FormattableString.Invariant($"Windows has {actual} at byte {other}."), result);
+
+    // The same behind a pointer, where only the worst difference is reported.
+    [Theory(Timeout = 600000)]
+    [InlineData("public int X; public int Y;", "passed")]
+    [InlineData("public int Left; public int Top;", "passed")]
+    [InlineData("public int Y; public int X;", "failed", "At byte 0, Windows has x, and the code has Y. Windows has Y at byte 4.")]
+    [InlineData("public int Y; public int Depth;", "incomplete", "At byte 0, Windows has x, and the code has Y. Windows has Y at byte 4.")]
+    [InlineData("public int Y; public short X;", "failed", "At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
+    public void The_names_count_behind_a_pointer_as_well(string fields, string result, string? reason = null) =>
+        AssertProperty(Check($"unsafe struct Mine {{ public Mine* Next; public Place* Here; public IntPtr Id; }} public struct Place {{ {fields} }}", Structs + "NODE", platform: "x64"),
+            result == "passed" ? null : "layout[8]", "POINT*", "Place*", reason, result);
+
+    // If the layout is wrong, every name can be somewhere else. And what it shows does not have to be there twice.
+    [Theory(Timeout = 600000)]
+    [InlineData(Structs + "TIGHT", "public uint Second; public byte First;", "failed")]
+    [InlineData(Own + "COLORS", "public float Red; public uint Green; public uint Blue;", "incomplete")]
+    public void A_wrong_layout_says_enough(string native, string fields, string result)
+    {
+        Win32PInvoke.Evidence evidence = Check($"struct Mine {{ {fields} }}", native, platform: "x64");
+        Assert.Equal(["layout"], evidence.Properties.Select(property => property.Name));
+        Assert.Equal(result, evidence.Result);
+    }
+
+    // In a union, another field in the same place can hide a wrong one. Only the name shows it.
+    [Theory(Timeout = 600000)]
+    [InlineData("[FieldOffset(0)] public int Value;", "passed")]
+    [InlineData("[FieldOffset(0)] public int LValue;", "passed")]
+    [InlineData("[FieldOffset(0)] public int lValue; [FieldOffset(0)] public float fltValue; [FieldOffset(0)] public long llValue; [FieldOffset(0)] public Point place;", "passed")]
+    [InlineData("[FieldOffset(0)] public uint lValue;", "passed")]
+    [InlineData("[FieldOffset(0)] public float lValue;", "incomplete", "int", "float", "Windows has lValue here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public long lValue;", "incomplete", "int", "long", "Windows has lValue here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public int fltValue;", "incomplete", "float", "int", "Windows has fltValue here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public long place;", "passed")]
+    [InlineData("[FieldOffset(0)] public long Other;", "passed")]
+    [InlineData("[FieldOffset(0), MarshalAs(UnmanagedType.LPWStr)] public string pwszValue;", "passed")]
+    [InlineData("[FieldOffset(0), MarshalAs(UnmanagedType.LPStr)] public string pszValue;", "passed")]
+    [InlineData("[FieldOffset(0), MarshalAs(UnmanagedType.LPWStr)] public string pszValue;", "incomplete", "PSTR", "PWSTR", "Windows has pszValue here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public IntPtr pszValue;", "passed")]
+    [InlineData("[FieldOffset(0)] public short lValue;", "incomplete", "int", "short", "Windows has lValue here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public double llValue;", "incomplete", "long", "double", "Windows has llValue here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public fixed ushort chars[3];", "passed")]
+    [InlineData("[FieldOffset(0)] public short chars;", "passed")]
+    [InlineData("[FieldOffset(0)] public byte chars;", "incomplete", "ushort[3]", "byte", "Windows has chars here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public fixed ushort chars[4];", "incomplete", "ushort[3]", "ushort[4]", "Windows has chars here with another type. " + Several)]
+    [InlineData("[FieldOffset(0)] public IntPtr lValue;", "incomplete", "int", "pointer-sized", "Windows has lValue here with another type. " + Several)]
+    public void In_a_union_the_field_with_the_same_name_counts(string fields, string result, string? expected = null, string? actual = null, string? reason = null) =>
+        AssertProperty(Check($"[StructLayout(LayoutKind.Explicit)] struct Mine {{ {fields} {(fields.Contains("string") ? "" : "[FieldOffset(0)] private long all;")} }}", Own + "VALUE", platform: "x64"), result == "passed" ? null : "layout[0]", expected, actual, reason, result);
+
+    private const string Several = "The layout does not show that, because there are several fields in this place.";
 
     // .NET converts a struct that it copies, and nobody does so behind a pointer.
     [Theory(Timeout = 600000)]
@@ -136,6 +206,41 @@ public sealed class Win32TypeTests
 
     private const string Converted = "This is so if .NET converts the struct, as with DllImport or Marshal.PtrToStructure. As it is in memory, for example behind a pointer, it differs. ";
     private const string AsItIs = "This is so for the struct as it is in memory, for example behind a pointer. If .NET converts it, as with DllImport or Marshal.PtrToStructure, it differs. ";
+
+    // Windows has some structs once for each processor. The types inside of them do not say so themselves.
+    [Theory(Timeout = 600000)]
+    [InlineData("CONTEXT", "struct Mine { public uint Flags; public Inner Part; } public struct Inner { public uint Size; }", "x86", "passed")]
+    [InlineData("CONTEXT", "struct Mine { public uint Flags; public Inner Part; } public struct Inner { public uint Size; }", "x64", "failed", "The struct has 8 bytes in the code, and 16 in Windows.")]
+    [InlineData("CONTEXT", "struct Mine { public uint Flags; public Inner Part; } public struct Inner { public uint Size; }", null, "failed",
+        "The struct has 8 bytes in the code, and 16 in Windows. This is so for pointers of eight bytes. If the code is not for them, select a platform with --platform.")]
+    [InlineData("CONTEXT+PART", "struct Mine { public uint Size; }", "x86", "passed")]
+    [InlineData("CONTEXT+PART", "struct Mine { public uint Size; }", "x64", "failed", "The struct has 4 bytes in the code, and 8 in Windows.")]
+    [InlineData("CONTEXT+PART", "struct Mine { public ulong Size; }", "x64", "passed")]
+    [InlineData("CONTEXT+PART", "struct Mine { public uint Size; }", null, "failed",
+        "The struct has 4 bytes in the code, and 8 in Windows. This is so for pointers of eight bytes. If the code is not for them, select a platform with --platform.")]
+    public void A_type_can_be_for_one_processor(string native, string declaration, string? platform, string result, string? reason = null) =>
+        AssertProperty(Check(declaration, Own + native, platform: platform, metadata: Contexts.Value), result == "passed" ? null : "layout", null, null, reason, result);
+
+    [Fact(Timeout = 600000)]
+    public void A_type_for_other_processors_has_no_result()
+    {
+        Win32PInvoke.Evidence evidence = Check("struct Mine { public uint Size; }", Own + "CONTEXT+PART", platform: "ARM64", metadata: Contexts.Value);
+        Assert.Equal(("incomplete", "The metadata does not define CONTEXT+PART for ARM64."), (evidence.Result, evidence.Problem));
+    }
+
+    // C# cannot declare a name twice, so the second one gets it afterwards.
+    private static readonly Lazy<byte[]> Contexts = new(() =>
+    {
+        byte[] image = [.. Win32ComInterfaceTests.MetadataWith("""
+            IWidget : IUnknown { }
+            [SupportedArchitecture(Architecture.X86)] public struct CONTEXT { public uint flags; public PART part; public struct PART { public uint size; } }
+            [SupportedArchitecture(Architecture.X64)] public struct CONTEXU { public uint flags; public PART part; public struct PART { public ulong size; }
+            """)];
+        int place = image.AsSpan().IndexOf("CONTEXU\0"u8);
+        Assert.True(place > 0);
+        "CONTEXT"u8.CopyTo(image.AsSpan(place));
+        return image;
+    });
 
     // The metadata often has only the interface for ANSI text, as with structs.
     [Theory(Timeout = 600000)]
@@ -506,7 +611,7 @@ public sealed class Win32TypeTests
             "Probe.Position win32-struct Windows.Win32.Foundation.POINT {\"metadataType\":\"Windows.Win32.Foundation.POINT\"}"],
             JsonNode.Parse(project.Read("windows.json"))!["entries"]!.AsArray().Select(entry => $"{entry!["subject"]} {entry["scope"]} {entry["locator"]} {entry["win32"]!.ToJsonString()}").Order(StringComparer.Ordinal));
         Assert.Contains("Results of the new entries: 2 passed, 1 failed, 0 incomplete, 0 ambiguous", draft.Output);
-        Assert.Matches(@"No entry, because Windows has the name for different values\.[^\n]*\n  Constants\.cs\([0-9]+\): Probe\.Entry\r?\n    Windows\.Win32\.Com\.ENTRY, Windows\.Win32\.Com\.ENTRYW\r?\n", draft.Output);
+        Assert.Matches(@"No entry, because Windows has the name for different things\.[^\n]*\n  Constants\.cs\([0-9]+\): Probe\.Entry\r?\n    Windows\.Win32\.Com\.ENTRY, Windows\.Win32\.Com\.ENTRYW\r?\n", draft.Output);
         Assert.Matches(@"No entry, because Windows does not have the name:\r?\n  Constants\.cs\([0-9]+\): Probe\.Nowhere\r?\n", draft.Output);
         Assert.DoesNotContain("Probe.Inner", draft.Output);
     }

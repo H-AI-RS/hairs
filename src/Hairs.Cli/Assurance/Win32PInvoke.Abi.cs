@@ -129,7 +129,7 @@ internal sealed partial class Win32PInvoke
         /// <param name="name">The name without its namespace.</param>
         internal Abi Merge(string name, IEnumerable<TypeDefinition> types)
         {
-            (int Processors, Abi Type)[] found = [.. types.Select(type => (ProcessorsOf(image.Reader, type.GetCustomAttributes()), Read(type)))
+            (int Processors, Abi Type)[] found = [.. types.Select(type => (ProcessorsOf(image.Reader, type), Read(type)))
                 .Where(type => (type.Item1 & processors) != 0)];
             return found switch
             {
@@ -195,7 +195,7 @@ internal sealed partial class Win32PInvoke
             return new AbiStruct(name, size => Layout(image, type, size, processors, depth))
             {
                 SizeField = SizeFieldOf(reader, type), Origin = type,
-                Wide = !name.EndsWith('A') ? null : () => image.TypesNamed(FullName(reader, type)[..^1] + "W").Where(wide => (ProcessorsOf(reader, wide.GetCustomAttributes()) & processors) != 0).ToArray() is [var only]
+                Wide = !name.EndsWith('A') ? null : () => image.TypesNamed(FullName(reader, type)[..^1] + "W").Where(wide => (ProcessorsOf(reader, wide) & processors) != 0).ToArray() is [var only]
                     ? Read(only) as AbiStruct : null,
             };
         }

@@ -606,10 +606,13 @@ internal sealed partial class Win32PInvoke
         internal IReadOnlyList<(long Offset, long Size)> Stated { get; init; } = [];
 
         /// <summary>What the pointers and the handles in it are for, and the characters, because their places do not show that.</summary>
-        internal IReadOnlyList<(long Offset, Abi Type)> Types { get; init; } = [];
+        internal IReadOnlyList<(long Offset, Abi Type, string Name)> Types { get; init; } = [];
 
-        /// <summary>The names of the fields, also of those inside of others. Two of the same size differ in nothing else.</summary>
-        internal IReadOnlyList<(long Offset, long Size, string Name)> Names { get; init; } = [];
+        /// <summary>
+        /// The names of the fields, also of those inside of others. Two of the same size differ in nothing else. The code says what
+        /// a field is that holds one value, or several of one kind.
+        /// </summary>
+        internal IReadOnlyList<(long Offset, long Size, string Name, string? Code)> Names { get; init; } = [];
 
         /// <summary>Where a list of any length begins, and what each of its elements takes up. It can only be at the end.</summary>
         internal (long Offset, LayoutStorage Element)? List { get; init; }
@@ -661,8 +664,8 @@ internal sealed partial class Win32PInvoke
         var descriptions = new List<string>();
         var storages = new List<LayoutField>();
         var stated = new List<(long Offset, long Size)>();
-        var types = new List<(long Offset, Abi Type)>();
-        var names = new List<(long Offset, long Size, string Name)>();
+        var types = new List<(long Offset, Abi Type, string Name)>();
+        var names = new List<(long Offset, long Size, string Name, string? Code)>();
         (long Offset, LayoutStorage Element)? list = null;
         long extent = 0;
         int alignment = 1;
@@ -677,9 +680,9 @@ internal sealed partial class Win32PInvoke
             extent = Math.Max(extent, offset + storage.Size);
             storages.AddRange(storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset }));
             stated.AddRange(storage.Stated.Select(inner => (offset + inner.Offset, inner.Size)));
-            types.AddRange(storage.Types.Select(inner => (offset + inner.Offset, inner.Type)));
-            names.Add((offset, storage.Size, name));
-            names.AddRange(storage.Names.Select(inner => (offset + inner.Offset, inner.Size, inner.Name)));
+            types.AddRange(storage.Types.Select(inner => (offset + inner.Offset, inner.Type, inner.Name.Length == 0 ? name : inner.Name)));
+            names.Add((offset, storage.Size, name, storage.Description.Contains('(') ? null : storage.Description));
+            names.AddRange(storage.Names.Select(inner => inner with { Offset = offset + inner.Offset }));
             list = storage.List is var (start, element) ? (offset + start, element) : null;
             descriptions.Add(isExplicit || pointerSize != 0
                 ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);

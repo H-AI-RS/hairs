@@ -14,13 +14,13 @@ namespace Hairs.Cli.Assurance;
 /// <summary>
 /// Finds the place in the metadata that a C# declaration is named after. Its value plays no part, so a wrong one
 /// contradicts the place later, instead of leading to another constant that happens to have it. If the name can stand
-/// for constants with different values, a person has to choose.
+/// for different things, a person has to choose.
 /// </summary>
 internal sealed partial class Win32PInvoke
 {
     /// <summary>Where the metadata has the name of a declaration.</summary>
     /// <param name="Reference">The place, as an entry names it. Null if there is none, or if a person has to choose.</param>
-    /// <param name="Choices">The places with different values between which a person has to choose, the closest names first.</param>
+    /// <param name="Choices">The places between which a person has to choose, the closest names first.</param>
     /// <param name="Unfit">Why no entry can use a place that has the name.</param>
     internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices, string? Unfit = null);
 

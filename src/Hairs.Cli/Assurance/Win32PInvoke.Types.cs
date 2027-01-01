@@ -171,7 +171,7 @@ internal sealed partial class Win32PInvoke
             return CompareCalls(FormattableString.Invariant($"slot[{slot}].{reader.GetString(method.Name)}"), method, hasObject: true);
         }
 
-        TypeDefinition[] types = [.. image.TypesNamed(reference.MetadataType!).Where(type => (ProcessorsOf(reader, type.GetCustomAttributes()) & platform.Processors) != 0)];
+        TypeDefinition[] types = [.. image.TypesNamed(reference.MetadataType!).Where(type => (ProcessorsOf(reader, type) & platform.Processors) != 0)];
         string name = SimpleName(reference.MetadataType!);
         if (types.Length > 1)
             return $"{name} is not the same on every processor. Select one with --platform.";
