@@ -202,12 +202,13 @@ internal sealed partial class Win32PInvoke
 
     private static string FromOutside(string member) => $"The value of {member} uses something outside the enum.";
 
-    private static string? WithoutCounterpart(IReadOnlyCollection<string> unknown)
+    private static string? WithoutCounterpart(IReadOnlyCollection<string> unknown) =>
+        unknown.Count == 0 ? null : $"HAIRS found no clear counterpart for {Listed(unknown)}. Name {(unknown.Count == 1 ? "it" : "them")} in members.";
+
+    private static string Listed(IReadOnlyCollection<string> names)
     {
         const int limit = 5;
-        return unknown.Count == 0 ? null
-            : $"HAIRS found no clear counterpart for {string.Join(", ", unknown.Take(limit))}{(unknown.Count > limit ? FormattableString.Invariant($" and {unknown.Count - limit} more") : "")}. " +
-                $"Name {(unknown.Count == 1 ? "it" : "them")} in members.";
+        return string.Join(", ", names.Take(limit)) + (names.Count > limit ? FormattableString.Invariant($" and {names.Count - limit} more") : "");
     }
 
     // Where an entry finds a member: in the type that it names, in another one if the name says which, or beside the enum in the

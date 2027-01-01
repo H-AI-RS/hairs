@@ -251,7 +251,7 @@ internal sealed partial class Win32PInvoke
         int[] slots = SlotsNamed(image, found, member);
         if (slots is [var only])
             return (only, found.Table[only]);
-        problem = slots.Length == 0 ? WithoutMethod(found, member) : SeveralMethods(found, member, slots);
+        problem = slots.Length == 0 ? WithoutMethod(found, member) : SeveralMethods(image, found, member, slots);
         return null;
     }
 

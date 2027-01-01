@@ -34,15 +34,15 @@ internal sealed partial class Win32PInvoke
         internal string Name => Member is null ? Type : Type + "." + Member;
     }
 
-    /// <param name="comment">What is written above the declaration, and behind it. For a slot, it often names the method.</param>
-    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value, string comment)
+    /// <param name="comment">The comments of the declaration. For the slot of a method, they often name it.</param>
+    /// <param name="heading">The comment above the group that the declaration belongs to.</param>
+    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value, string comment = "", string heading = "")
     {
         MetadataImage image = Open(metadata);
-        // Windows has constants called CLEAR as well, but the one in RenderTargetVtbl is a slot.
-        if (FindSlot(image, metadata, value, comment, isSure: true) is { } slot)
-            return slot;
-        NamedPlace place = value.Holds == "enum" ? FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).ToArray()) : FindConstant(image, metadata, value);
-        return place == Nowhere ? FindSlot(image, metadata, value, comment, isSure: false) ?? Nowhere : place;
+        // E_FAIL is a constant of Windows, also next to slots. But Clear can be both, and is a slot in RenderTargetVtbl.
+        bool isCopied = value.Names.Any(name => HasSeveralWords(name) && image.ConstantsByName[Plain(name)].Any(found => image.Reader.StringComparer.Equals(found.Field.Name, name)));
+        return (isCopied ? null : FindSlot(image, metadata, value, comment, heading)) ??
+            (value.Holds == "enum" ? FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).Distinct().ToArray()) : FindConstant(image, metadata, value));
     }
 
     private NamedPlace FindConstant(MetadataImage image, Snapshot metadata, NamedValue value)

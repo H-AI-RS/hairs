@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection.Metadata;
 using System.Text.RegularExpressions;
 
 namespace Hairs.Cli.Assurance;
@@ -40,43 +41,53 @@ internal sealed partial class Win32PInvoke
         string? doubt = AddMissing(members, reference, properties);
         ILookup<string, string> methods = MethodsOf(image, table);
         string shared = SharedWords([.. members.Select(member => member.Name)]);
+        bool hasMethods = members.Any(member => MethodsMeant(member.Name, shared, methods).Length != 0 || reference.Members?.ContainsKey(member.Name) == true);
         var unknown = new List<string>();
         foreach (var (name, value) in members)
         {
-            string? shown = value is null ? null : Shown(value), named = reference.Members?.GetValueOrDefault(name), called = MethodOf(name, shared, methods);
-            if ((named ?? called) is not { } target)
+            string? shown = value is null ? null : Shown(value), named = reference.Members?.GetValueOrDefault(name);
+            string[] meant = MethodsMeant(name, shared, methods);
+            if ((named ?? meant.FirstOrDefault()) is not { } target)
             {
-                unknown.Add(name);
-                properties.Add(new Property("member." + name, "incomplete", null, shown));
+                // Next to methods, some members are none, such as None = -1, or the number of methods at the end.
+                bool isNoSlot = hasMethods && value is not null && (Whole(value) < 0 || Whole(value) == table.Table.Count && HasCount.IsMatch(name));
+                if (!isNoSlot)
+                    unknown.Add(name);
+                properties.Add(new Property("member." + name, isNoSlot ? "passed" : "incomplete", isNoSlot ? "no slot" : null, shown));
                 continue;
             }
 
             int[] slots = SlotsNamed(image, table, target);
             string method = slots.Length == 0 ? target : image.Reader.GetString(table.Table[slots[0]].Name);
             Comparison comparison = slots.Length == 0 ? Undecided(WithoutMethod(table, target)) : value is null ? Undecided(FromOutside(name)) : CompareNumber(image, table, target, slots, value);
-            if (comparison.Result == "passed" && called != method && !IsOverload(name, method, methods))
+            if (comparison.Result == "passed" && !meant.Contains(method) && !IsOverload(name, method, methods))
                 comparison = Undecided(OtherName(name, method));
+            // The number can also be that of put_Name for Name.
+            if (comparison.Result == "failed" && named is null && meant.Skip(1).FirstOrDefault(other => CompareNumber(image, table, other, SlotsNamed(image, table, other), value).Result != "failed") is { } also)
+                comparison = Undecided($"{name} can be {target} or {also}. Name the one that is meant in members.");
             if (comparison.Result == "incomplete")
                 doubt ??= comparison.Reason;
             properties.Add(new Property("member." + name, comparison.Result, slots.Length == 0 ? null : $"{Numbers(slots)} ({method})", shown, comparison.Result == "failed" ? comparison.Reason : null));
         }
 
-        return doubt ?? WithoutCounterpart(unknown);
+        return doubt ?? (unknown.Count == 0 ? null : $"{table.Name} has no method for {Listed(unknown)}. If {(unknown.Count == 1 ? "it means one, name it" : "they mean one, name them")} in members.");
     }
 
     // With a wrong number, the code calls another method, or it reads behind the table. If several methods have the name, a person
-    // has to say which one is meant.
+    // has to say which one is meant. Some code counts the bytes of the pointers before it instead.
     private static Comparison CompareNumber(MetadataImage image, NativeInterface type, string member, int[] slots, object? value)
     {
         if (value is null || !NamedValue.IsInteger(value))
             return Undecided("The slot of a method is a whole number.");
         decimal number = Whole(value);
-        if (number < 0 || number >= type.Table.Count)
-            return new("failed", FormattableString.Invariant($"{type.Name} has only the slots 0 to {type.Table.Count - 1}."));
-        int slot = (int)number;
         int[] all = SlotsNamed(image, type, member, everywhere: true);
-        return !all.Contains(slot) ? new("failed", FormattableString.Invariant($"Slot {slot} of {type.Name} is {image.Reader.GetString(type.Table[slot].Name)}."))
-            : slots is [var only] && only == slot ? Same : Undecided(SeveralMethods(type, member, all));
+        if (slots is [var only] && number == only)
+            return Same;
+        if (all.Any(slot => number == slot))
+            return Undecided(SeveralMethods(image, type, member, all));
+        return PointerSizes(0).FirstOrDefault(size => all.Any(slot => number == slot * size)) is > 0 and var bytes ? Undecided(FormattableString.Invariant($"This is not the slot, but its place in bytes, if a pointer has {bytes} bytes."))
+            : new("failed", number < 0 || number >= type.Table.Count ? FormattableString.Invariant($"{type.Name} has only the slots 0 to {type.Table.Count - 1}.")
+                : FormattableString.Invariant($"Slot {number} of {type.Name} is {image.Reader.GetString(type.Table[(int)number].Name)}."));
     }
 
     // The slots that a name stands for. An interface can have a method of its own with the name of one in its base.
@@ -95,56 +106,81 @@ internal sealed partial class Win32PInvoke
 
     private static string WithoutMethod(NativeInterface type, string member) => $"{type.Name} has no method {member}.";
 
-    private static string SeveralMethods(NativeInterface type, string member, int[] slots) => $"{type.Name} has several methods with the name {member}. " +
-        $"Name one of them by its slot: {string.Join(" or ", slots.Select(slot => FormattableString.Invariant($"slot[{slot}]")))}.";
+    private static string SeveralMethods(MetadataImage image, NativeInterface type, string member, int[] slots) => $"{type.Name} has several methods with the name {member}. " +
+        $"Name one of them by its slot: {string.Join(" or ", slots.Select(slot => FormattableString.Invariant($"slot[{slot}] with ({ParametersOf(image, type.Table[slot])})")))}.";
+
+    private static string ParametersOf(MetadataImage image, MethodDefinition method) =>
+        string.Join(", ", method.DecodeSignature(new NativeTypes(image, EveryProcessor), null).ParameterTypes.Select(type => type.Name));
 
     // The names of the methods in a table, without underscores and case. An overload has its name twice.
-    private static ILookup<string, string> MethodsOf(MetadataImage image, NativeInterface type) =>
-        type.Table.Select(method => image.Reader.GetString(method.Name)).ToLookup(Plain, StringComparer.Ordinal);
-
-    // The method with a name in C#, or null. Two methods can differ only in an underscore, and one at the start is never left out.
-    private static string? MethodCalled(string name, ILookup<string, string> methods)
+    private ILookup<string, string> MethodsOf(MetadataImage image, NativeInterface type)
     {
-        foreach (var (spelling, isOverload) in Spellings(name))
-        {
-            string[] same = [.. methods[Plain(spelling)].Where(method => method.StartsWith('_') || !spelling.StartsWith('_'))];
-            if (same.Length > (isOverload ? 1 : 0) && (same.Contains(spelling) || same.Distinct().Count() == 1))
-                return same.Contains(spelling) ? spelling : same[0];
-        }
-
-        return null;
+        if (!methodsOf.TryGetValue(type, out ILookup<string, string>? methods))
+            methodsOf.Add(type, methods = type.Table.Select(method => image.Reader.GetString(method.Name)).ToLookup(Plain, StringComparer.Ordinal));
+        return methods;
     }
 
-    // The members of an enum can begin with the same words, such as the name of the interface.
-    private static string? MethodOf(string member, string shared, ILookup<string, string> methods) =>
-        MethodCalled(member, methods) ?? (shared.Length == 0 ? null : MethodCalled(member[shared.Length..], methods));
+    private readonly Dictionary<NativeInterface, ILookup<string, string>> methodsOf = new(ReferenceEqualityComparer.Instance);
+
+    // The methods with a name in C#, the most likely one first. Two can differ only in an underscore, and one at the start is never
+    // left out.
+    private static IEnumerable<string> MethodsCalled(string name, ILookup<string, string> methods)
+    {
+        foreach (var (spelling, start, isOverload) in Spellings(name))
+        {
+            string[] same = [.. methods[Plain(spelling)].Where(method => start is null ? method.StartsWith('_') || !spelling.StartsWith('_') : method.StartsWith(start, StringComparison.Ordinal))];
+            if (same.Length > (isOverload ? 1 : 0) && (same.Contains(spelling) || same.Distinct().Count() == 1))
+                yield return same.Contains(spelling) ? spelling : same[0];
+        }
+    }
 
     // The name as it is, GetObject for GetObjectW, because the headers add that letter, and CreateBitmap for CreateBitmap1, if
-    // there are two of them.
-    private static IEnumerable<(string Name, bool IsOverload)> Spellings(string method)
+    // there are two of them. In C#, a property has SetName and Name or GetName for put_Name and get_Name.
+    private static IEnumerable<(string Name, string? Start, bool IsOverload)> Spellings(string method)
     {
-        yield return (method, false);
+        yield return (method, null, false);
         if (method.Length > 1 && method.EndsWith('W'))
-            yield return (method[..^1], false);
+            yield return (method[..^1], null, false);
         if (method.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') is { Length: > 0 } rest && rest != method)
-            yield return (rest, true);
+            yield return (rest, null, true);
+        string[] setters = ["put_", "putref_"];
+        foreach (string setter in method.StartsWith("Set", StringComparison.OrdinalIgnoreCase) && Plain(method).Length > 3 ? setters : [])
+            yield return (setter + method[3..], setter, false);
+        foreach (string accessor in setters.Prepend("get_"))
+            yield return (accessor + method, accessor, false);
     }
 
-    // The name in a C# name that any method of Windows has, and what is before it. VtblNotifyRelease is not Release, although that
-    // is a method as well.
-    private static (string Before, string Method)? MethodIn(MetadataImage image, string name) => PartsOf(name)
-        .Where(part => Spellings(part.Method).Any(spelling => image.MethodsByName[Plain(spelling.Name)].Any())).Select(part => ((string, string)?)part).FirstOrDefault();
+    // The interfaces that declare a method with this name.
+    private static IEnumerable<string> OwnersOf(MetadataImage image, string name) => Spellings(name)
+        .Select(spelling => image.MethodsByName[Plain(spelling.Name)].Where(owner => spelling.Start is null || owner.Method.StartsWith(spelling.Start, StringComparison.Ordinal)).Select(owner => owner.Type).Distinct())
+        .FirstOrDefault(owners => owners.Any()) ?? [];
 
-    private static bool CanMean(MetadataImage image, string name, NativeInterface type, string method) => MethodsOf(image, type) is var methods &&
-        (IsOverload(name, method, methods) || MethodIn(image, name) is var (_, called) && MethodCalled(called, methods) == method);
+    // The names in a C# name that methods of Windows have, the longest one first, and what is before them. VtblNotifyRelease is not
+    // Release, although that is a method as well. But VtblStartOffset can be the offset of Start.
+    private static (string Before, string[] Names)? MethodIn(MetadataImage image, string name) => PartsOf(name)
+        .Select(part => (part.Before, Names: part.Names.Where(method => OwnersOf(image, method).Any()).ToArray())).Where(part => part.Names.Length != 0)
+        .Select(part => ((string, string[])?)part).FirstOrDefault();
+
+    // The methods of an interface that a constant can mean, the most likely one first. In Vtbl_Invoke, the underscore can also belong
+    // to the method.
+    private string[] MethodsMeant(MetadataImage image, string name, NativeInterface type) => MethodIn(image, name) is not var (before, names) ? [] : names
+        .Select(method => new[] { method, "_" + method }.Take(before.EndsWith('_') ? 2 : 1).SelectMany(spelling => MethodsCalled(spelling, MethodsOf(image, type))).Distinct().ToArray())
+        .FirstOrDefault(methods => methods.Length != 0) ?? [];
+
+    // The same for a member of an enum. All of them can begin with the same words, such as the name of the interface.
+    private static string[] MethodsMeant(string member, string shared, ILookup<string, string> methods) => new[] { member, member[shared.Length..] }
+        .Select(name => MethodsCalled(name, methods).Distinct().ToArray()).FirstOrDefault(meant => meant.Length != 0) ?? [];
+
+    private bool CanMean(MetadataImage image, string name, NativeInterface type, string method) =>
+        IsOverload(name, method, MethodsOf(image, type)) || MethodsMeant(image, name, type).Contains(method);
 
     // The second of two methods called Set can be SetFloat in C#.
-    private static bool IsOverload(string name, string method, ILookup<string, string> methods) =>
-        methods[Plain(method)].Count(other => other == method) > 1 && PartsOf(name).Any(part => Plain(part.Method).StartsWith(Plain(method), StringComparison.Ordinal));
+    private static bool IsOverload(string name, string method, ILookup<string, string> methods) => methods[Plain(method)].Count(other => other == method) > 1 &&
+        PartsOf(name).SelectMany(part => part.Names).Any(part => Plain(part).StartsWith(Plain(method), StringComparison.Ordinal));
 
     // Where a C# name can have the name of a method, and what is before it: at the end, as in VtblPresent, or before words as in
     // PresentIndex. The longest one comes first, but an underscore shows best where it begins, as in IThingNotify_Release.
-    private static IEnumerable<(string Before, string Method)> PartsOf(string name)
+    private static IEnumerable<(string Before, string[] Names)> PartsOf(string name)
     {
         var ends = new List<int> { name.Length };
         while (WordAtEnd.Match(name[..ends[^1]]) is { Success: true, Index: > 0 and var end })
@@ -152,120 +188,16 @@ internal sealed partial class Win32PInvoke
         // Vtblget_Name has no capital letter where the method begins.
         int first = TableAtStart.Match(name).Length;
         return Enumerable.Range(0, name.Length).Where(start => start == first || IsWordStart(name, start)).OrderBy(start => start == 0 || start == first || name[start - 1] == '_' ? 0 : 1)
-            .SelectMany(start => ends.Where(end => end > start).Select(end => (name[..start], name[start..end])));
+            .Select(start => (name[..start], ends.Where(end => end > start).Select(end => name[start..end]).ToArray()));
     }
 
-    // Words for such a number. Those for the table mean nothing else, and some say nothing at all.
+    // Words for such a number. Those for the table mean nothing else, and the last ones say nothing by themselves.
     private const string TableWord = "(?:(?<![A-Za-z])v|V)(?i:table|tbl|ftable|ftbl)",
         SlotWord = "(?:" + TableWord + "|(?:(?<![A-Za-z])s|S)(?i:lot)|(?:(?<![A-Za-z])o|O)(?i:rdinal)|(?:(?<![A-Za-z])i|I)(?i:ndex|ndice|ndexe))(?i:s)?(?![a-z])",
-        AnyWord = "(?:" + SlotWord + "|(?:(?<![A-Za-z])[mf]|[MF])(?i:ethod|unction)(?i:s)?(?![a-z]))";
+        AnyWord = "(?:" + SlotWord + "|(?:(?<![A-Za-z])[mfo]|[MFO])(?i:ethod|unction|ffset)(?i:s)?(?![a-z]))";
 
     private static readonly Regex HasTable = new(TableWord, RegexOptions.CultureInvariant), HasSlot = new(SlotWord, RegexOptions.CultureInvariant),
-        TableAtStart = new($"^_*{TableWord}_*", RegexOptions.CultureInvariant), WordAtEnd = new($"_*{AnyWord}_*$", RegexOptions.CultureInvariant),
-        SlotsAround = new($"^(?:_*(?:{TableWord}|{SlotWord})_*)+|(?:_*{SlotWord}_*)+$", RegexOptions.CultureInvariant),
-        WordsAround = new($"^(?:_*(?:{TableWord}|{AnyWord})_*)+|(?:_*{AnyWord}_*)+$", RegexOptions.CultureInvariant),
-        SlotInText = new(@"\b(?:v-?tables?|vtbls?|virtual (?:function |method )?tables?|slots?|ordinals?|index|indexes|indices)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    // ID2D1RenderTarget::SetTransform, IDXGISwapChain->Present or Windows.Win32.Graphics.Dxgi.IDXGISwapChain.Present.
-    private static readonly Regex MemberInText = new("([A-Za-z_][A-Za-z0-9_]*)(?:::|\\.|->)(?=([A-Za-z_][A-Za-z0-9_]*))", RegexOptions.CultureInvariant);
-
-    // Whether it can only be about the table of an interface, as VtblPresent and the members of DXGISwapChainVTbl.
-    private static bool IsForTable(NamedValue value) => value.Names.Append(value.Enclosing ?? "").Any(name => HasTable.IsMatch(name));
-
-    /// <summary>
-    /// Finds the method whose slot a constant is, or the interface for an enum of slots. The names or a comment have to say that
-    /// they are slots. Null if nothing is found.
-    /// </summary>
-    /// <param name="comment">What is written above the declaration, and behind it.</param>
-    /// <param name="isSure">Whether only what can mean nothing else counts: a word such as Vtbl, the name of an interface, or the
-    /// method in the comment.</param>
-    private NamedPlace? FindSlot(MetadataImage image, Snapshot metadata, NamedValue value, string comment, bool isSure)
-    {
-        // An enum called IDXGISwapChain can only be for its methods.
-        bool isForTable = IsForTable(value) || TypesCalled(image, value.Holds == "enum" ? value.Name : value.Enclosing ?? "", null).Any();
-        if (!isForTable && !value.Names.Append(value.Enclosing ?? "").Any(name => HasSlot.IsMatch(name)) && !SlotInText.IsMatch(comment))
-            return null;
-        if (value.Holds == "enum")
-            return isSure && !isForTable || value.Members is not { } members ? null : FindTable(image, metadata, value, [.. members.Select(member => member.Name)], comment, isForTable);
-        return value.Holds is not ("int" or "uint" or "short" or "ushort" or "byte" or "sbyte" or "long" or "ulong" or "nint" or "nuint" or "IntPtr" or "UIntPtr") ? null
-            : value.Names.Select(name => FindMethod(image, metadata, value, name, comment, isSure && !isForTable)).FirstOrDefault(place => place is not null);
-    }
-
-    private NamedPlace? FindMethod(MetadataImage image, Snapshot metadata, NamedValue value, string name, string comment, bool onlyComment)
-    {
-        // The comment of a constant often names its method. The metadata may have another name for it.
-        var stated = MemberInText.Matches(comment).SelectMany(pair => TypesCalled(image, pair.Groups[1].Value, null).Where(type => InterfaceNamed(image, type) is not null).Select(type => (Type: type, Method: MethodFrom(type, pair.Groups[2].Value)))).ToArray();
-        (string Type, string Method)[] found = [.. stated.Where(place => place.Method is not null && CanMean(image, name, InterfaceNamed(image, place.Type)!, place.Method)).Select(place => (place.Type, place.Method!))];
-        string? doubt = null;
-        if (found.Length == 0 && !onlyComment && !stated.Any(place => place.Method is null) && MethodIn(image, name) is var (before, method))
-        {
-            // The comment, the name or the class around it can also name only the interface, as in VtblBitmap1Map.
-            string around = value.Enclosing ?? "";
-            found = new[]
-            {
-                WordsOf(comment).SelectMany(word => TypesCalled(image, word, null)), InterfacesLike(image, before),
-                HasSlot.IsMatch(around) ? InterfacesLike(image, around) : TypesCalled(image, around, null),
-            }.Select(types => From(types, method)).FirstOrDefault(places => places.Length != 0) ?? [];
-            // If there is only the method, whoever declares that one can be meant. But every interface has those of IUnknown.
-            if (found.Length == 0 && IsForTable(value))
-            {
-                found = From(Spellings(method).SelectMany(spelling => image.MethodsByName[Plain(spelling.Name)]).Select(owner => owner.Type), method);
-                if (Plain(WordsAround.Replace(before, "")).Length != 0)
-                    doubt = "has only a part of the name";
-                else if (found.FirstOrDefault(place => SimpleName(place.Type) == "IUnknown") is { Type: not null } root)
-                    found = [root];
-                else if (IsWord(method))
-                    doubt = "has the name, but a single word can also mean something else";
-            }
-        }
-
-        // An interface has the slots of its base, so the base is enough.
-        found = [.. found.Distinct().Where(place => !found.Any(other => IsBase(image, other.Type, place.Type) && SlotsIn(other).SequenceEqual(SlotsIn(place))))];
-        return found switch
-        {
-            [] => null,
-            [var (type, member)] when value.Value is null || !NamedValue.IsInteger(value.Value) => new(null, [], $"{type}.{member} is of another kind."),
-            [var (type, member)] => doubt is null ? new(new(metadata, type, null, null, member), []) : new(null, [], $"{type}.{member} {doubt}. Add an entry if it is meant."),
-            _ => new(null, [.. found.Select(place => $"{place.Type}.{place.Method}").Order(StringComparer.Ordinal)]),
-        };
-
-        string? MethodFrom(string type, string method) => InterfaceNamed(image, type) is { } table ? MethodCalled(method, MethodsOf(image, table)) : null;
-        int[] SlotsIn((string Type, string Method) place) => SlotsNamed(image, InterfaceNamed(image, place.Type)!, place.Method);
-        (string Type, string Method)[] From(IEnumerable<string> types, string method) => [.. types.Distinct().Select(type => (Type: type, Method: MethodFrom(type, method))).Where(place => place.Method is not null).Select(place => (place.Type, place.Method!))];
-    }
-
-    // The interface that has most members of an enum as methods.
-    private NamedPlace? FindTable(MetadataImage image, Snapshot metadata, NamedValue value, string[] members, string comment, bool isForTable)
-    {
-        string shared = SharedWords(members);
-        string[] named = [.. WordsOf(comment).SelectMany(word => TypesCalled(image, word, null)), .. InterfacesLike(image, value.Name)];
-        var types = members.Concat(members.Select(member => member[shared.Length..])).SelectMany(Spellings).SelectMany(spelling => image.MethodsByName[Plain(spelling.Name)]).Select(owner => owner.Type).Concat(named).Distinct()
-            .Where(type => InterfaceNamed(image, type) is not null).Select(type => (Type: type, Methods: MethodsOf(image, InterfaceNamed(image, type)!)))
-            .Select(type => (type.Type, Found: members.Count(member => MethodOf(member, shared, type.Methods) is not null))).ToArray();
-        int most = types.Length == 0 ? 0 : types.Max(type => type.Found);
-        // A few names can be the same by accident, above all single words such as Open and Close.
-        if (most < 2 || most * 2 <= members.Length || !isForTable && members.Count(member => !IsWord(member)) < 2)
-            return null;
-        string[] best = [.. types.Where(type => type.Found == most).Select(type => type.Type)];
-        if (best.Intersect(named).Any())
-            best = [.. best.Intersect(named)];
-        return Choose(metadata, [.. best.Where(type => !best.Any(other => IsBase(image, other, type)))]);
-    }
-
-    // The interfaces that a name in C# can stand for: IDXGISwapChain for DXGISwapChainVTbl and SwapChainSlots. A whole name comes
-    // first, so IPipeByte is not AsyncIPipeByte.
-    private static string[] InterfacesLike(MetadataImage image, string name) => NamesIn(name).SelectMany(stated => new[]
-        {
-            image.TypesByName[Plain(stated)], image.TypesByName["I" + Plain(stated)],
-            image.TypesByName.Where(group => group.Key.EndsWith(Plain(stated), StringComparison.Ordinal)).SelectMany(group => group).Where(type => EndsWith(SimpleName(type), stated)),
-        }).Select(types => types.Where(type => IsOfKind(image, type, null)).ToArray()).FirstOrDefault(types => types.Length != 0) ?? [];
-
-    // What is left without the words for a slot, and without those that say nothing.
-    private static IEnumerable<string> NamesIn(string name) => new[] { SlotsAround.Replace(name, ""), WordsAround.Replace(name, "") }.Where(rest => Plain(rest).Length != 0).Distinct();
-
-    // IMFPresentationClock ends with Clock, but not with OnClock.
-    private static bool EndsWith(string native, string name) => native.Replace("_", "", StringComparison.Ordinal) is var letters && Plain(name).Length is var length &&
-        Plain(letters).EndsWith(Plain(name), StringComparison.Ordinal) && !char.IsLower(letters[^length]);
-
-    private bool IsBase(MetadataImage image, string type, string derived) => type != derived && InterfaceNamed(image, derived)!.Bases.Contains(InterfaceNamed(image, type)!);
+        // MethodCount, METHOD_COUNT and NumMethods, but not Resend or Enumerate.
+        HasCount = new("(?:(?<![A-Za-z])|(?=[A-Z]))(?i:count|length|size|total|num|max|end)$|^(?i:total|num|max)(?![a-z])", RegexOptions.CultureInvariant),
+        TableAtStart = new($"^_*{TableWord}_*", RegexOptions.CultureInvariant), WordAtEnd = new($"_*{AnyWord}_*$", RegexOptions.CultureInvariant);
 }

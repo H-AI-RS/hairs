@@ -238,6 +238,18 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             .Where(name => !name.StartsWith(Annotations + ".", StringComparison.Ordinal))
             .ToLookup(name => Plain(SimpleName(name)), StringComparer.Ordinal);
 
+        /// <summary>The interfaces whose names are or end with a name. IDirect3DSwapChain9 also counts for SwapChain, but IMFPresentationClock
+        /// does not count for OnClock.</summary>
+        internal IEnumerable<string> InterfacesEndingWith(string name)
+        {
+            const int few = 3;
+            string wanted = Plain(name);
+            interfaceEndings ??= types.Where(named => named.Any(type => type.Attributes.HasFlag(TypeAttributes.Interface))).Select(named => (Type: named.Key, Name: SimpleName(named.Key).Replace("_", "", StringComparison.Ordinal)))
+                .SelectMany(named => new[] { named, (named.Type, Name: VersionAtEnd.Replace(named.Name, "")) }).Distinct().ToLookup(named => Plain(named.Name[^Math.Min(few, named.Name.Length)..]), StringComparer.Ordinal);
+            return (wanted.Length == 0 ? [] : wanted.Length < few ? interfaceEndings.SelectMany(group => group) : interfaceEndings[wanted[^few..]])
+                .Where(named => named.Name.EndsWith(wanted, StringComparison.OrdinalIgnoreCase) && !char.IsLower(named.Name[^wanted.Length])).Select(named => named.Type).Distinct();
+        }
+
         /// <summary>The full names of all interfaces by their IDs. A few IDs belong to two of them.</summary>
         internal ILookup<Guid, string> InterfacesById => interfaces ??= types.SelectMany(named => named, (named, type) => (Name: named.Key, Type: type))
             .Where(found => found.Type.Attributes.HasFlag(TypeAttributes.Interface))
@@ -265,6 +277,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             Reader.StringComparer.Equals(reference.Namespace, "System") && Reader.StringComparer.Equals(reference.Name, "Guid");
 
         private ILookup<Guid, string>? interfaces;
+        private ILookup<string, (string Type, string Name)>? interfaceEndings;
         private ILookup<string, (string Type, MethodDefinition Function)>? functions;
         private ILookup<string, (string Type, string Method)>? methods;
         private HashSet<string>? libraries;

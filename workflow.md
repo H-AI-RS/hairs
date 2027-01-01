@@ -582,16 +582,20 @@ another method. If the number is a constant, its entry names the interface and t
 
 - **The number** is counted from 0, and the methods of the base come first. For almost every
   interface, these are the three of `IUnknown`. If the number is wrong, the output says which
-  method the code would call. If your code counts from another method, move the entries to
-  `unrelated`.
+  method the code would call. If your code counts from another method or in bytes, move the
+  entries to `unrelated`.
 - **The name** of the constant has to contain that of the method. There can be a word for the
   table or for the interface before it, and a word such as `Slot` or `Index` after it. So
-  `VtblSetTransform`, `IDXGISwapChain_Present` and `PresentIndex` fit.
-- **An enum of slots** names only the interface, and every member needs the name and the
-  number of a method. Name the others in `members`.
+  `VtblSetTransform`, `IDXGISwapChain_Present` and `PresentIndex` fit. For a property,
+  `SetName` fits `put_Name`, and `Name` fits `get_Name` and `put_Name`.
+- **An enum of slots** names only the interface. Each member needs the name and the number of
+  a method, except for `None = -1` and the number of all slots, such as `Count = 18`. If a
+  name can mean several methods, say which one in `members`, for example
+  `"members": { "Name": "put_Name" }`.
 - **Several methods can have one name,** such as `CreateDeviceContext` in `ID2D1Device1` and
-  in its base. If HAIRS cannot tell which one is meant, the result is incomplete. Then name
-  the slot in the entry: `"member": "slot[4]"`.
+  in its base. If HAIRS cannot tell which one is meant, the result is incomplete, and the
+  output shows the parameters of each. Then name the slot in the entry:
+  `"member": "slot[4]"`.
 
 HAIRS does not see a number that stands in the call itself, such as `vtbl[30]`. It also cannot
 tell whether the object really has this interface.
@@ -987,12 +991,22 @@ For a struct or a delegate, the name alone is often not enough. Then HAIRS also 
 - A struct or a delegate that does not say that it is for other code than C# gets an entry
   only if its name is written as in Windows, such as `POINT`.
 
-For a [slot number](#slot-numbers), HAIRS also needs the interface. It reads the comment above
-the constant or behind it, such as `ID2D1RenderTarget::SetTransform`, then the name itself and
-that of the class around it. For an enum, it takes the interface that has most of the members. If
-only the method is clear and several interfaces have it, you choose. A number counts as a slot
-only if its name, the class or the comment has a word such as `Vtbl`, `VTable`, `Slot` or `Index`,
-or if the class or the enum is called like an interface.
+For a [slot number](#slot-numbers), HAIRS also needs the interface:
+
+- A number counts as a slot if its name, the class around it or the comment has a word such
+  as `Vtbl`, `VTable`, `Slot` or `Index`. Without such a word, the name has to look like
+  `IDXGIResource_GetSharedHandle`, or the class or the enum has to be called like an interface,
+  such as `ID3D11Device`.
+- The interface can stand in the name of the constant, in the comment, such as
+  `ID2D1RenderTarget::SetTransform`, or in the name of the class, such as
+  `DXGISwapChainVtbl`. A comment above several constants counts for all of them, up to an
+  empty line. For an enum, HAIRS takes the interface that has most of the members.
+- If the code names an interface, only this one gets an entry, or one that is derived from
+  it, such as `IDXGIFactory2` for `IDXGIFactory`. So there is none for `ID3D12Device`, because
+  the metadata does not have it.
+- A shorter name can mean several interfaces. For `SwapChainVtbl.Present`, for example, you
+  choose between `IDXGISwapChain` and `IDirect3DSwapChain9`. If only one is possible, but it
+  has the method in another slot, the output says so and writes no entry.
 
 The output starts with what needs a decision:
 

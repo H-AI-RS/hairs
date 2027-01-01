@@ -483,7 +483,7 @@ public sealed class Win32TypeTests
     [InlineData("delegate int Mine(int message);", Structs + "POINT", null, null, "POINT is no function in the metadata. For a method or an export, the entry also needs member or entryPoint.")]
     [InlineData("delegate int Mine(IntPtr self);", Own + "IWidget", "Paint", null, "IWidget has no method Paint.")]
     [InlineData("delegate int Mine(IntPtr self);", Own + "IWidget", "slot[10]", null, "IWidget has no method slot[10].")]
-    [InlineData("delegate void Mine(IntPtr self, int a);", Own + "IWidget", "Set", null, "IWidget has several methods with the name Set. Name one of them by its slot: slot[7] or slot[8].")]
+    [InlineData("delegate void Mine(IntPtr self, int a);", Own + "IWidget", "Set", null, "IWidget has several methods with the name Set. Name one of them by its slot: slot[7] with (int) or slot[8] with (float).")]
     [InlineData("delegate void Mine(IntPtr self, int a);", Structs + "POINT", "Set", null, "The metadata does not have the interface Windows.Win32.Foundation.POINT with all of its bases.")]
     [InlineData("delegate void Mine(int a);", Own + "Apis", null, "Close", "The metadata type Windows.Win32.Com.Apis has no function Close.")]
     public void An_entry_has_to_name_something_that_fits(string declaration, string? type, string? member, string? export, string problem)
