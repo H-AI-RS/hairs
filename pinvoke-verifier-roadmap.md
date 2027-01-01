@@ -30,7 +30,7 @@ A policy pins the fingerprint of the verifier, but that value depends on where t
 
 ### 2. Run the pinned validation automatically
 
-The 55 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
+The 61 test cases for the pinned metadata are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` is set, and no workflow sets it.
 
 - [ ] Download the snapshots in CI, check their hashes, and run the skipped cases.
 - [ ] Run `validate-pinned-winmd.ps1` for all three platforms. The script also works on Linux with PowerShell 7.6.

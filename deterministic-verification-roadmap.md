@@ -9,7 +9,7 @@ Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of it
 | Checked today | Compared with | A match counts for a release |
 |---|---|---|
 | Constants | A C# declaration that a person approved | Yes, if rated `None` or `Low` for security and IP |
-| Constants, enums, GUIDs and handles | Pinned Windows metadata | Constants with the same name and type, with the same limit |
+| Constants, enums, GUIDs, handles and the slot numbers of COM methods | Pinned Windows metadata | Constants with the same name and type as in Windows, with the same limit |
 | COM interfaces and their methods | Pinned Windows metadata | No |
 | Imports, with the structs and callbacks that they use | Pinned Windows metadata | No |
 | Other structs and delegates | Pinned Windows metadata | No |
@@ -40,27 +40,26 @@ More checks only help if a bad result stops something. Before this step, it coul
 - [x] **A policy can use several catalogs**, for example Windows metadata and an RFC.
 - [x] **Incomplete results say why**, for example with the first compiler errors. The report also records the .NET version, which the verifier fingerprint does not cover, and file times used in project conditions, which differ between machines.
 
-## Next
-
-| Step | Why it is here |
-|---|---|
-| [2. Read more from the Windows metadata](#2-read-more-from-the-windows-metadata) | Covers the most units, and HAIRS already reads the source |
-| [3. Secure the signature](#3-secure-the-signature) | The release gate relies on it |
-| [4. Catch what a review cannot show](#4-catch-what-a-review-cannot-show) | Mostly small checks that no reviewer can replace |
-| [5. Add other sources](#5-add-other-sources) | Needed for Linux, Android, tables and generated files |
-| [6. Take over rules that components enforce themselves](#6-take-over-rules-that-components-enforce-themselves) | Useful for all components, but already checked in some |
-| [7. Use test results](#7-use-test-results) | Needs a decision first |
-
 ### 2. Read more from the Windows metadata
 
-The pinned metadata also describes constants, COM interfaces, structs and callbacks, so these checks need no additional source.
+The pinned metadata also describes constants, COM interfaces, structs and callbacks, so these checks needed no additional source.
 
 - [x] **Constants, enums and GUIDs.** The new scope `win32-constant` compares them, and handles as well. [How it works](workflow.md#compare-constants-enums-and-guids-with-windows)
 - [x] **Draft the catalog.** `hairs assurance draft-catalog` writes the entries, because nobody wants to write hundreds of them by hand. It finds the places by name only, and a person still has to approve the file. [How it works](workflow.md#draft-the-entries) For the constants of the pilot, it drafts 502 entries. 494 match, and HAIRS cannot judge four. Four contradict Windows: three of the wrong values, and `E_NOTFOUND`, which has another meaning there. The fourth wrong value has another name than in Windows, so a person has to write its entry. For two more names, a person has to choose the right constant.
 - [x] **COM interfaces.** The new scope `win32-com-interface` compares the ID, the base, and each method in its slot, for `GeneratedComInterface` and for `ComImport`. [How it works](workflow.md#compare-com-interfaces-with-windows) `draft-catalog` writes these entries as well. Of the pilot's 41 interfaces with 313 methods, 33 match, and HAIRS cannot judge seven. The last one has the wrong ID, which is one of the four errors above.
 - [x] **Imports as people write them.** HAIRS reads `LibraryImport` and `DllImport` as .NET does, with the structs and callbacks that they use. [How it works](workflow.md#compare-imports-with-windows) `draft-catalog` writes these entries as well, and they no longer need a fact from the documentation. Of the pilot's 191 Windows imports, 147 match, and none contradicts Windows. In 40 others, a person has to decide whether the last error matters, and four need a look. The [P/Invoke roadmap](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) has the details.
 - [x] **Structs and delegates on their own.** The new scopes `win32-struct` and `win32-delegate` compare those that are not part of an import or an interface. A struct can come from a buffer. A delegate can stand for a function that Windows calls, for a method behind a slot, or for a function that the code looks up. [How it works](workflow.md#compare-structs-and-delegates-with-windows) `draft-catalog` writes these entries as well. If a name fits several places, the falsification criterion often decides. HAIRS also compares the names of fields now, here and for imports and interfaces, because two fields of the same size can change places without a trace in the layout. The pilot has 57 structs and 54 delegates for Windows. 108 of them get an entry, and 107 match. Only the names show that the last one is wrong: `RawMouse` has the state of the mouse buttons at bytes 2 and 4, and Windows has it at 4 and 6, so whoever uses it reads other values. The remaining three are parts of a `VARIANT`, whose entries a person has to write.
-- [ ] **Slot numbers.** Some code calls a COM method by its number, without an interface in C#. The pilot has 50 such constants for Direct2D, DirectWrite and DXGI, such as `VtblSetTransform = 30`. All of them match the metadata, but only a script has compared them so far.
+- [x] **Slot numbers.** Some code calls a COM method by its number, without an interface in C#. An entry for a constant or an enum can now name the interface and the method. [How it works](workflow.md#slot-numbers) `draft-catalog` finds the method by the name and by the comment, such as `ID2D1RenderTarget::SetTransform`. All 50 of the pilot's constants get an entry, and all of them match. The slots in the metadata were checked as well: [TerraFX](https://github.com/terrafx/terrafx.interop.windows) derives them from the Windows headers, and for all 3,462 interfaces that both have in full, no slot is different.
+
+## Next
+
+| Step | Why it is here |
+|---|---|
+| [3. Secure the signature](#3-secure-the-signature) | The release gate relies on it |
+| [4. Catch what a review cannot show](#4-catch-what-a-review-cannot-show) | Mostly small checks that no reviewer can replace |
+| [5. Add other sources](#5-add-other-sources) | Needed for Linux, Android, tables and generated files |
+| [6. Take over rules that components enforce themselves](#6-take-over-rules-that-components-enforce-themselves) | Useful for all components, but already checked in some |
+| [7. Use test results](#7-use-test-results) | Needs a decision first |
 
 ### 3. Secure the signature
 
@@ -83,6 +82,7 @@ The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD`. 
 
 - [ ] **Generated files.** `exclude` takes a file out of the review without any proof that it is generated. HAIRS only notices when its content changes. Broiler.Unicode excludes a table file of 29,000 lines, because a test of its own generates it again and compares every byte. Make this a HAIRS check: pin the inputs, the generator and the result.
 - [ ] **Tables from standards.** Broiler.Media asks reviewers to confirm the JPEG and MP3 tables, one of them with more than 2,000 numbers. Compare them with a file that was checked once.
+- [ ] **Direct3D 12.** The Windows metadata does not contain it. Microsoft describes it in [a package of its own](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12), whose file refers to types in the Windows one. HAIRS reads one file for each entry. So it can compare constants, enums and simple structs from there, but no interfaces, slot numbers or imports.
 - [ ] **OpenGL, EGL and Vulkan.** Khronos publishes these interfaces as XML files. They cover 63 of the pilot's 138 imports for Linux and Android.
 - [ ] **C libraries.** The other 75 imports come from X11, SANE, CUPS, libc and Android. HAIRS cannot read C headers, so pin a description that a known tool has made from them.
 - [ ] **Ported and vendored code.** Broiler.Unicode marks 232 units as `Ported` and names their source. Compare such code with a pinned version of the original and report only what differs.

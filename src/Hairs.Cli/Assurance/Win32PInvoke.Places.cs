@@ -34,12 +34,18 @@ internal sealed partial class Win32PInvoke
         internal string Name => Member is null ? Type : Type + "." + Member;
     }
 
-    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value)
+    /// <param name="comments">What is written next to the declaration. For the slot of a method, it often names the interface.</param>
+    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value, Comments? comments = null)
     {
         MetadataImage image = Open(metadata);
-        if (value.Holds == "enum")
-            return FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).ToArray());
+        // E_FAIL is a constant of Windows, also next to slots. But Clear can be both, and is a slot in RenderTargetVtbl.
+        bool isCopied = value.Names.Any(name => HasSeveralWords(name) && image.ConstantsByName[Plain(name)].Any(found => image.Reader.StringComparer.Equals(found.Field.Name, name)));
+        return (isCopied ? null : FindSlot(image, metadata, value, comments ?? Comments.None)) ??
+            (value.Holds == "enum" ? FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).Distinct().ToArray()) : FindConstant(image, metadata, value));
+    }
 
+    private NamedPlace FindConstant(MetadataImage image, Snapshot metadata, NamedValue value)
+    {
         var whole = Named(name => value.Enclosing + name);
         var alone = Named(name => name);
         // The class completes a single word, so VK.DELETE is not DELETE. Several words can be complete without it, as in

@@ -14,7 +14,8 @@ namespace Hairs.Cli.Assurance;
 /// </summary>
 internal static partial class AssuranceCommand
 {
-    private static readonly string[] DraftOptions = ["--root", "--catalog", "--metadata", "--metadata-version", "--path", .. BuildOptions];
+    // BuildOptions is in another file, and the compiler decides which one it reads first.
+    private static string[] DraftOptions => ["--root", "--catalog", "--metadata", "--metadata-version", "--path", .. BuildOptions];
 
     private static int DraftCatalog(Options options, TextWriter output, TextWriter error)
     {

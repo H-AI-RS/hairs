@@ -161,6 +161,7 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 | Drafting | [DeterministicVerification.Draft.cs](src/Hairs.Cli/Assurance/DeterministicVerification.Draft.cs), [Win32PInvoke.Places.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Places.cs) | Writes catalog entries, and finds the places in the metadata by name, never by value. |
 | Windows Metadata | [Win32PInvoke.cs](src/Hairs.Cli/Assurance/Win32PInvoke.cs) | Opens the pinned files, and finds functions and types in the metadata. |
 | Imports | [Win32PInvoke.Functions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Functions.cs), [Win32PInvoke.Interop.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Interop.cs) | Compares the library, the entry point, the calling convention, the last error, and who releases a handle. |
+| Slot Numbers | [Win32PInvoke.Slots.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Slots.cs), [Win32PInvoke.SlotPlaces.cs](src/Hairs.Cli/Assurance/Win32PInvoke.SlotPlaces.cs) | Compares constants and enums with the slots of COM methods, and finds the interface and the method by the names and the comments. |
 | COM Interfaces | [Win32PInvoke.Com.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Com.cs) | Compares IDs, bases and methods in their slots, and finds the classes that Windows can call. |
 | Structs and Delegates | [Win32PInvoke.Types.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Types.cs) | Compares those with an entry of their own: both forms of a struct, and a delegate with a function, a method or an export. |
 | Signatures | [Win32PInvoke.Signatures.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Signatures.cs), [Win32PInvoke.Abi.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Abi.cs), [Win32PInvoke.Callbacks.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Callbacks.cs) | For all of these: reads what .NET makes of a C# type and what Windows expects, and compares results, parameters and functions that Windows calls. |
@@ -173,7 +174,7 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 481 test methods, which expand to 2,947 test cases. 55 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
+The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 488 test methods, which expand to 3,305 test cases. 61 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.
@@ -199,6 +200,7 @@ The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 48
 - `Win32ComInterfaceTests`: COM interfaces compared with Windows metadata: slots, bases, parameters, structs, classes that Windows can call, and what the wizard shows for each method.
 - `Win32ImportTests`: Imports compared with Windows metadata: names, options, types, text, arrays, structs, callbacks, processors, and the rules of the source generator and of the runtime.
 - `Win32TypeTests`: Structs and delegates with an entry of their own: names of fields, unions, both forms of a struct, functions, methods behind a slot, exports, and which place a draft finds for them.
+- `Win32SlotTests`: Constants and enums with the slot numbers of COM methods: wrong numbers, methods with the same name, and which method a draft finds for them.
 - `CatalogDraftTests`: Which place `draft-catalog` finds for a name, when it leaves the choice to a person, that values play no part, and that an existing catalog stays as it is.
 - `Win32PInvokeTests`: Struct layouts, project evaluation, and the pinned fixture with Windows metadata and documentation.
 - `Win32ProjectEvaluationTests`: Comparison of project evaluation with the installed SDK by running `dotnet msbuild`.

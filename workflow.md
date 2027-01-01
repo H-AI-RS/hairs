@@ -418,7 +418,7 @@ Each catalog entry names one of seven scopes:
 |---|---|---|
 | `literal-constant-declaration` | A constant, with the C# declaration in the entry | Yes |
 | `native-api-declaration-syntax` | A `DllImport` method, with the C# declaration in the entry | No |
-| `win32-constant` | A constant, an enum, or a GUID or handle made of literals, with [Windows metadata](#compare-constants-enums-and-guids-with-windows) | Only for a constant with the same name and type |
+| `win32-constant` | A constant, an enum, a GUID or handle made of literals, or the [slot number](#slot-numbers) of a COM method, with [Windows metadata](#compare-constants-enums-and-guids-with-windows) | Only for a constant with the same name and type |
 | `win32-pinvoke` | A function that is imported with `LibraryImport` or `DllImport`, with [Windows metadata](#compare-imports-with-windows) | No |
 | `win32-com-interface` | The ID, the base and the methods of a COM interface, with [Windows metadata](#compare-com-interfaces-with-windows) | No |
 | `win32-struct` | A struct that is not part of an import or an interface, with [Windows metadata](#compare-structs-and-delegates-with-windows) | No |
@@ -522,6 +522,8 @@ First [save and pin the metadata](#pin-windows-sdk-metadata-and-documentation).
 | A `static readonly Guid` | The same, or only an interface or class in `metadataType` | Name and value |
 | An enum | Only the enum in `metadataType` | Size, and the name and value of each member |
 | An enum that Windows has under another name or as single constants, such as `WM` | The enum or an `Apis` class in `metadataType`, and in `members` each member that HAIRS does not find there | The same, but the size only for an enum |
+| The [slot number](#slot-numbers) of a COM method, such as `VtblSetTransform = 30` | The interface in `metadataType`, and the method in `member` | Name and number |
+| An enum of slot numbers, such as `DXGISwapChainVTbl` | Only the interface in `metadataType` | The name and number of each member |
 
 - **Values** have to be equal. Another integer type makes no difference, because
   a `#define` in C has no type. The same bytes with another sign are incomplete,
@@ -563,8 +565,40 @@ these is true:
 - Its file contains `#if`. HAIRS then reads the code of the
   [selected build](#symbols-and-project-files).
 
-Enums, GUIDs and handles always need a signature. The ID on a COM interface is
-compared [with the rest of the interface](#compare-com-interfaces-with-windows).
+Enums, GUIDs, handles and slot numbers always need a signature, unless they are exempt.
+The ID on a COM interface is compared
+[with the rest of the interface](#compare-com-interfaces-with-windows).
+
+##### Slot numbers
+
+Some code calls a COM method without an interface in C#, only by its slot. That is the
+place of the method in the table of the interface. With a wrong number, the code calls
+another method. If the number is a constant, its entry names the interface and the method:
+
+```json
+"metadataType": "Windows.Win32.Graphics.Direct2D.ID2D1RenderTarget",
+"member": "SetTransform"
+```
+
+- **The number** is counted from 0, and the methods of the base come first. For almost every
+  interface, these are the three of `IUnknown`. If the number is wrong, the output says which
+  method the code would call. If your code counts from another method or in bytes, move the
+  entries to `unrelated`.
+- **The name** of the constant has to contain that of the method. There can be a word for the
+  table or for the interface before it, and a word such as `Slot` or `Index` after it. So
+  `VtblSetTransform`, `IDXGISwapChain_Present` and `PresentIndex` fit. For a property,
+  `SetName` fits `put_Name`, and `Name` fits `get_Name` and `put_Name`.
+- **An enum of slots** names only the interface. Each member needs the name and the number of
+  a method, except for `None = 0` and the number of all slots, such as `Count = 18`. If a
+  name can mean several methods, say which one in `members`, for example
+  `"members": { "Name": "put_Name" }`.
+- **Several methods can have one name,** such as `CreateDeviceContext` in `ID2D1Device1` and
+  in its base. If HAIRS cannot tell which one is meant, the result is incomplete, and the
+  output shows the parameters of each. Then name the slot in the entry:
+  `"member": "slot[4]"`.
+
+HAIRS does not see a number that stands in the call itself, such as `vtbl[30]`. It also cannot
+tell whether the object really has this interface.
 
 #### Compare imports with Windows
 
@@ -911,8 +945,9 @@ HAIRS compares the calling convention, the result and the parameters, as
   second parameter names. Declare that one with `out` or as a pointer. A delegate that
   returns the struct itself is a contradiction.
 - **The output names the slot,** for example `slot[30].SetTransform`. HAIRS does not know
-  which number the code uses, so compare the two yourself. If an interface has several
-  methods with one name, name the slot in the entry as well: `"member": "slot[8]"`.
+  which number the code uses with this delegate, so compare the two yourself. A constant for
+  it can have [an entry of its own](#slot-numbers). If an interface has several methods with
+  one name, name the slot in the entry as well: `"member": "slot[8]"`.
 - **A `SafeHandle` only works if the code calls the function.** If Windows calls it, .NET
   throws an exception. For a function type, HAIRS cannot tell who does, so this is
   incomplete.
@@ -956,6 +991,23 @@ For a struct or a delegate, the name alone is often not enough. Then HAIRS also 
 - A struct or a delegate that does not say that it is for other code than C# gets an entry
   only if its name is written as in Windows, such as `POINT`.
 
+For a [slot number](#slot-numbers), HAIRS also needs the interface. It can stand in the name of
+the constant, of the class or of the enum, or in a comment:
+
+- **The full name is clear,** as in `IDXGISwapChain_Present_Slot`, `DXGISwapChainVtbl` or a
+  comment with `ID2D1RenderTarget::SetTransform`. Then a wrong number is a contradiction, and
+  only this interface or a newer version of it gets the entry. If the metadata does not have
+  the interface, such as `ID3D12Device`, the output says so.
+- **Anything else is a hint,** such as `SwapChainVtbl`, or a sentence that mentions an
+  interface. Then the number has to fit, and if several interfaces are possible, you choose.
+- **A comment above several constants** counts for all of them, up to an empty line or an
+  `#endregion`.
+- **For an enum,** the members count as well. HAIRS takes the interface that has most of them.
+
+HAIRS looks for slot numbers only where a name or a comment has a word such as `Vtbl`, `VTable`
+or `Slot`, or where a name is written like `IDXGIResource_GetSharedHandle`. Words such as `Index`
+and `Ordinal` are usual for other things. With them, a number that does not fit is not reported.
+
 The output starts with what needs a decision:
 
 - **Contradictions.** Correct the code. If the name means something else here, or if
@@ -972,7 +1024,8 @@ The output starts with what needs a decision:
   read the declaration, or Windows has the name for something else, such as text
   instead of a number. It can also be the same by accident, for example if it is a
   single word such as `Matrix`, if it belongs to a part of another struct, or if a
-  function has other parameters.
+  function has other parameters. For a slot number, the output names the reason, for example
+  that the metadata does not have the interface.
 - **Names that Windows does not have.** The declaration can still mean a Windows
   constant with another or a longer name. Then add an entry by hand.
 
@@ -994,6 +1047,8 @@ Extract `Windows.Win32.winmd` from an exact version of the
 `Microsoft.Windows.SDK.Win32Metadata` package. Save it under the component root and
 record its version and its SHA-256 hash in the entries. HAIRS reads the file as data and
 checks it against the hash. [Win32 metadata package and provenance](https://github.com/microsoft/win32metadata)
+Direct3D 12 is not in this file, and
+[HAIRS cannot compare all of it yet](deterministic-verification-roadmap.md#5-add-other-sources).
 
 An entry uses the exact subject from `assurance list --all-units` and the qualified type
 from the metadata. [`draft-catalog`](#draft-the-entries) writes both. A page of the
