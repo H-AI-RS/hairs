@@ -34,12 +34,19 @@ internal sealed partial class Win32PInvoke
         internal string Name => Member is null ? Type : Type + "." + Member;
     }
 
-    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value)
+    /// <param name="comment">What is written above the declaration, and behind it. For a slot, it often names the method.</param>
+    internal NamedPlace FindPlace(Snapshot metadata, NamedValue value, string comment)
     {
         MetadataImage image = Open(metadata);
-        if (value.Holds == "enum")
-            return FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).ToArray());
+        // Windows has constants called CLEAR as well, but the one in RenderTargetVtbl is a slot.
+        if (FindSlot(image, metadata, value, comment, isSure: true) is { } slot)
+            return slot;
+        NamedPlace place = value.Holds == "enum" ? FindEnum(image, metadata, value.Names[0], value.Members?.Select(member => member.Name).ToArray()) : FindConstant(image, metadata, value);
+        return place == Nowhere ? FindSlot(image, metadata, value, comment, isSure: false) ?? Nowhere : place;
+    }
 
+    private NamedPlace FindConstant(MetadataImage image, Snapshot metadata, NamedValue value)
+    {
         var whole = Named(name => value.Enclosing + name);
         var alone = Named(name => name);
         // The class completes a single word, so VK.DELETE is not DELETE. Several words can be complete without it, as in

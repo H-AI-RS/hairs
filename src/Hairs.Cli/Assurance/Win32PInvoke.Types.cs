@@ -244,21 +244,14 @@ internal sealed partial class Win32PInvoke
         problem = null;
         if (InterfaceNamed(image, type) is not { } found)
         {
-            problem = $"The metadata does not have the interface {type} with all of its bases.";
+            problem = WithoutBases(type);
             return null;
         }
 
-        int[] slots = SlotName.Match(member) is { Success: true } stated
-            ? [.. Enumerable.Range(0, found.Table.Count).Where(slot => FormattableString.Invariant($"{slot}") == stated.Groups[1].Value)]
-            : [.. Enumerable.Range(0, found.Table.Count).Where(slot => image.Reader.StringComparer.Equals(found.Table[slot].Name, member))];
-        // An interface can have a method of its own with the name of one in its base.
-        int first = found.Bases.FirstOrDefault()?.Table.Count ?? 0;
-        if (slots.Any(slot => slot >= first))
-            slots = [.. slots.Where(slot => slot >= first)];
+        int[] slots = SlotsNamed(image, found, member);
         if (slots is [var only])
             return (only, found.Table[only]);
-        problem = slots.Length == 0 ? $"{found.Name} has no method {member}."
-            : $"{found.Name} has several methods with the name {member}. Name one of them by its slot: {string.Join(" or ", slots.Select(slot => FormattableString.Invariant($"slot[{slot}]")))}.";
+        problem = slots.Length == 0 ? WithoutMethod(found, member) : SeveralMethods(found, member, slots);
         return null;
     }
 

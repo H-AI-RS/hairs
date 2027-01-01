@@ -114,7 +114,7 @@ internal sealed partial class DeterministicVerification
                 if (declaration is TypeDeclarationSyntax structure)
                     return (Win32Struct, win32.FindStruct(source, structure, criterion, isPlain), null);
                 NamedValue value = NamedValue.Read(declaration);
-                return (Win32Constant, win32.FindPlace(source, value), value.Problem);
+                return (Win32Constant, win32.FindPlace(source, value, declaration.GetLeadingTrivia().ToFullString() + declaration.GetTrailingTrivia().ToFullString()), value.Problem);
             }
 
             HashSet<(string?, string?, string?)> Subjects(Func<Catalog, Entry[]?> entries) =>

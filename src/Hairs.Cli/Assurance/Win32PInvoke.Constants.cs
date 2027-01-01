@@ -64,8 +64,11 @@ internal sealed partial class Win32PInvoke
                 return Incomplete($"The metadata has no type {reference.MetadataType}{(processors == EveryProcessor ? "" : " for " + platform)}.");
 
             bool isExact = false;
-            string? doubt = value.Members is { } members
-                ? CompareMembers(image, value, members, reference, candidates, processors, properties)
+            string? doubt = value.Members is not null && reference.Member is not null ? "The entry names one constant, but an enum is compared as a whole. Leave member out."
+                : value.Members is null && reference.Members is not null ? "The entry names members, but the declaration is no enum."
+                : value.Members is { } members ? candidates[0].IsInterface ? CompareSlots(image, members, reference, properties)
+                    : CompareMembers(image, value, members, reference, candidates, processors, properties)
+                : candidates[0].IsInterface && !string.IsNullOrWhiteSpace(reference.Member) ? CompareSlot(image, value, reference.MetadataType, reference.Member, properties)
                 : CompareValue(image, value, reference, candidates, properties, out isExact);
             string result = Overall(properties);
             if (result == "incomplete" || properties.Count == 0)
@@ -90,11 +93,10 @@ internal sealed partial class Win32PInvoke
         List<Property> properties, out bool isExact)
     {
         isExact = false;
-        if (reference.Members is not null)
-            return "The entry names members, but the declaration is no enum.";
-
         object? expected;
         string name;
+        if (candidates[0].IsInterface && value.Value is { } number && NamedValue.IsInteger(number))
+            return $"{SimpleName(reference.MetadataType!)} is an interface. If this is the slot of a method, name the method in member.";
         if (reference.Member is { } member && !string.IsNullOrWhiteSpace(member))
         {
             if (Find(image.Reader, candidates, reference.MetadataType!, member, out expected) is { } problem)
@@ -142,17 +144,8 @@ internal sealed partial class Win32PInvoke
         Reference reference, Definition[] candidates, int processors, List<Property> properties)
     {
         string storage = declaration.Type!;
-        if (reference.Member is not null)
-            return "The entry names one constant, but an enum is compared as a whole. Leave member out.";
-
         MetadataReader reader = image.Reader;
-        string? doubt = null;
-        foreach (var (name, target) in (reference.Members ?? new Dictionary<string, string>()).Where(pair => members.All(member => member.Name != pair.Key)))
-        {
-            doubt ??= $"The entry names {name} in members, but the enum has no such member.";
-            properties.Add(new Property("member." + name, "incomplete", target, null));
-        }
-
+        string? doubt = AddMissing(members, reference, properties);
         string? expected = candidates.Select(candidate => candidate.Storage).Distinct().ToArray() is [{ } single] ? single : null;
         bool sameSize = expected is not null && SizeOf(expected) == SizeOf(storage);
         if (expected is not null)
@@ -177,7 +170,7 @@ internal sealed partial class Win32PInvoke
             if (named is not null)
                 (place, target, definitions) = PlaceOf(image, place, named, candidates, processors);
             string? problem = Find(reader, definitions, place, target, out object? native)
-                ?? (value is null ? $"The value of {name} uses something outside the enum." : null);
+                ?? (value is null ? FromOutside(name) : null);
             string result = problem is not null ? "incomplete" : CompareValues(native!, value);
             // The members have the storage of their enum, where a sign is only another way to read the same bits.
             if (result == "incomplete" && problem is null && sameSize && NamedValue.IsSameNumber(native, value))
@@ -188,13 +181,33 @@ internal sealed partial class Win32PInvoke
             properties.Add(new Property("member." + name, result, native is null ? null : $"{Shown(native)} ({target})", shown));
         }
 
-        const int limit = 5;
-        return unknown.Count == 0 ? doubt : doubt ??
-            $"HAIRS found no clear counterpart for {string.Join(", ", unknown.Take(limit))}{(unknown.Count > limit ? FormattableString.Invariant($" and {unknown.Count - limit} more") : "")}. " +
-            $"Name {(unknown.Count == 1 ? "it" : "them")} in members.";
+        return doubt ?? WithoutCounterpart(unknown);
 
         bool HasZero(Definition candidate) => candidate.Storage is not null && candidate.Constants.Values.Any(constant => IsZero(ReadValue(reader, constant)));
         static bool IsZero(object? value) => value is not null && NamedValue.IsInteger(value) && Whole(value) == 0;
+    }
+
+    // Adds what an entry names although the enum does not have it, and returns the first of it.
+    private static string? AddMissing(IReadOnlyList<(string Name, object? Value)> members, Reference reference, List<Property> properties)
+    {
+        string? doubt = null;
+        foreach (var (name, target) in (reference.Members ?? new Dictionary<string, string>()).Where(pair => members.All(member => member.Name != pair.Key)))
+        {
+            doubt ??= $"The entry names {name} in members, but the enum has no such member.";
+            properties.Add(new Property("member." + name, "incomplete", target, null));
+        }
+
+        return doubt;
+    }
+
+    private static string FromOutside(string member) => $"The value of {member} uses something outside the enum.";
+
+    private static string? WithoutCounterpart(IReadOnlyCollection<string> unknown)
+    {
+        const int limit = 5;
+        return unknown.Count == 0 ? null
+            : $"HAIRS found no clear counterpart for {string.Join(", ", unknown.Take(limit))}{(unknown.Count > limit ? FormattableString.Invariant($" and {unknown.Count - limit} more") : "")}. " +
+                $"Name {(unknown.Count == 1 ? "it" : "them")} in members.";
     }
 
     // Where an entry finds a member: in the type that it names, in another one if the name says which, or beside the enum in the
