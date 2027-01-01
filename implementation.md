@@ -159,9 +159,10 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 | Named Values | [NamedValue.cs](src/Hairs.Cli/Assurance/NamedValue.cs) | Evaluates constants, enums, and GUIDs or handles made of literals, each on its own. |
 | Windows Values | [Win32PInvoke.Constants.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Constants.cs) | Finds a value in the pinned Windows metadata by the place an entry names, and compares names and values. |
 | Drafting | [DeterministicVerification.Draft.cs](src/Hairs.Cli/Assurance/DeterministicVerification.Draft.cs), [Win32PInvoke.Places.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Places.cs) | Writes catalog entries, and finds the places in the metadata by name only. |
+| COM Interfaces | [Win32PInvoke.Com.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Com.cs), [Win32PInvoke.Abi.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Abi.cs) | Compares IDs, bases and methods in their slots, and finds the classes that Windows can call. Reads what .NET makes of a C# type and what Windows expects, and compares the two. |
 | Import Check | [Win32PInvoke.cs](src/Hairs.Cli/Assurance/Win32PInvoke.cs) | Compares a `DllImport` with the pinned Windows metadata: library, entry point, calling convention, signature, and marshalling. |
 | Callbacks, Buffers, Handles | [Win32PInvoke.Interop.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Interop.cs) | Function pointers, byte arrays, and `SafeHandle` release methods. |
-| Struct Layout | [Win32PInvoke.Layout.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Layout.cs) | Compiles the covered sources in memory and compares sizes, alignment, and the bytes that each field covers. |
+| Struct Layout | [Win32PInvoke.Layout.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Layout.cs) | Compiles the covered sources in memory and compares sizes and the bytes that each field covers. |
 | Reference Assemblies | [Win32PInvoke.Framework.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Framework.cs) | Finds the reference pack for the selected target framework. |
 | Project Evaluation | [Win32PInvoke.Symbols.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Symbols.cs), [Win32PInvoke.Imports.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Imports.cs), [Win32PInvoke.CompileItems.cs](src/Hairs.Cli/Assurance/Win32PInvoke.CompileItems.cs), [Win32PInvoke.ProjectReferences.cs](src/Hairs.Cli/Assurance/Win32PInvoke.ProjectReferences.cs), [Win32PInvoke.Conditions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.Conditions.cs) | Evaluates MSBuild properties, imports, items, references, and conditions without running MSBuild. |
 | Expressions | [Win32PInvoke.PropertyFunctions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.PropertyFunctions.cs), [Win32PInvoke.StringFunctions.cs](src/Hairs.Cli/Assurance/Win32PInvoke.StringFunctions.cs) | MSBuild property functions and string functions. |
@@ -170,7 +171,7 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 366 test methods, which expand to 1,453 test cases. 31 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
+The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 413 test methods, which expand to 2,000 test cases. 33 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.
@@ -193,6 +194,7 @@ The test suite runs on the xUnit v3 In-Process Runner. In December 2026 it has 3
 - `AssuranceWizardTests`: Preview, preparation and retry, scripted review, invalidated approvals, and finalization.
 - `DeterministicVerificationTests`: What counts for a release, what fails the check (J12), what needs a person, and how check, status and the wizard show it.
 - `Win32ConstantTests`: Constants, enums, GUIDs and handles compared with Windows metadata, and which of them count for a release.
+- `Win32ComInterfaceTests`: COM interfaces compared with Windows metadata: slots, bases, parameters, structs, classes that Windows can call, and what the wizard shows for each method.
 - `CatalogDraftTests`: Which place `draft-catalog` finds for a name, when it leaves the choice to a person, that values play no part, and that an existing catalog stays as it is.
 - `Win32PInvokeTests`: Signatures, marshalling, struct layouts, project evaluation, and the pinned Windows metadata.
 - `Win32ProjectEvaluationTests`: Comparison of project evaluation with the installed SDK by running `dotnet msbuild`.

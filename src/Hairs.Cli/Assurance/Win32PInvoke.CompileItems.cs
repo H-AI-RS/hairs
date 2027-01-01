@@ -109,9 +109,11 @@ internal sealed partial class Win32PInvoke
 
                         XAttribute? include = item.Attribute("Include");
                         XAttribute? remove = item.Attribute("Remove");
-                        if ((include is null) == (remove is null) || item.Attributes().Any(attribute =>
-                            attribute.Name.LocalName is not ("Include" or "Remove" or "Exclude" or "Condition")) ||
-                            item.Elements().Any(metadata => metadata.Name.LocalName is not ("Link" or "Visible")))
+                        // This only changes metadata, such as the file that another one belongs to. The compiler does not see it.
+                        if (item.Attribute("Update") is not null && include is null && remove is null)
+                            continue;
+                        if ((include is null) == (remove is null) || item.Attributes().Any(attribute => attribute.Name.LocalName is
+                            "Update" or "KeepDuplicates" or "KeepMetadata" or "RemoveMetadata" or "MatchOnMetadata" or "MatchOnMetadataOptions"))
                             return Fail(file, "Compile", item.ToString(SaveOptions.DisableFormatting));
 
                         if (include is not null)

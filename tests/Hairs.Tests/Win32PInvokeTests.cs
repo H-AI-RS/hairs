@@ -136,6 +136,9 @@ public sealed class Win32PInvokeTests
     [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]")]
     [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public int Inherit;", "public bool Inherit;")]
     [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public unsafe struct SecurityAttributes", "public unsafe struct DifferentType")]
+    // .NET converts an object, so it is no pointer in the struct. An enum is a number.
+    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public void* Descriptor;", "public IThing Descriptor; public interface IThing { }")]
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public int Inherit;", "public Choice Inherit; public enum Choice { No, Yes }")]
     [InlineData("ReadFile", "passed", null, null, null)]
     [InlineData("ReadFile", "failed", "signature.parameter[3]", "uint* read", "ulong* read")]
     [InlineData("ReadFile", "incomplete", "marshalling.parameter[4]", "void* overlapped", "out nint overlapped")]
@@ -159,6 +162,12 @@ public sealed class Win32PInvokeTests
     [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
     [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
     [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
+    // A name for the padding moves nothing, and neither does a field that is left out. But a number is not read together with its padding.
+    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;\n    public int Inherit;",
+        "LayoutKind.Sequential, Size = 24)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "failed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]
@@ -186,7 +195,8 @@ public sealed class Win32PInvokeTests
     [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "ARM64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]", "referenced", "Release", "x86", "net10.0")]
+    // There, every field has four bytes, so packing moves nothing.
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "failed", "layout.parameter[4]", "FieldOffset(0)] public void* Pointer;", "FieldOffset(4)] public void* Pointer;", "referenced", "Release", "ARM64", "net10.0")]
     [InlineData("ReadFile", "failed", "callingConvention", "ExactSpelling = true", "CallingConvention = global::System.Runtime.InteropServices.CallingConvention.Cdecl", "same", "Release", "x86", "net10.0")]
     [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "referenced")]
@@ -1507,6 +1517,21 @@ public sealed class Win32PInvokeTests
         Assert.Equal((outcome, entryPoint), (result.Result, Assert.Single(result.Properties, item => item.Name == "entryPoint").Result));
     }
 
+    // The SDK adds these usings to every file. Without a selected framework, HAIRS has only a part of what they name.
+    [Theory(Timeout = 600000)]
+    [InlineData(true, "passed")]
+    [InlineData(false, "incomplete")]
+    public void A_struct_can_rely_on_the_usings_of_the_SDK(bool hasUsings, string result)
+    {
+        using var component = new TemporaryComponent();
+        Win32PInvoke.LayoutProject project = FileProject("SecurityAttributes*", "nint", "public class Other { public List<int> Items; public Guid Id; }");
+        project.ResolveReferences = () => new(null, [], true) { Usings = hasUsings ? [new("System"), new("System.Collections.Generic"), new("System.Linq")] : [] };
+        var evidence = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
+        Assert.Equal(result, Assert.Single(evidence.Properties, item => item.Name == "layout.parameter[3]").Result);
+        Assert.Equal(!hasUsings, evidence.Problem?.Contains("CS0246") == true);
+    }
+
     [Theory(Timeout = 600000)]
     [InlineData("SecurityAttributes*", "nint", "layout.parameter[3]")]
     [InlineData("nint", "FileHandle", "ownership.release")]
@@ -1525,8 +1550,8 @@ public sealed class Win32PInvokeTests
             Assert.Equal("incomplete", result.Result);
             Assert.Equal("incomplete", Assert.Single(result.Properties, item => item.Name == property).Result);
             Assert.NotNull(result.LayoutInputs);
-            Assert.StartsWith("HAIRS cannot compile Probe.csproj. It uses only the source files of the project, without packages, " +
-                "source generators and implicit usings. 2 errors: Other.cs(1,29): CS0246 The type or namespace name 'List<>'", result.Problem);
+            Assert.StartsWith("HAIRS cannot compile Probe.csproj. It uses only the source files of the project, without packages " +
+                "and source generators. 2 errors: Other.cs(1,29): CS0246 The type or namespace name 'List<>'", result.Problem);
             Assert.Contains("; Other.cs(1,53): CS0246 The type or namespace name 'Absent'", result.Problem);
         }
         finally

@@ -27,12 +27,14 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         string? Locator, bool? SetLastError,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseMethod = null);
     /// <param name="Member">For a constant or a GUID: its name in the metadata type. None for a GUID of the type itself.</param>
-    /// <param name="Members">For an enum: the names in the metadata of the members that are called differently.</param>
+    /// <param name="Members">For an enum or an interface: the names in the metadata of the members that are called differently.</param>
     internal sealed record Reference(Snapshot? Metadata, string? MetadataType, string? EntryPoint,
         Documentation? Documentation,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Member = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Members = null);
-    internal sealed record Property(string Name, string Result, string? Expected, string? Actual)
+    /// <param name="Reason">What a person has to know about a result that is not clear.</param>
+    internal sealed record Property(string Name, string Result, string? Expected, string? Actual,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null)
     {
         /// <summary>Whether <see cref="Actual"/> is a type name from the code. It can look like a code for storage.</summary>
         internal bool IsNamed { get; init; }
@@ -45,6 +47,10 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         /// metadata describes. Otherwise a person has to look at it, even if it passes.
         /// </summary>
         internal bool IsExact { get; init; }
+
+        /// <summary>For an interface: which of the methods that a person reviews is in which slot.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<MethodSlot>? Slots { get; init; }
     }
 
     /// <param name="missing">Why there is no <paramref name="method"/>, if there is none.</param>
@@ -268,7 +274,13 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             (Unsigned(other), pointerSize) is ("u4", 4) or ("u8", not 4) ? "incomplete" : "failed";
     }
 
-    private static int PointerSize(LayoutProject? project) => project?.References.Build.Platform?.ToUpperInvariant() switch
+    // The platform of the build usually decides, but a project can also be for a single one. Without any platform, the SDK takes
+    // it from win-x64.
+    private static int PointerSize(LayoutProject? project) => project is null ? 0
+        : new[] { project.References.PlatformTarget, project.References.Build.Platform }.Concat(project.References.RuntimeIdentifier?.Split('-') ?? [])
+            .Select(PointerSize).FirstOrDefault(size => size != 0);
+
+    private static int PointerSize(string? platform) => platform?.ToUpperInvariant() switch
     {
         "X86" => 4,
         "X64" or "ARM64" => 8,
@@ -405,7 +417,7 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
         foreach (MetadataImage image in images.Values)
             image.Dispose();
         foreach (var (layout, _) in managedLayouts.Values)
-            layout?.Image.Dispose();
+            layout?.Image?.Dispose();
     }
 
     private sealed class MetadataImage : IDisposable
@@ -461,6 +473,20 @@ internal sealed partial class Win32PInvoke(string root) : IDisposable
             .Where(name => !name.StartsWith(Annotations + ".", StringComparison.Ordinal))
             .ToLookup(name => Plain(SimpleName(name)), StringComparer.Ordinal);
 
+        /// <summary>The full names of all interfaces by their IDs. A few IDs belong to two of them.</summary>
+        internal ILookup<Guid, string> InterfacesById => interfaces ??= types.SelectMany(named => named, (named, type) => (Name: named.Key, Type: type))
+            .Where(found => found.Type.Attributes.HasFlag(TypeAttributes.Interface))
+            .Select(found => (found.Name, Id: ReadGuid(Reader, found.Type.GetCustomAttributes())))
+            .Where(found => found.Id is not null).ToLookup(found => found.Id!.Value, found => found.Name);
+
+        /// <summary>Whether this is the metadata of Windows, and not a project that HAIRS has compiled.</summary>
+        internal bool IsWindows => dependencies is null;
+
+        internal bool IsGuid(EntityHandle handle) => handle.Kind == HandleKind.TypeReference && Reader.GetTypeReference((TypeReferenceHandle)handle) is var reference &&
+            reference.ResolutionScope.Kind == HandleKind.AssemblyReference &&
+            Reader.StringComparer.Equals(reference.Namespace, "System") && Reader.StringComparer.Equals(reference.Name, "Guid");
+
+        private ILookup<Guid, string>? interfaces;
         private ILookup<string, (string Type, FieldDefinition Field)>? constants;
         private ILookup<string, IGrouping<string, (string Type, FieldDefinition Field)>>? endings;
         private ILookup<string, string>? typeNames;

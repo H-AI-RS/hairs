@@ -40,7 +40,8 @@ public sealed class Win32ProjectEvaluationTests
             <Project>
               <ItemGroup Condition="'$(Configuration)|$(Platform)|$(TargetFramework)' == 'Release|x64|net10.0'">
                 <Compile Remove="Removed.cs;Refs/**/*.cs" />
-                <Compile Include=".private/Explicit.cs" />
+                <Compile Include=".private/Explicit.cs" Link="Linked.cs" />
+                <Compile Update="Default.cs" DependentUpon="Parent.cs"><SubType>Code</SubType></Compile>
                 <ProjectReference Include="Refs/Layout/Layout.csproj" SetConfiguration="Configuration=Debug"
                                   SetPlatform="Platform=x86" SetTargetFramework="TargetFramework=net10.0"
                                   AdditionalProperties="LayoutFlavor=NATIVE" />
@@ -120,6 +121,36 @@ public sealed class Win32ProjectEvaluationTests
         Assert.All(others, symbol => Assert.True(references.UnknownSymbols!.Include(symbol), symbol));
     }
 
+    // The usings of the SDK come first, so a project can remove one of them.
+    [Theory]
+    [InlineData("<ImplicitUsings>enable</ImplicitUsings>")]
+    [InlineData("<ImplicitUsings>true</ImplicitUsings><Shared>System.Text;System.Reflection</Shared>")]
+    [InlineData("")]
+    public async Task Usings_match_the_installed_sdk(string property)
+    {
+        using var component = new TemporaryComponent();
+        component.Write("Directory.Build.props", """<Project><ItemGroup><Using Include="System.Xml" /></ItemGroup></Project>""");
+        WriteSdkProject(component, "Probe.csproj", "<TargetFramework>net10.0</TargetFramework>" + property, """
+            <ItemGroup>
+              <Using Remove="System.Net.Http" />
+              <Using Include="$(Shared)" Condition="'$(Shared)' != ''" />
+              <Using Include="System.Math" Static="true" />
+              <Using Include="System.Console" Alias="Output" />
+              <Using Include="System.Text.Json"><Alias>Json</Alias></Using>
+              <Using Include="Unused" Condition="'$(Configuration)' == 'Debug'" />
+            </ItemGroup>
+            <ItemGroup Condition="'$(Configuration)' == 'Debug'"><Using Include="Unused.Too" /></ItemGroup>
+            """);
+        var graph = new Win32PInvoke.LayoutProjectGraph(component.Root, new Dictionary<string, Win32PInvoke.LayoutProject> { ["Probe.csproj"] = new("Probe.csproj", []) });
+        var references = graph.Resolve("Probe.csproj", Selection)!.References;
+        Assert.True(references.Supported, references.Problem);
+
+        using var sdk = await Query(component, "Probe.csproj", GlobalProperties(Selection), "-getItem:Using");
+        Assert.Equal(Items(sdk, "Using").Select(item => new Win32PInvoke.GlobalUsing(item.GetProperty("Identity").GetString()!,
+                item.TryGetProperty("Static", out var isStatic) && isStatic.GetString() == "true", item.TryGetProperty("Alias", out var alias) ? alias.GetString() : null)).OrderBy(item => item.Name, StringComparer.Ordinal),
+            references.Usings.OrderBy(item => item.Name, StringComparer.Ordinal));
+    }
+
     [Theory]
     [InlineData("net10.0", "net8.0;net10.0", "net10.0")]
     [InlineData("net10.0", "net9.0;net8.0", "net9.0")]
@@ -137,12 +168,14 @@ public sealed class Win32ProjectEvaluationTests
     [InlineData("netcoreapp2.2", "netcoreapp2.0;netcoreapp3.1;netstandard2.0", "netcoreapp2.0")]
     [InlineData("netcoreapp2.2", "netstandard2.1;netstandard2.0", "netstandard2.0")]
     [InlineData("netcoreapp1.1", "netstandard2.0;netstandard1.6", "netstandard1.6")]
+    [InlineData("net10.0-windows", "net8.0;net10.0", "net10.0")]
+    [InlineData("net9.0-windows10.0.19041.0", "net10.0;netstandard2.0", "netstandard2.0")]
     public async Task Framework_negotiation_matches_the_sdk_for_supported_targets(
         string requested, string declared, string nearest)
     {
         using var component = new TemporaryComponent();
         var selection = Selection with { TargetFramework = requested };
-        WriteSdkProject(component, "Probe.csproj", $"<TargetFramework>{requested}</TargetFramework>",
+        WriteSdkProject(component, "Probe.csproj", $"<TargetFramework>{requested}</TargetFramework><EnableWindowsTargeting>true</EnableWindowsTargeting>",
             """<ItemGroup><ProjectReference Include="Layouts/Layouts.csproj" /></ItemGroup>""");
         string frameworks = declared.Contains(';') ? $"<TargetFrameworks>{declared}</TargetFrameworks>" :
             $"""<TargetFramework Condition="'$(TargetFramework)' == ''">{declared}</TargetFramework>""";
