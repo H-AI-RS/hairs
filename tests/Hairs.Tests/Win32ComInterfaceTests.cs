@@ -101,6 +101,7 @@ public sealed class Win32ComInterfaceTests
             public struct KEY { public ushort code; public ushort scan; public uint flags; public uint time; public nuint extra; }
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct EITHER { [System.Runtime.InteropServices.FieldOffset(0)] public PWSTR text; [System.Runtime.InteropServices.FieldOffset(0)] public WNDPROC procedure; }
             [NativeTypedef] public struct COLORREF { public uint Value; }
+            [NativeTypedef] public struct REGHANDLE { public ulong Value; }
             public unsafe struct SECURITY { public uint nLength; public void* descriptor; public BOOL inherit; }
             public unsafe struct VERSIONED { public uint cbSize; public uint first; public void* second; public uint third; public uint fourth; public long fifth; }
             public struct FLAGS { public BOOL first; public BOOLEAN second; public VARIANT_BOOL third; public PWSTR name; }

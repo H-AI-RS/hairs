@@ -27,6 +27,7 @@ public sealed class Win32ImportTests
         public struct Code { public int Value; }
         public struct Code64 { public long Value; }
         public struct Pieces { public uint Low; public uint High; }
+        public struct REGHANDLE { public IntPtr Value; }
         public struct Handle { public IntPtr Value; }
         public struct Security { public int Length; public IntPtr Descriptor; public bool Inherit; }
         public struct RawSecurity { public int Length; public IntPtr Descriptor; public int Inherit; }
@@ -688,6 +689,7 @@ public sealed class Win32ImportTests
     [InlineData("void M([In] HOLDER a)", "void M(long a)", "incomplete", "parameter[0]", "long has the size of HOLDER only in some builds.", "x64")]
     [InlineData("void M([In] HWND a)", "void M(Code64 a)", "incomplete", "parameter[0]", "Code64 has the size of HWND only in some builds.", "x64")]
     [InlineData("void M([In] HWND a)", "void M(Pieces a)", "incomplete", "parameter[0]", "Pieces can have the size of HWND, but only one of them is a struct.", "x64")]
+    [InlineData("void M([In] REGHANDLE a)", "void M(REGHANDLE a)", "incomplete", "parameter[0]", "REGHANDLE has the size of the one in Windows only in some builds.", "x64")]
     [InlineData("void M([In] long a)", "void M(Pieces a)", "passed", null, null, "x64")]
     public void A_struct_is_handed_over_as_such_or_as_a_pointer(string native, string managed, string result, string? property = null, string? reason = null, string? platform = null)
     {

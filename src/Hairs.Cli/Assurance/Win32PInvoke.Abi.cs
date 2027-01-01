@@ -576,7 +576,7 @@ internal sealed partial class Win32PInvoke
         {
             // An IntPtr can hold a number, but a reference cannot stand for one.
             return bytes == "failed" || native is AbiNumber && managed is not (AbiNumber or AbiPointer { Target: null }) ? Differing(native, managed, pointerSize)
-                : Undecided($"{managed.Name} has the size of {native.Name} only in some builds.");
+                : OnlyInSomeBuilds(native, managed);
         }
 
         return (native, managed) switch
@@ -691,7 +691,7 @@ internal sealed partial class Win32PInvoke
             return Differing(native, managed, pointerSize);
         bool isPointer = CodeOf(other) is "intptr" or "uintptr";
         if (isWrapper && isUntyped && isPointer != fields[0].Kind is LayoutKind.Pointer)
-            return Undecided($"{managed.Name} has the size of {native.Name} only in some builds.");
+            return OnlyInSomeBuilds(native, managed);
         // C# can see a number as several parts, as with the colors in a COLORREF. But if Windows has the struct, somebody has to put
         // its parts together. And nobody says what a pointer in it leads to, so the C# code should not claim it.
         bool isView = managed is AbiStruct && native is AbiNumber { Code: not ("r4" or "r8") } && !isPointer &&
@@ -699,6 +699,9 @@ internal sealed partial class Win32PInvoke
         return sizes.All(size => size.Native == size.Managed) && (isView || isWrapper && (isUntyped || managed is AbiStruct))
             ? Same : Undecided($"{managed.Name} can have the size of {native.Name}, but only one of them is a struct.");
     }
+
+    private static Comparison OnlyInSomeBuilds(Abi native, Abi managed) =>
+        Undecided($"{managed.Name} has the size of {(native.Name == managed.Name ? "the one in Windows" : native.Name)} only in some builds.");
 
     // The names of two types do not always show that their sizes differ. Those of C# do.
     private static Comparison Differing(Abi native, Abi managed, int pointerSize)
