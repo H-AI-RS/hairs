@@ -185,6 +185,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint one, uint two)", "passed")]
     [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint second, uint first)", "failed", "parameter[0].name", "first", "second", "Windows has second as parameter[1].")]
     [InlineData("HRESULT M([In] uint first, [In] uint second)", "[PreserveSig] int M(uint other, uint first)", "failed", "parameter[1].name", "second", "first", "Windows has first as parameter[0].")]
+    [InlineData("HRESULT M([In] uint param0, [In] uint param1)", "[PreserveSig] int M(uint param1, uint param2)", "passed")]
     // Arrays
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] uint[] a)", "passed")]
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray, SizeConst = 4)] ulong[] a)", "failed", "parameter[0]", "uint*", "ulong*")]

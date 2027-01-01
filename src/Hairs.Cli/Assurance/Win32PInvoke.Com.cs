@@ -36,6 +36,7 @@ internal sealed partial class Win32PInvoke
     private sealed record ManagedInterface(IReadOnlyList<(int Slot, IMethodSymbol Method)> Methods, int End, Marshalling Marshalling,
         string? Implementer, string? Doubt);
 
+    /// <param name="Name">Null if the metadata only numbers the parameter, because C# can count in another way.</param>
     /// <param name="IsKept">Whether Windows marks it as const, so that nobody else may change or release it.</param>
     /// <param name="Count">The parameter with the number of elements, or null if the metadata names none.</param>
     private sealed record NativeParameter(Abi Type, ParameterAttributes Direction, string? Name, bool IsKept, int? Count);
@@ -376,7 +377,7 @@ internal sealed partial class Win32PInvoke
         var declared = native.GetParameters().Select(reader.GetParameter).ToDictionary(parameter => parameter.SequenceNumber);
         List<NativeParameter> wanted = [.. signature.ParameterTypes.Select((type, index) => !declared.TryGetValue(index + 1, out Parameter parameter)
             ? new NativeParameter(type, default, null, false, null)
-            : new(type, parameter.Attributes, reader.GetString(parameter.Name), IsKept(reader, parameter), CountOf(reader, parameter)))];
+            : new(type, parameter.Attributes, reader.GetString(parameter.Name) is var text && Numbered.IsMatch(text) ? null : text, IsKept(reader, parameter), CountOf(reader, parameter)))];
         Abi result = signature.ReturnType;
 
         Abi returned = method.ReturnsByRef || method.ReturnsByRefReadonly ? new AbiUnknown("ref", "HAIRS does not know how .NET gets a reference from Windows.")
@@ -462,8 +463,11 @@ internal sealed partial class Win32PInvoke
         static int Severity(Comparison comparison) => comparison.Result switch { "passed" => 0, "incomplete" => 1, _ => 2 };
         static string Direction(bool reads, bool writes) => reads && writes ? "in and out" : writes ? "out" : "in";
         static string? ParameterAt(int? index) => index is null ? null : FormattableString.Invariant($"parameter[{index}]");
-        static bool IsNamed(NativeParameter parameter, string name) => parameter.Name is { Length: > 0 } other && Plain(other) == Plain(name);
+        static bool IsNamed(NativeParameter parameter, string name) => parameter.Name is { } other && Plain(other) == Plain(name);
     }
+
+    // What the metadata has for a parameter that Windows gives no name.
+    private static readonly Regex Numbered = new("^param[0-9]+$", RegexOptions.CultureInvariant);
 
     private const string AddsResult = "Without PreserveSig, .NET adds what the C# method returns as a last parameter.";
     private const string StaysInWindows = "Windows marks this text as const, so it can be one that Windows keeps. But .NET releases every string that it gets. An IntPtr leaves it alone.";
