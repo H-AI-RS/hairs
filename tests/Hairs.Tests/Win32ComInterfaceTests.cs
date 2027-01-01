@@ -108,6 +108,7 @@ public sealed class Win32ComInterfaceTests
             public unsafe struct NAMED { public uint kind; public char*[,] name; }
             public unsafe struct LISTED { public uint count; [FlexibleArray] public int*[,] values; }
             public unsafe struct POINTS { public uint count; [FlexibleArray] public POINT*[,] values; }
+            public unsafe struct CORNERS { public POINT*[,,] corners; }
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)] public struct TIGHT { public byte first; public uint second; }
         }
         namespace Windows.Win32.Com
@@ -516,7 +517,8 @@ public sealed class Win32ComInterfaceTests
     [Theory(Timeout = 600000)]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Point a)", "passed")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Primary a)", "passed")]
-    [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Captured a)", "passed")]
+    // C# puts the field for a parameter that a method uses in front of all others, so these two have changed places.
+    [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Captured a)", "failed", "parameter[0].layout[0].name", "x", "y", "Windows has y at byte 4.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(long a)", "incomplete", "parameter[0]", "POINT", "long", "long can have the size of POINT, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(int a)", "failed", "parameter[0]", "POINT", "int")]
     // Both halves of the number are in the struct. In the other struct, a part of it gets lost.
@@ -587,7 +589,7 @@ public sealed class Win32ComInterfaceTests
     // A COM object hands out text that the caller has to release, and .NET does so.
     [InlineData("HRESULT M([Out] CLASS* a)", "[PreserveSig] int M(out Class a)", "passed")]
     [InlineData("HRESULT M([In] RECORDS* a)", "[PreserveSig] int M(in Records a)", "incomplete", "parameter[0].layout[0]", "RECORDA*", "Record*",
-        "The metadata has RECORDA here, and the code fits RECORDW. The metadata often names the struct for ANSI text, also where Windows takes RECORDW.")]
+        "The metadata has RECORDA here, and the code fits RECORDW. The metadata often names the one for ANSI text, also where Windows takes RECORDW.")]
     [InlineData("HRESULT M([Out] HELD* a)", "[PreserveSig] int M(out Held a)", "failed", "parameter[0]", "HELD*", "Held*", "The runtime cannot make an object for the handle that Windows puts into Held.")]
     [InlineData("HRESULT M([Out] HANDLE* a)", "[PreserveSig] int M(out SafeHandle a)", "failed", "parameter[0]", "HANDLE*", "SafeHandle*", "SafeHandle is abstract, so the runtime cannot make one of a handle that it gets.")]
     public void The_fields_of_a_struct_count_as_well(string native, string managed, string result, string? property = null, string? expected = null, string? actual = null, string? reason = null) =>
@@ -628,9 +630,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("struct Mine { public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(8)] public long Number; }", "passed", true, "The code does not name every field that Windows has.")]
     [InlineData("struct Mine { public byte Kind; public Part Content; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(0)] public long Number; }", "passed", true, "The code does not name every field that Windows has.")]
     [InlineData("struct Mine { public Part Content; } [StructLayout(LayoutKind.Explicit, Size = 24)] public struct Part { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public long Number; }", "passed", true, "The code does not name every field that Windows has.")]
-    [InlineData("struct Mine { public long First; public Part Content; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(0)] public long Number; [FieldOffset(8)] public uint Tail; }", "failed")]
+    [InlineData("struct Mine { public long First; public Part Content; } [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Part { [FieldOffset(0)] public long Number; [FieldOffset(8)] public uint Tail; }", "incomplete")]
     [InlineData("struct Mine { public byte Kind; public byte Padding; public long Content; public uint Tail; }", "incomplete")]
-    [InlineData("struct Mine { public long Content; public long Second; public uint Tail; }", "failed")]
+    [InlineData("struct Mine { public long Content; public long Second; public uint Tail; }", "incomplete")]
     // In a union, nobody says which field is meant. Outside of one, half a number is never right.
     [InlineData("[StructLayout(LayoutKind.Explicit, Size = 24)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(8)] public short Content; [FieldOffset(16)] public uint Tail; }", "incomplete", true,
         "At byte 8, Windows has a number of 8 bytes, and the code has a number of 2 bytes.")]
@@ -1411,26 +1413,29 @@ public sealed class Win32ComInterfaceTests
     });
 
     // C# has no field with an array inside, as the metadata has them. So the samples have a table of pointers in its place, and
-    // this turns its signature into the shorter one of int[1], POINT[1] or char[32]. Nobody reads the bytes that are left.
+    // this turns its signature into the shorter one of int[1], POINT[1] or char[32]. With a third dimension, it becomes POINT[2].
+    // Nobody reads the bytes that are left.
     private static byte[] WithArrays(byte[] image)
     {
         const byte pointer = 0x0f, table = 0x14, structure = 0x11, character = 0x03, integer = 0x08;
-        byte[] shape = [2, 0, 2, 0, 0];
+        byte[] shape = [2, 0, 2, 0, 0], deeper = [3, 0, 3, 0, 0, 0];
         int found = 0;
-        for (int place = 0; place < image.Length - 9; place++)
+        for (int place = 0; place < image.Length - 10; place++)
         {
             if (image[place] != table || image[place + 1] != pointer || image[place + 2] is not (structure or character or integer))
                 continue;
             byte element = image[place + 2];
-            int end = place + (element == structure ? 4 : 3);
-            if (!image.AsSpan(end, shape.Length).SequenceEqual(shape))
+            // The number of a type takes two bytes if it is over 127.
+            int end = place + (element != structure ? 3 : image[place + 3] < 0x80 ? 4 : 5);
+            bool isDeeper = image.AsSpan(end, deeper.Length).SequenceEqual(deeper);
+            if (!isDeeper && !image.AsSpan(end, shape.Length).SequenceEqual(shape))
                 continue;
             image.AsSpan(place + 2, end - place - 2).CopyTo(image.AsSpan(place + 1));
-            new byte[] { 1, 1, (byte)(element == character ? 32 : 1), 0, 0, 0 }.CopyTo(image, end - 1);
+            new byte[] { 1, 1, (byte)(element == character ? 32 : isDeeper ? 2 : 1), 0, 0, 0 }.CopyTo(image, end - 1);
             found++;
         }
 
-        Assert.Equal(3, found);
+        Assert.Equal(4, found);
         return image;
     }
 }

@@ -4,7 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -30,21 +32,27 @@ internal sealed partial class Win32PInvoke
             return found;
         bool isWide = one == "failed" || two == "passed";
         found = isWide ? other : found;
-        return [found[0] with { Result = "incomplete", Reason = Sentences(DoubtAboutText(native, wide, isWide), found[0].Reason) }, .. found.Skip(1)];
+        return [found[0] with { Result = "incomplete", Reason = Sentences(DoubtAboutText(native.Name, wide.Name, isWide), found[0].Reason) }, .. found.Skip(1)];
 
-        List<Property> Compare(AbiStruct native) =>
-        [
-            CompareLayouts(name, native, managed, pointerSize, pointer, hint),
-            // A union can have several fields in one place.
-            .. CompareFields(image, native, managed, pointerSize, isInput).GroupBy(field => field.Offset).Select(fields => fields.MaxBy(field => Severity(field.Comparison)))
-                .Select(field => new Property(FormattableString.Invariant($"{name}[{field.Offset}]"), field.Comparison.Result, field.Native.Name, field.Managed.Name,
-                    Sentences(field.Comparison.Reason, HintOf(field.Managed)))),
-        ];
+        List<Property> Compare(AbiStruct native)
+        {
+            Property layout = CompareLayouts(name, native, managed, pointerSize, pointer, hint);
+            return
+            [
+                layout,
+                // A union can have several fields in one place.
+                .. CompareFields(image, native, managed, pointerSize, isInput).GroupBy(field => field.Offset).Select(fields => fields.MaxBy(field => Severity(field.Comparison)))
+                    .Select(field => new Property(FormattableString.Invariant($"{name}[{field.Offset}]"), field.Comparison.Result, field.Native.Name, field.Managed.Name,
+                        Sentences(field.Comparison.Reason, HintOf(field.Managed)))),
+                .. (layout.Result == "failed" ? [] : MovedFields(native, managed, pointerSize))
+                    .Select(field => new Property(FormattableString.Invariant($"{name}[{field.Offset}].name"), field.Result, field.Native, field.Managed, field.Reason)),
+            ];
+        }
     }
 
     // The metadata does not say which of the two structs a function without a letter takes.
-    private static string DoubtAboutText(AbiStruct native, AbiStruct wide, bool isWide) =>
-        $"The metadata has {native.Name} here, and the code fits {(isWide ? wide.Name : "only that one")}. The metadata often names the struct for ANSI text, also where Windows takes {wide.Name}.";
+    private static string DoubtAboutText(string native, string wide, bool isWide) =>
+        $"The metadata has {native} here, and the code fits {(isWide ? wide : "only that one")}. The metadata often names the one for ANSI text, also where Windows takes {wide}.";
 
     // The same for a field, a callback or another struct, where only the worst difference counts.
     private Comparison CompareField(MetadataImage image, Abi native, Abi managed, int pointerSize, bool isInput)
@@ -61,7 +69,7 @@ internal sealed partial class Win32PInvoke
         if (!isAnsi && one.Wide?.Invoke() is { } wide && Worst(wide) is var better && better.Result != result.Result)
         {
             bool isWide = Severity(better) < Severity(result);
-            result = Undecided(Sentences(DoubtAboutText(one, wide, isWide), (isWide ? better : result).Reason)!);
+            result = Undecided(Sentences(DoubtAboutText(one.Name, wide.Name, isWide), (isWide ? better : result).Reason)!);
         }
 
         return compared[key] = result;
@@ -76,9 +84,80 @@ internal sealed partial class Win32PInvoke
                     worst = new(difference.Result, Sentences(FormattableString.Invariant($"At byte {offset}, Windows has {wanted.Name}, and the code has {found.Name}."), difference.Reason, HintOf(found)));
             }
 
+            foreach (var (offset, expected, actual, result, reason) in worst.Result == "failed" ? [] : MovedFields(native, other, pointerSize))
+            {
+                Comparison moved = new(result, Sentences(FormattableString.Invariant($"At byte {offset}, Windows has {expected ?? "no field"}, and the code has {actual}."), reason));
+                if (Severity(moved) > Severity(worst))
+                    worst = moved;
+            }
+
             return worst;
         }
     }
+
+    // Two fields of the same size can change places, and the bytes do not show it. Only their names do. A single name can be the same
+    // by accident. But it is no coincidence if several have changed places among each other, or have moved by the same distance.
+    private static IEnumerable<(long Offset, string? Native, string Managed, string Result, string Reason)> MovedFields(AbiStruct native, AbiStruct managed, int pointerSize)
+    {
+        int size = PointerSizes(pointerSize)[^1];
+        if (managed.IsBuiltIn || native.Layout(size) is not { } expected || managed.Layout(size) is not { } actual)
+            return [];
+
+        // A name that the code also has in the right place has not moved from there.
+        var names = expected.Names.Where(field => !Invented.IsMatch(field.Name)).ToLookup(field => (field.Offset, field.Size), field => field.Name);
+        var own = actual.Names.ToLookup(field => (field.Offset, field.Size), field => field.Name);
+        var moved = new Dictionary<(long Offset, long Size), (string Name, long[] Places)>();
+        foreach (var (offset, length, name) in actual.Names.Where(field => !Reserved.IsMatch(Plain(field.Name))))
+        {
+            if (names[(offset, length)].Any(other => IsSameField(other, name)))
+                continue;
+            long[] places = [.. names.Where(place => place.Key.Size == length && place.Any(other => IsSameField(other, name)) && !own[place.Key].Any(other => IsSameField(other, name)))
+                .Select(place => place.Key.Offset)];
+            if (places.Length != 0)
+                moved.TryAdd((offset, length), (name, places));
+        }
+
+        ILookup<long, string> distances = moved.SelectMany(field => field.Value.Places, (field, place) => (Distance: place - field.Key.Offset, field.Value.Name)).Distinct().ToLookup(field => field.Distance, field => field.Name);
+        return moved.Select(field =>
+        {
+            var ((offset, length), (name, places)) = field;
+            long? sure = LeadsBack(offset, length) ?? places.Cast<long?>().FirstOrDefault(place => distances[place!.Value - offset].Count() > 1);
+            return (offset, names[(offset, length)].FirstOrDefault(), name, sure is null ? "incomplete" : "failed", FormattableString.Invariant($"Windows has {name} at byte {sure ?? places[0]}."));
+        });
+
+        // The next place on the way from name to name that ends where it has begun, or null if there is no such way.
+        long? LeadsBack(long start, long length)
+        {
+            foreach (long first in moved[(start, length)].Places)
+            {
+                var seen = new HashSet<long>();
+                var open = new Stack<long>([first]);
+                while (open.TryPop(out long place))
+                {
+                    if (place == start)
+                        return first;
+                    if (seen.Add(place) && moved.TryGetValue((place, length), out var next))
+                    {
+                        foreach (long other in next.Places)
+                            open.Push(other);
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
+    // The metadata gives a name to a union or to a group of bits that has none.
+    private static readonly Regex Invented = new("^(?:Anonymous|_bitfield)[0-9]*$", RegexOptions.CultureInvariant);
+
+    // What nobody uses can have any name.
+    private static readonly Regex Reserved = new("^.{0,4}(?:RESERVED|PADDING|PAD|UNUSED|SPARE|FILLER|DUMMY)[0-9]*$", RegexOptions.CultureInvariant);
+
+    // C# often leaves out what the start of a name says about its type, so dwFlags is Flags there.
+    private static bool IsSameField(string one, string other) => Plain(one) == Plain(other) || Plain(WithoutType(one)) == Plain(other) || Plain(one) == Plain(WithoutType(other));
+
+    private static string WithoutType(string name) => name.TrimStart('_') is var text && text.AsSpan().IndexOfAnyExceptInRange('a', 'z') is > 0 and var start && char.IsUpper(text[start]) ? text[start..] : name;
 
     // What the fields lead to does not show in the layout: text, functions, objects and other structs. Returns only the differences.
     private IEnumerable<(long Offset, Abi Native, Abi Managed, Comparison Comparison)> CompareFields(MetadataImage image, AbiStruct native, AbiStruct managed, int pointerSize, bool isInput)
@@ -152,9 +231,11 @@ internal sealed partial class Win32PInvoke
             }
         }
 
-        // A struct can have a field for its size, so that code for an older version still works. And behind a plain pointer, there
-        // can be more than the struct. Nobody reads the unused bytes after its last field.
-        if (isTarget && actual.Size < expected.Size && (native.SizeField is not null || !pointer!.IsVariable) && actual.Fields.Count != 0 &&
+        // A struct can have a field for its size, so that code for an older version still works. Then Windows also finds the next
+        // one in an array. And behind a plain pointer, there can be more than the struct. Nobody reads the unused bytes after its
+        // last field.
+        bool canVary = isTarget || pointer is not null && native.SizeField is not null;
+        if (canVary && actual.Size < expected.Size && (native.SizeField is not null || !pointer!.IsVariable) && actual.Fields.Count != 0 &&
             actual.Fields.Max(field => field.Offset + field.Size) is var end &&
             CompareStorage(expected with { Size = actual.Size, Fields = [.. expected.Fields.Where(field => field.Offset < end)] }, actual) == "passed")
         {
@@ -163,7 +244,7 @@ internal sealed partial class Win32PInvoke
         }
 
         // Behind a pointer, more bytes than Windows knows do no harm.
-        bool isLonger = isTarget && actual.Size > expected.Size && expected.Fields.ToHashSet().IsSubsetOf(actual.Fields);
+        bool isLonger = canVary && actual.Size > expected.Size && expected.Fields.ToHashSet().IsSubsetOf(actual.Fields);
         string result = isLonger ? "incomplete" : CompareStorage(expected, actual);
         return new(result, result == "passed" ? expected.Fields.Any(field => !actual.Fields.Any(field.Overlaps)) ? "The code does not name every field that Windows has." : null
             : isLonger ? FormattableString.Invariant($"The struct begins like the one in Windows, but has {actual.Size} bytes instead of {expected.Size}. Some methods take a longer struct as well.")
@@ -177,8 +258,9 @@ internal sealed partial class Win32PInvoke
             var (offset, native, managed) = (cuts.Length != 0 ? cuts : actual.Fields.Except(expected.Fields)).Select(field => (field.Offset, Native: At(expected, field.Offset), Managed: (LayoutField?)field))
                 .Concat(cuts.Length != 0 ? [] : LeftOut(expected, actual).Select(field => (field.Offset, Native: (LayoutField?)field, Managed: At(actual, field.Offset)))).MinBy(place => place.Offset);
             string wanted = Name(native), found = Name(managed);
+            bool readsMore = native is not null && managed is { } field && !BytesOf(expected.Fields).IsSupersetOf(BytesOf([field]));
             return Sentences(wanted == found ? FormattableString.Invariant($"At byte {offset}, the code has {found}, and Windows has one at byte {native?.Offset}.")
-                : FormattableString.Invariant($"At byte {offset}, Windows has {wanted}, and the code has {found}."),
+                : FormattableString.Invariant($"At byte {offset}, Windows has {wanted}, and the code has {found}."), readsMore ? "Some of these bytes are unused in Windows, so they can have any content." : null,
                 actual.Types.Where(field => field.Offset == offset).Select(field => field.Type.Hint).FirstOrDefault());
 
             static LayoutField? At(LayoutStorage layout, long offset) => layout.Fields.Where(field => field.Offset <= offset && offset < field.Offset + field.Size).Cast<LayoutField?>().FirstOrDefault();
@@ -212,7 +294,7 @@ internal sealed partial class Win32PInvoke
         foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsStatic))
         {
             Abi read = FieldOf(type, field, marshalling);
-            string name = $"{type.Name}.{(field.AssociatedSymbol ?? field).Name}";
+            string name = $"{type.Name}.{NameOf(field)}";
             if ((read is AbiArray { Element: var element } ? element : read) is var single && single is AbiUnknown unknown)
                 return (name, unknown);
             if (single is AbiStruct inner && inner.Layout(pointerSize) is null)
@@ -260,6 +342,9 @@ internal sealed partial class Win32PInvoke
         }
     }
 
+    // The compiler makes the field of a property, and of a parameter that a method uses. The latter comes first in the struct.
+    private static string NameOf(IFieldSymbol field) => (field.AssociatedSymbol ?? field).Name is var name && name.StartsWith('<') && name.IndexOf('>') is > 1 and var end ? name[1..end] : field.AssociatedSymbol?.Name ?? name;
+
     private static AttributeData? LayoutOf(ITypeSymbol type) => InteropAttribute(type.GetAttributes(), "StructLayoutAttribute");
 
     private static AttributeData? InlineLength(ITypeSymbol type) =>
@@ -270,23 +355,26 @@ internal sealed partial class Win32PInvoke
     {
         bool isUnicode = IsUnicode(NumberOf(LayoutOf(type), "CharSet") ?? DefaultCharSet(type.ContainingModule));
         Marshalling within = (marshalling.IsBuiltIn ? new Marshalling(isUnicode ? "PWSTR" : "PSTR", Rules.Field) : marshalling.IsDisabled ? Disabled : Untouched) with { Depth = marshalling.Depth + 1 };
-        if (!field.IsFixedSizeBuffer && InlineLength(type) is null)
+        if (field is not { IsFixedSizeBuffer: true, Type: IPointerTypeSymbol { PointedAtType: var item } })
             return ManagedType(field.Type, field.GetAttributes(), within);
 
-        // The runtime cannot convert the elements of a fixed buffer. It leaves them alone only if there is nothing to convert.
-        ITypeSymbol item = field is { IsFixedSizeBuffer: true, Type: IPointerTypeSymbol { PointedAtType: var element } } ? element : field.Type;
+        // The runtime converts only the first element of a fixed buffer. It leaves all of them alone if there is nothing to convert.
         if (marshalling.IsBuiltIn && (item.SpecialType is SpecialType.System_Boolean || item.SpecialType is SpecialType.System_Char && !isUnicode))
             return new AbiUnknown(item.Name, "The runtime cannot convert the elements of a fixed buffer.");
-        Abi one = ManagedType(item, [], within with { Text = null, Rules = Rules.None });
-        return field.IsFixedSizeBuffer ? new AbiArray(one, field.FixedSize) : one;
+        return new AbiArray(ManagedType(item, [], within with { Text = null, Rules = Rules.None }), field.FixedSize);
     }
+
+    // .NET has buffers for 2 to 16 elements, such as InlineArray16 with bytes in it.
+    private static (ITypeSymbol Item, int Count)? BufferOf(ITypeSymbol type) =>
+        type is INamedTypeSymbol { TypeArguments: [var item], DeclaringSyntaxReferences.Length: 0 } && type.ContainingNamespace?.ToDisplayString() == "System.Runtime.CompilerServices" &&
+        type.Name.StartsWith("InlineArray", StringComparison.Ordinal) && int.TryParse(type.Name["InlineArray".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out int count) ? (item, count) : null;
 
     /// <summary>The layout of a C# type, or null if HAIRS cannot tell it.</summary>
     /// <param name="marshalling">Who hands it over.</param>
     private static LayoutStorage? Layout(ITypeSymbol type, int pointerSize, Marshalling marshalling)
     {
         // A struct of the framework comes without its private fields, and fields in several parts of a type have no order.
-        if (marshalling.Depth >= DeepestLayout || type is not INamedTypeSymbol { TypeKind: TypeKind.Struct or TypeKind.Class, IsGenericType: false, IsRefLikeType: false } ||
+        if (marshalling.Depth >= DeepestLayout || type is not INamedTypeSymbol { TypeKind: TypeKind.Struct or TypeKind.Class, IsRefLikeType: false } named || named.TypeArguments.Any(argument => argument.TypeKind is TypeKind.TypeParameter) ||
             type.TypeKind is TypeKind.Class && type.BaseType?.SpecialType is not SpecialType.System_Object || type.DeclaringSyntaxReferences.Length == 0 ||
             type.DeclaringSyntaxReferences.Length > 1 && type.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsStatic).Select(PartOf).Distinct().Count() > 1 ||
             type.GetMembers().OfType<IEventSymbol>().Any(member => !member.IsStatic) ||
@@ -300,19 +388,19 @@ internal sealed partial class Win32PInvoke
         if (kind is not (sequential or explicitly))
             return null;
 
-        var fields = new List<(long? Offset, LayoutStorage Storage)>();
+        var fields = new List<(long? Offset, LayoutStorage Storage, string Name)>();
         foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsStatic))
         {
             int? offset = kind == explicitly && InteropAttribute(field.GetAttributes(), "FieldOffsetAttribute")?.ConstructorArguments is [var position] ? NumberOf(position) : null;
             if (kind == explicitly && offset is null || StorageOf(FieldOf(type, field, marshalling), pointerSize) is not { } storage)
                 return null;
-            fields.Add((offset, storage));
+            fields.Add((offset, storage, NameOf(field)));
         }
 
         if (kind == explicitly && MisplacedObject(type, pointerSize) is not null)
             return null;
         if (inline is not null)
-            return fields is [var (_, item)] && inline.ConstructorArguments is [var length] && NumberOf(length) is { } count ? Repeat(item, count) : null;
+            return fields is [var (_, item, _)] && inline.ConstructorArguments is [var length] && NumberOf(length) is { } count ? Repeat(item, count) : null;
         return Layout(kind == explicitly, NumberOf(layout, "Pack") ?? 0, NumberOf(layout, "Size") ?? 0, fields, pointerSize);
 
         // A property or a parameter can stand for the field.
@@ -320,7 +408,7 @@ internal sealed partial class Win32PInvoke
     }
 
     private static LayoutStorage? StorageOf(string[] fields, int pointerSize) =>
-        Layout(false, 0, 0, [.. fields.Select(code => ((long?)null, StorageOf(new AbiNumber(code, code), pointerSize)!))], pointerSize);
+        Layout(false, 0, 0, [.. fields.Select(code => ((long?)null, StorageOf(new AbiNumber(code, code), pointerSize)!, ""))], pointerSize);
 
     // What a field takes up, or null if HAIRS cannot tell it.
     private static LayoutStorage? StorageOf(Abi abi, int pointerSize) => abi switch
@@ -346,6 +434,7 @@ internal sealed partial class Win32PInvoke
         {
             Stated = [.. starts.SelectMany(start => element.Stated.Select(part => (start + part.Offset, part.Size)))],
             Types = [.. types[true], .. starts.SelectMany(start => types[false].Select(field => (start + field.Offset, field.Type)))],
+            Names = [.. starts.SelectMany(start => element.Names.Select(field => (start + field.Offset, field.Size, field.Name)))],
         };
     }
 }

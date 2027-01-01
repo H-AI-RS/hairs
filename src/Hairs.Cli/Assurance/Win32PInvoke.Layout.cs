@@ -473,18 +473,18 @@ internal sealed partial class Win32PInvoke
             : !expected.Fields.Except(actual.Fields).Any() && others.All(part => expected.Fields.Any(field => field.Contains(part))) ? "passed" : "incomplete";
     }
 
-    // The fields that contradict Windows, because they cover only a part of a number, or more than that. If the code has the same
-    // numbers as Windows there as well, such a field is only another view of them.
+    // The fields that contradict Windows, because they cover only a part of a number. If the code has the same numbers as Windows
+    // there as well, such a field is only another view of them. Unused bytes do no harm as long as nobody reads them.
     private static IEnumerable<LayoutField> Cuts(LayoutStorage expected, LayoutStorage actual)
     {
         HashSet<LayoutField> own = [.. actual.Fields];
-        HashSet<long> native = BytesOf(expected.Fields), managed = BytesOf(actual.Fields);
+        HashSet<long> managed = BytesOf(actual.Fields);
         return actual.Fields.Except(expected.Fields).Where(field =>
         {
             // In a union, nobody says which alternative a field is for, so one that fits is enough.
             LayoutField[] covered = [.. expected.Fields.Where(field.Overlaps)];
             bool isUnion = covered.Where((one, index) => covered[(index + 1)..].Any(one.Overlaps)).Any();
-            return !covered.All(own.Contains) && (!native.IsSupersetOf(BytesOf([field])) || !isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))) ||
+            return !covered.All(own.Contains) && (!isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))) ||
                 !covered.Any(other => other.Contains(field)) && (IsInside(field.Offset) || IsInside(field.Offset + field.Size)));
 
             // Whether a place is in the middle of a number, and nowhere between two.
@@ -608,6 +608,9 @@ internal sealed partial class Win32PInvoke
         /// <summary>What the pointers and the handles in it are for, and the characters, because their places do not show that.</summary>
         internal IReadOnlyList<(long Offset, Abi Type)> Types { get; init; } = [];
 
+        /// <summary>The names of the fields, also of those inside of others. Two of the same size differ in nothing else.</summary>
+        internal IReadOnlyList<(long Offset, long Size, string Name)> Names { get; init; } = [];
+
         /// <summary>Where a list of any length begins, and what each of its elements takes up. It can only be at the end.</summary>
         internal (long Offset, LayoutStorage Element)? List { get; init; }
     }
@@ -630,7 +633,7 @@ internal sealed partial class Win32PInvoke
             return null;
 
         bool isExplicit = kind == TypeAttributes.ExplicitLayout;
-        var fields = new List<(long? Offset, LayoutStorage Storage)>();
+        var fields = new List<(long? Offset, LayoutStorage Storage, string Name)>();
         foreach (FieldDefinition field in type.GetFields().Select(image.Reader.GetFieldDefinition).Where(field => !field.Attributes.HasFlag(FieldAttributes.Static)))
         {
             Abi abi = field.DecodeSignature(new NativeTypes(image, processors, type, depth + 1), null);
@@ -638,7 +641,7 @@ internal sealed partial class Win32PInvoke
                 return null;
             if (abi is AbiArray { Element: var element } && AttributeValue(image.Reader, field.GetCustomAttributes(), Annotations, "FlexibleArrayAttribute") is not null)
                 storage = storage with { List = (0, StorageOf(element, pointerSize)!) };
-            fields.Add((isExplicit ? field.GetOffset() : null, storage));
+            fields.Add((isExplicit ? field.GetOffset() : null, storage, image.Reader.GetString(field.Name)));
         }
 
         TypeLayout layout = type.GetLayout();
@@ -646,7 +649,7 @@ internal sealed partial class Win32PInvoke
     }
 
     // The rules of C, which .NET follows as well. A field without an offset comes after the one before it.
-    private static LayoutStorage? Layout(bool isExplicit, int packing, int declaredSize, IReadOnlyList<(long? Offset, LayoutStorage Storage)> fields, int pointerSize)
+    private static LayoutStorage? Layout(bool isExplicit, int packing, int declaredSize, IReadOnlyList<(long? Offset, LayoutStorage Storage, string Name)> fields, int pointerSize)
     {
         if (fields.Count == 0)
             return null;
@@ -659,10 +662,11 @@ internal sealed partial class Win32PInvoke
         var storages = new List<LayoutField>();
         var stated = new List<(long Offset, long Size)>();
         var types = new List<(long Offset, Abi Type)>();
+        var names = new List<(long Offset, long Size, string Name)>();
         (long Offset, LayoutStorage Element)? list = null;
         long extent = 0;
         int alignment = 1;
-        foreach (var (position, storage) in fields)
+        foreach (var (position, storage, name) in fields)
         {
             int fieldAlignment = Math.Min(pack, storage.Alignment);
             long offset = position ?? Align(extent, fieldAlignment);
@@ -674,6 +678,8 @@ internal sealed partial class Win32PInvoke
             storages.AddRange(storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset }));
             stated.AddRange(storage.Stated.Select(inner => (offset + inner.Offset, inner.Size)));
             types.AddRange(storage.Types.Select(inner => (offset + inner.Offset, inner.Type)));
+            names.Add((offset, storage.Size, name));
+            names.AddRange(storage.Names.Select(inner => (offset + inner.Offset, inner.Size, inner.Name)));
             list = storage.List is var (start, element) ? (offset + start, element) : null;
             descriptions.Add(isExplicit || pointerSize != 0
                 ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);
@@ -687,7 +693,7 @@ internal sealed partial class Win32PInvoke
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
-        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Types = types, List = isExplicit ? null : list };
+        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Types = types, Names = names, List = isExplicit ? null : list };
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;

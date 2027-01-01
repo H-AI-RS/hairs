@@ -28,6 +28,8 @@ internal sealed partial class DeterministicVerification
     private const string Win32 = "win32-pinvoke";
     private const string Win32Constant = "win32-constant";
     private const string Win32Interface = "win32-com-interface";
+    private const string Win32Struct = "win32-struct";
+    private const string Win32Delegate = "win32-delegate";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -63,7 +65,7 @@ internal sealed partial class DeterministicVerification
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Win32PInvoke.Property>? Properties = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Win32PInvoke.Evidence? Win32 = null);
 
-    /// <summary>An import, a COM interface or a constant that no catalog mentions.</summary>
+    /// <summary>An import, a COM interface, a struct, a delegate or a constant that no catalog mentions.</summary>
     internal sealed record Unreferenced(string File, string Assembly, string Subject, string Kind, int Line);
 
     /// <summary>The rule for code that contradicts its approved reference, and for a policy that cannot be applied.</summary>
@@ -176,7 +178,7 @@ internal sealed partial class DeterministicVerification
             Actual = property.Actual is { } actual ? Win32PInvoke.InCSharp(actual) : null,
         };
 
-    private static bool IsLayout(Win32PInvoke.Property property) => property.Name.EndsWith(".layout", StringComparison.Ordinal);
+    private static bool IsLayout(Win32PInvoke.Property property) => property.Name == "layout" || property.Name.EndsWith(".layout", StringComparison.Ordinal);
 
     private static string Difference(Win32PInvoke.Property property)
     {
@@ -302,7 +304,7 @@ internal sealed partial class DeterministicVerification
                 : null;
             // What is compared with Windows is read as the selected build sees it, unless every build sees the same.
             SyntaxTree? selected = file is { Indexable: true } &&
-                entries.Any(entry => entry.Scope is Win32 or Win32Interface || entry.Scope == Win32Constant && unusable is not null)
+                entries.Any(entry => entry.Scope is Win32 or Win32Interface or Win32Struct or Win32Delegate || entry.Scope == Win32Constant && unusable is not null)
                 ? project?.TreeFor(file.Source.RelativePath) : null;
             var selectedUnits = selected is not null &&
                 !selected.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -325,7 +327,7 @@ internal sealed partial class DeterministicVerification
                 foreach (Entry entry in targets)
                 {
                     string? severalEntries = targets.Count() > 1 ? $"{catalog} has several entries for this declaration." : null;
-                    if (entry.Scope is Win32 or Win32Interface or Win32Constant)
+                    if (entry.Scope is Win32 or Win32Interface or Win32Struct or Win32Delegate or Win32Constant)
                     {
                         // Every build sees a constant in a file without #if, so no build has to be selected.
                         bool usesBuild = entry.Scope != Win32Constant || unusable is not null;
@@ -346,11 +348,13 @@ internal sealed partial class DeterministicVerification
                                 $"{project.Path} does not compile this file in the selected build."
                             : doubt is not null ? doubt
                             : selectedUnits is null ? "The file does not parse."
-                            : $"The file has no {entry.Scope switch { Win32 => "method", Win32Interface => "interface", _ => "declaration" }} with this name in the selected build.";
+                            : $"The file has no {entry.Scope switch { Win32 => "method", Win32Interface => "interface", Win32Struct => "struct", Win32Delegate => "delegate", _ => "declaration" }} with this name in the selected build.";
                         NamedValue? value = entry.Scope != Win32Constant ? null : declaration is null ? NamedValue.Missing(missing) : NamedValue.Read(declaration);
                         Win32PInvoke.Evidence? details = several is not null ? null
                             : value is not null ? win32.CheckConstant(value, entry.Win32!, project)
                             : entry.Scope == Win32Interface ? win32.CheckInterface(declaration as InterfaceDeclarationSyntax, entry.Win32!, project, missing, projects.All)
+                            : entry.Scope == Win32Struct ? win32.CheckStruct(declaration as TypeDeclarationSyntax, entry.Win32!, project, missing)
+                            : entry.Scope == Win32Delegate ? win32.CheckDelegate(declaration as DelegateDeclarationSyntax, entry.Win32!, project, missing)
                             : win32.Check(declaration as MethodDeclarationSyntax, entry.Win32!, project, missing);
                         // With another type, a person has to see whether the value still means the same where it is used.
                         bool counts = !usesBuild && value is { IsUnmistakable: true } && details is { Result: "passed", IsExact: true } && CanCount(unit);
@@ -361,7 +365,13 @@ internal sealed partial class DeterministicVerification
                             declared is [var compared] ? compared.Unit.DeclarationLine + 1 : unit?.Line, several, Win32: details));
                         continue;
 
-                        bool IsKind(ScannedDeclaration other) => entry.Scope != Win32 || other.Declaration is MethodDeclarationSyntax;
+                        bool IsKind(ScannedDeclaration other) => entry.Scope switch
+                        {
+                            Win32 => other.Declaration is MethodDeclarationSyntax,
+                            Win32Struct => other.Declaration is TypeDeclarationSyntax and not InterfaceDeclarationSyntax,
+                            Win32Delegate => other.Declaration is DelegateDeclarationSyntax,
+                            _ => true,
+                        };
                     }
 
                     DeclarationFacts expected = DeclarationFacts.Read(SyntaxFactory.ParseMemberDeclaration(entry.Declaration!), entry.Scope == Native, statedOnly: true);
@@ -417,13 +427,14 @@ internal sealed partial class DeterministicVerification
     {
         var listed = entries.Select(entry => (entry.File, entry.Assembly, entry.Subject)).ToHashSet();
         WithoutReference.AddRange(NamedDeclarations(plan, symbols)
-            .Where(found => found.Kind is "import" or "interface" or "constant" && !listed.Contains((found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name)))
+            .Where(found => found.Kind is "import" or "interface" or "struct" or "delegate" or "constant" && !listed.Contains((found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name)))
             .Select(found => new Unreferenced(found.File.Source.RelativePath, found.File.Source.Assembly, found.Unit.Name, found.Kind, found.Unit.DeclarationLine + 1)));
     }
 
     /// <summary>
-    /// The imports, COM interfaces, constants and enums of a component, whether a catalog mentions them or not, and the GUIDs
-    /// and handles that HAIRS cannot read.
+    /// The imports, COM interfaces, structs, delegates, constants and enums of a component, whether a catalog mentions them or
+    /// not, and the GUIDs and handles that HAIRS cannot read. A struct or a delegate is "plain" if it does not say that it is for
+    /// other code than C#.
     /// </summary>
     private static IEnumerable<(AssurancePlannedFile File, MemberDeclarationSyntax Declaration, AssuranceScannedUnit Unit, string Kind)> NamedDeclarations(
         AssurancePlan plan, IReadOnlyList<string>? symbols)
@@ -435,7 +446,7 @@ internal sealed partial class DeterministicVerification
             foreach (var (declaration, unit, _) in CSharpAssuranceScanner.Units(tree, AssuranceExemptionPredicate.Strict, AssuranceNamedValues.Watched))
             {
                 // A GUID or a handle made of literals is a constant in all but name. Some of them are not exempt.
-                string? kind = declaration is EnumDeclarationSyntax ? "enum" : Win32PInvoke.IsComInterface(declaration) ? "interface" : DeclarationFacts.KindOf(declaration) ?? (declaration is not FieldDeclarationSyntax field ? null
+                string? kind = declaration is EnumDeclarationSyntax ? "enum" : Win32PInvoke.IsComInterface(declaration) ? "interface" : Win32PInvoke.KindOfType(declaration) ?? DeclarationFacts.KindOf(declaration) ?? (declaration is not FieldDeclarationSyntax field ? null
                     : unit.Exemption == AssuranceVocabulary.NamedValue || NamedValue.Read(field).Problem is null ? "constant"
                     : NamedValue.CanBeFromWindows(field) ? "unreadable" : null);
                 if (kind is not null)
@@ -458,6 +469,9 @@ internal sealed partial class DeterministicVerification
             Win32 => entry.Declaration is null && entry.Win32 is { Member: null, Members: null },
             Win32Constant => entry.Declaration is null && entry.Win32 is { EntryPoint: null, Documentation: null },
             Win32Interface => entry.Declaration is null && entry.Win32 is { EntryPoint: null, Documentation: null, Member: null },
+            Win32Struct => entry.Declaration is null && entry.Win32 is { EntryPoint: null, Documentation: null, Member: null, Members: null },
+            // A delegate stands for a method or for an export, or for a type of Windows if it names neither.
+            Win32Delegate => entry.Declaration is null && entry.Win32 is { Members: null, Member: null } or { Members: null, EntryPoint: null, Documentation: null },
             _ => false,
         });
 

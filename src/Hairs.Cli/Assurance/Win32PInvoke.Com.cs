@@ -160,11 +160,11 @@ internal sealed partial class Win32PInvoke
         return new("base", isBase ? "passed" : open is null ? "failed" : "incomplete", native.Bases.FirstOrDefault()?.Name, parent.Name, open);
     }
 
-    // A part of the code that is not there can only leave a type open.
+    // A part of the code that is not there can only leave a type open that HAIRS does not find, or whose fields or base it lacks.
     private static string? MissingFor(ManagedLayout compiled, List<Property> properties) => Overall(properties) == "incomplete" &&
-        properties.Any(property => property.Result == "incomplete" && OfType.IsMatch(property.Name)) ? compiled.Missing : null;
+        properties.Any(property => property is { Result: "incomplete", Reason: { } reason } && IsLost.IsMatch(reason)) ? compiled.Missing : null;
 
-    private static readonly Regex OfType = new(@"(?:^base|\.return|\.parameter\[[0-9]+\]|\.layout)$", RegexOptions.CultureInvariant);
+    private static readonly Regex IsLost = new("\\bHAIRS (?:does not find|finds no|cannot tell)\\b", RegexOptions.CultureInvariant);
 
     private const string OnlySources = "It reads the source files of the project, but no packages and no generated code.";
 

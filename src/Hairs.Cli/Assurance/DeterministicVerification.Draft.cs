@@ -71,7 +71,8 @@ internal sealed partial class DeterministicVerification
                     continue;
                 }
 
-                var (scope, place, problem) = Find(declaration, found.File);
+                string? criterion = file.Before.FirstOrDefault(known => known.Name == unit.Name)?.Annotation?.Criterion;
+                var (scope, place, problem) = Find(declaration, found.File, criterion, kind == "plain");
                 if (place.Reference is { } reference)
                 {
                     added.Add(new(found.File, found.Assembly, found.Subject, scope,
@@ -86,7 +87,7 @@ internal sealed partial class DeterministicVerification
                 {
                     unfit.Add((found, problem ?? other));
                 }
-                else if (kind != "unreadable")
+                else if (kind is not ("unreadable" or "plain"))
                 {
                     unknown.Add(found);
                 }
@@ -102,12 +103,16 @@ internal sealed partial class DeterministicVerification
             comparison.Compare(plan, [(path, result with { Entries = [.. added] })], projects, win32);
             return new(content, kept, added.Count, comparison, choices, unfit, unknown, leftOut, before);
 
-            (string Scope, Win32PInvoke.NamedPlace Place, string? Problem) Find(MemberDeclarationSyntax declaration, string file)
+            (string Scope, Win32PInvoke.NamedPlace Place, string? Problem) Find(MemberDeclarationSyntax declaration, string file, string? criterion, bool isPlain)
             {
                 if (declaration is MethodDeclarationSyntax method)
                     return (Win32, win32.FindFunction(source, method, projects.ByFile.GetValueOrDefault(file), file), null);
                 if (declaration is InterfaceDeclarationSyntax type)
                     return (Win32Interface, win32.FindInterface(source, type), null);
+                if (declaration is DelegateDeclarationSyntax function)
+                    return (Win32Delegate, win32.FindDelegate(source, function, criterion, isPlain), null);
+                if (declaration is TypeDeclarationSyntax structure)
+                    return (Win32Struct, win32.FindStruct(source, structure, criterion, isPlain), null);
                 NamedValue value = NamedValue.Read(declaration);
                 return (Win32Constant, win32.FindPlace(source, value), value.Problem);
             }

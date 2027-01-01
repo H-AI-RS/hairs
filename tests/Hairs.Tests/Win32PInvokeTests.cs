@@ -164,12 +164,13 @@ public sealed class Win32PInvokeTests
     [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
     [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
     [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
-    // A name for the padding moves nothing, and neither does a field that is left out. But a number is not read together with its padding.
+    // A name for the padding moves nothing, and neither does a field that is left out. A number that is read together with its padding
+    // can be wrong, but only if the code uses it.
     [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x64", "net10.0")]
     [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "LayoutKind.Sequential)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;\n    public int Inherit;",
         "LayoutKind.Sequential, Size = 24)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
     [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]

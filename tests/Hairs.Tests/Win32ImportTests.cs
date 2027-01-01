@@ -498,7 +498,8 @@ public sealed class Win32ImportTests
     [InlineData("SECURITY", Old, "RawSecurity*", "passed")]
     [InlineData("SECURITY", Old, "Security*", "failed", "At byte 8, Windows has a number of 4 bytes, and the code has a single byte.")]
     [InlineData("FLAGS", Old, "in Flags", "passed")]
-    [InlineData("FLAGS", Old, "in PlainFlags", "failed", "At byte 4, Windows has a single byte, and the code has a number of 4 bytes. In a struct, bool becomes BOOL unless MarshalAs says otherwise.", "x64")]
+    [InlineData("FLAGS", Old, "in PlainFlags", "incomplete",
+        "At byte 4, Windows has a single byte, and the code has a number of 4 bytes. Some of these bytes are unused in Windows, so they can have any content. In a struct, bool becomes BOOL unless MarshalAs says otherwise.", "x64")]
     [InlineData("NAMED", Old, "in Named", "passed")]
     [InlineData("NAMED", Old, "in AnsiNamed", "failed", "The struct has 36 bytes in the code, and 68 in Windows.")]
     [InlineData("NAMED", Old, "in Letters", "passed")]
@@ -527,6 +528,10 @@ public sealed class Win32ImportTests
     [InlineData("VERSIONED", Generated, "in Padded", "incomplete", "The struct begins like the one in Windows, but has only 24 of 32 bytes. That is fine as long as the code says so in cbSize.", "x64")]
     [InlineData("VERSIONED", Generated, "in Later", "incomplete", "The struct begins like the one in Windows, but has 40 bytes instead of 32. Some methods take a longer struct as well.")]
     [InlineData("VERSIONED", Generated, "in Wrong", "failed", "The struct has 8 bytes in the code, and 32 in Windows.")]
+    // In an array, nothing else says where the next one begins.
+    [InlineData("VERSIONED", Generated, "Earlier[]", "incomplete", "The struct begins like the one in Windows, but has only 12 of 32 bytes. That is fine as long as the code says so in cbSize.")]
+    [InlineData("VERSIONED", Generated, "Later[]", "incomplete", "The struct begins like the one in Windows, but has 40 bytes instead of 32. Some methods take a longer struct as well.")]
+    [InlineData("POINT", Generated, "Triple[]", "failed", "The struct has 12 bytes in the code, and 8 in Windows.")]
     // Behind a plain pointer, there can be more than the struct. Behind a reference, there is nothing else.
     [InlineData("LINK", Generated, "in Handle", "failed", "The struct has 4 bytes in the code, and 8 in Windows.")]
     [InlineData("LINK", Generated, "Handle*", "incomplete", "The struct begins like the one in Windows, but has only 4 of 8 bytes. That is fine as long as the memory behind it belongs to it as well.")]
@@ -598,7 +603,7 @@ public sealed class Win32ImportTests
         AssertProperty(Check(native, Import("DllImport(\"user32.dll\", ExactSpelling = true)", managed), platform: "x64", entryPoint: native.Contains("MA(", StringComparison.Ordinal) ? "MA" : "M"),
             property is null ? null : "parameter[0]." + property, null, null, reason, result);
 
-    private const string OftenAnsi = "The metadata often names the struct for ANSI text, also where Windows takes RECORDW.";
+    private const string OftenAnsi = "The metadata often names the one for ANSI text, also where Windows takes RECORDW.";
 
     // .NET loads a struct only if every object has a place of its own in its memory. In an inner struct, the objects come first there.
     [Theory(Timeout = 600000)]
@@ -733,10 +738,10 @@ public sealed class Win32ImportTests
     [InlineData("FILLPROC", Old, "FillBoth", "passed")]
     [InlineData("FILLPROC", Old, "FillRaw", "passed")]
     [InlineData("FILLPROC", Generated, "delegate* unmanaged<Point*, uint*, uint*, void>", "passed")]
-    [InlineData("FILLPROC", Old, "FillAll", "incomplete", "In the function, Windows hands over a value in its parameter[0], but C# does not get it.")]
-    [InlineData("FILLPROC", Old, "FillNothing", "incomplete", "In the function, Windows expects a value in its parameter[1], but C# does not hand one back.")]
+    [InlineData("FILLPROC", Old, "FillAll", "incomplete", "In the function, its parameter[0] goes the wrong way. Windows hands over a value, but C# does not get it.")]
+    [InlineData("FILLPROC", Old, "FillNothing", "incomplete", "In the function, its parameter[1] goes the wrong way. Windows expects a value, but C# does not hand one back.")]
     // Nobody reads a number that the function returns without need. A double would stay on the stack of an x86 processor.
-    [InlineData("FILLPROC", Old, "FillNumber", "incomplete", "In the function, the result is int, and Windows ignores it.")]
+    [InlineData("FILLPROC", Old, "FillNumber", "incomplete", "In the function, its result is int, and Windows has void. Windows ignores the result.")]
     [InlineData("FILLPROC", Old, "FillDouble", "failed", "In the function, its result is double, and Windows has void.")]
     // An array from Windows needs its length.
     [InlineData("DATAPROC", Old, "SizedData", "passed")]
