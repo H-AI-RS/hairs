@@ -64,7 +64,8 @@ internal sealed partial class Win32PInvoke
         internal string Culture { get; init; } = "";
         internal IReadOnlyList<LayoutFileTime>? FileTimes { get; init; }
         internal bool DisablesMarshalling { get; init; }
-        internal bool HasImplicitUsings { get; init; }
+        internal IReadOnlyList<GlobalUsing> Usings { get; init; } = [];
+        internal string? PlatformTarget { get; init; }
         internal IReadOnlyList<OtherBuild> OtherBuilds { get; init; } = [];
         internal UnknownSymbols? UnknownSymbols { get; init; }
         internal string? Problem => SymbolProblem ?? CompileProblem ?? ReferenceProblem;
@@ -159,6 +160,16 @@ internal sealed partial class Win32PInvoke
              from unit in project.UnitsOf(reference.SyntaxTree).SelectMany(named => named)
              where unit.Declaration == reference.GetSyntax()
              select project.DoubtAbout(reference.SyntaxTree.FilePath, unit.Unit.Name)).FirstOrDefault(doubt => doubt is not null);
+
+        /// <summary>Whether this project references another one, directly or not.</summary>
+        internal bool Uses(LayoutProject other) => WithReferences().Any(reference => reference != this && reference.Path == other.Path);
+
+        /// <summary>Why another build can have a class with an interface of this name that the selected one does not have, or null.</summary>
+        internal string? DoubtAboutClassesWith(string name) => SelectedPaths.Where(file => sources[file].Text?.Contains(name, StringComparison.Ordinal) == true)
+            .Select(file => Differs(file, tree => string.Join('\n', tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
+                .Where(type => type is not InterfaceDeclarationSyntax && type.BaseList?.DescendantNodes().OfType<IdentifierNameSyntax>().Any(part => part.Identifier.ValueText == name) == true)
+                .Select(type => type.Identifier.ValueText)) is { Length: > 0 } classes ? classes : null))
+            .FirstOrDefault(doubt => doubt is not null);
 
         /// <summary>
         /// Why HAIRS cannot tell how the selected build lays out structs, in this project or in one that it uses, or null.
@@ -295,7 +306,9 @@ internal sealed partial class Win32PInvoke
         string? referenceProblem = null;
         BuildSelection effectiveBuild = build;
         IReadOnlyList<LayoutFileTime>? fileTimes = null;
-        bool disablesMarshalling = false, hasImplicitUsings = false;
+        bool disablesMarshalling = false;
+        IReadOnlyList<GlobalUsing> usings = [];
+        string? platformTarget = null;
         IReadOnlyList<OtherBuild> otherBuilds = [];
         UnknownSymbols? unknownSymbols = null;
         var symbolImports = new List<LayoutSource>();
@@ -322,7 +335,8 @@ internal sealed partial class Win32PInvoke
             referenceProblem = inputs.ReferenceProblem;
             fileTimes = inputs.FileTimes.Count == 0 ? null : inputs.FileTimes;
             disablesMarshalling = inputs.DisablesMarshalling;
-            hasImplicitUsings = inputs.HasImplicitUsings;
+            usings = inputs.Usings;
+            platformTarget = inputs.PlatformTarget;
             otherBuilds = inputs.OtherBuilds;
             unknownSymbols = inputs.UnknownSymbols;
             if (inputs.ProjectReferences is null)
@@ -354,7 +368,7 @@ internal sealed partial class Win32PInvoke
 
         LayoutReferences Result(bool supported) => new(fingerprint, references, supported, effectiveBuild, symbols, symbolProblem,
             symbolImports.Count == 0 ? null : symbolImports, compileFiles, compileProblem, referenceProblem)
-            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling, HasImplicitUsings = hasImplicitUsings, OtherBuilds = otherBuilds, UnknownSymbols = unknownSymbols };
+            { FileTimes = fileTimes, DisablesMarshalling = disablesMarshalling, Usings = usings, PlatformTarget = platformTarget, OtherBuilds = otherBuilds, UnknownSymbols = unknownSymbols };
     }
 
     internal static bool IsBuildSelectionName(string value) =>
@@ -439,14 +453,14 @@ internal sealed partial class Win32PInvoke
         if (expected.Size != actual.Size || actual.Fields.Except(expected.Fields).Any(IsCut))
             return "failed";
         // A structure may leave a field out if it states its size or its offsets. Otherwise, somebody may have forgotten it.
-        // Without the widest alternative of a union, the alignment can be another one, and that moves nothing. Pack can.
-        return actual.Fields.All(expected.Fields.Contains) && (native.SetEquals(managed) || actual.IsPartial) &&
-            (expected.Alignment == actual.Alignment || !actual.IsPacked) ? "passed" : "incomplete";
+        return actual.Fields.All(expected.Fields.Contains) && (native.SetEquals(managed) || actual.IsPartial) ? "passed" : "incomplete";
 
         bool IsCut(LayoutField field)
         {
-            LayoutField[] covered = [.. expected.Fields.Where(other => Bytes([other]).Overlaps(Bytes([field])))];
-            return covered.Length != 0 && (!native.IsSupersetOf(Bytes([field])) || covered.All(other => !managed.IsSupersetOf(Bytes([other]))));
+            LayoutField[] covered = [.. expected.Fields.Where(field.Overlaps)];
+            // In a union, nobody says which alternative a field is for.
+            bool isUnion = covered.Where((one, index) => covered[(index + 1)..].Any(one.Overlaps)).Any();
+            return covered.Length != 0 && (!native.IsSupersetOf(Bytes([field])) || !isUnion && covered.All(other => !managed.IsSupersetOf(Bytes([other]))));
         }
 
         static HashSet<long> Bytes(IEnumerable<LayoutField> fields) =>
@@ -525,12 +539,14 @@ internal sealed partial class Win32PInvoke
             [.. framework.Assemblies,
                 .. distinct.Select(dependency => dependency.Compilation.ToMetadataReference())],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
-        if (project.References.HasImplicitUsings)
+        if (project.References.Usings.Count != 0)
         {
-            // Without a selected framework, only a part of it is there.
-            var found = ImplicitUsings.Where(name => name.Split('.').Aggregate((INamespaceSymbol?)compilation.GlobalNamespace,
-                (parent, part) => parent?.GetNamespaceMembers().FirstOrDefault(member => member.Name == part)) is not null);
-            compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(string.Concat(found.Select(name => $"global using global::{name};\n")), CSharpAssuranceScanner.OptionsFor([])));
+            // Without a selected framework, only a part of it is there, and packages never are.
+            var found = project.References.Usings.Where(item => compilation.GetTypeByMetadataName(item.Name) is not null ||
+                item.Name.Split('.').Aggregate((INamespaceSymbol?)compilation.GlobalNamespace,
+                    (parent, part) => parent?.GetNamespaceMembers().FirstOrDefault(member => member.Name == part)) is not null);
+            compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(string.Concat(found.Select(item =>
+                $"global using {(item.Alias is { } alias ? alias + " = " : item.IsStatic ? "static " : "")}global::{item.Name};\n")), CSharpAssuranceScanner.OptionsFor([])));
         }
 
         if (!emits)
@@ -548,6 +564,9 @@ internal sealed partial class Win32PInvoke
             dependency => dependency.Image!, StringComparer.Ordinal));
         return new ManagedLayout(project.Path, compilation, image, distinct);
     }
+
+    /// <summary>A using that the project file adds to every source file.</summary>
+    internal sealed record GlobalUsing(string Name, bool IsStatic = false, string? Alias = null);
 
     // What the SDK adds to the files of a project with ImplicitUsings.
     private static readonly string[] ImplicitUsings =
@@ -580,14 +599,14 @@ internal sealed partial class Win32PInvoke
     {
         /// <summary>Whether it states its size or its offsets, so that nobody expects it to name every field.</summary>
         internal bool IsPartial { get; init; }
-
-        /// <summary>Whether Pack puts a field closer to the one before it than the type of the field needs.</summary>
-        internal bool IsPacked { get; init; }
     }
 
     private enum LayoutKind { Integer, Pointer, Float }
 
-    private readonly record struct LayoutField(long Offset, int Size, LayoutKind Kind);
+    private readonly record struct LayoutField(long Offset, int Size, LayoutKind Kind)
+    {
+        internal bool Overlaps(LayoutField other) => Offset < other.Offset + other.Size && other.Offset < Offset + Size;
+    }
 
     private const int DeepestLayout = 16;
 
@@ -666,7 +685,6 @@ internal sealed partial class Win32PInvoke
         return new LayoutStorage(description, size, alignment, storages)
         {
             IsPartial = isExplicit || declaredSize != 0 || fields.Any(field => field.Storage.IsPartial),
-            IsPacked = fields.Any(field => field.Storage.Alignment > pack || field.Storage.IsPacked),
         };
     }
 

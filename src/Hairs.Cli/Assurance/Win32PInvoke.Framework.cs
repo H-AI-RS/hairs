@@ -36,10 +36,11 @@ internal sealed partial class Win32PInvoke
 
     private FrameworkReferences ReferencesFor(string? framework)
     {
-        string key = framework ?? string.Empty;
+        // What net10.0-windows has in addition comes from packages.
+        string key = WithoutPlatform(framework ?? string.Empty);
         if (!frameworkReferences.TryGetValue(key, out FrameworkReferences? references))
         {
-            references = framework is null ? HostReferences.Value : LoadFrameworkReferences(framework);
+            references = framework is null ? HostReferences.Value : LoadFrameworkReferences(key);
             frameworkReferences.Add(key, references);
         }
 

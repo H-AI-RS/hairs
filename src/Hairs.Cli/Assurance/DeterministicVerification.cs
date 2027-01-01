@@ -272,8 +272,8 @@ internal sealed partial class DeterministicVerification
                 return (source.RelativePath, planned?.Source.Text, planned is { Indexable: true });
             })), OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var graph = new Win32PInvoke.LayoutProjectGraph(root, projects);
-        var projectsByFile = projects.Keys.Select(path => graph.Resolve(path, build)!)
-            .SelectMany(project => project.Paths.Select(path => (path, project)))
+        Win32PInvoke.LayoutProject[] selectedProjects = [.. projects.Keys.Select(path => graph.Resolve(path, build)!)];
+        var projectsByFile = selectedProjects.SelectMany(project => project.Paths.Select(path => (path, project)))
             .ToDictionary(item => item.path, item => item.project, StringComparer.Ordinal);
         foreach (var group in catalogs.SelectMany(item => item.Catalog.Entries!
             .GroupBy(entry => (entry.File!, entry.Assembly!)).Select(entries => (item.File, Entries: entries))))
@@ -344,7 +344,7 @@ internal sealed partial class DeterministicVerification
                         NamedValue? value = entry.Scope != Win32Constant ? null : declaration is null ? NamedValue.Missing(missing) : NamedValue.Read(declaration);
                         Win32PInvoke.Evidence? details = several is not null ? null
                             : value is not null ? win32.CheckConstant(value, entry.Win32!, project)
-                            : entry.Scope == Win32Interface ? win32.CheckInterface(declaration as InterfaceDeclarationSyntax, entry.Win32!, project, missing)
+                            : entry.Scope == Win32Interface ? win32.CheckInterface(declaration as InterfaceDeclarationSyntax, entry.Win32!, project, missing, selectedProjects)
                             : win32.Check(declaration as MethodDeclarationSyntax, entry.Win32!, project, missing);
                         // With another type, a person has to see whether the value still means the same where it is used.
                         bool counts = !usesBuild && value is { IsUnmistakable: true } && details is { Result: "passed", IsExact: true } && CanCount(unit);

@@ -195,8 +195,8 @@ public sealed class Win32PInvokeTests
     [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "ARM64", "net10.0")]
-    // There, every field has four bytes, so packing moves nothing. But it can put the whole structure at another address.
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]", "referenced", "Release", "x86", "net10.0")]
+    // There, every field has four bytes, so packing moves nothing.
+    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "failed", "layout.parameter[4]", "FieldOffset(0)] public void* Pointer;", "FieldOffset(4)] public void* Pointer;", "referenced", "Release", "ARM64", "net10.0")]
     [InlineData("ReadFile", "failed", "callingConvention", "ExactSpelling = true", "CallingConvention = global::System.Runtime.InteropServices.CallingConvention.Cdecl", "same", "Release", "x86", "net10.0")]
     [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "referenced")]
@@ -1525,7 +1525,7 @@ public sealed class Win32PInvokeTests
     {
         using var component = new TemporaryComponent();
         Win32PInvoke.LayoutProject project = FileProject("SecurityAttributes*", "nint", "public class Other { public List<int> Items; public Guid Id; }");
-        project.ResolveReferences = () => new(null, [], true) { HasImplicitUsings = hasUsings };
+        project.ResolveReferences = () => new(null, [], true) { Usings = hasUsings ? [new("System"), new("System.Collections.Generic"), new("System.Linq")] : [] };
         var evidence = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
             project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
         Assert.Equal(result, Assert.Single(evidence.Properties, item => item.Name == "layout.parameter[3]").Result);

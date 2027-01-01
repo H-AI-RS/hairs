@@ -16,7 +16,8 @@ internal sealed partial class Win32PInvoke
 {
     private sealed record ProjectInputs(IReadOnlyList<string> Symbols, IReadOnlySet<string>? CompileFiles,
         string? CompileProblem, IReadOnlyList<LayoutReference>? ProjectReferences, string? ReferenceProblem, BuildSelection EffectiveBuild,
-        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling, bool HasImplicitUsings, IReadOnlyList<OtherBuild> OtherBuilds, UnknownSymbols? UnknownSymbols);
+        IReadOnlyList<LayoutFileTime> FileTimes, bool DisablesMarshalling, IReadOnlyList<GlobalUsing> Usings, string? PlatformTarget,
+        IReadOnlyList<OtherBuild> OtherBuilds, UnknownSymbols? UnknownSymbols);
 
     /// <summary>Another build that the options and the project leave possible.</summary>
     /// <param name="Reason">What makes the difference, and which option helps.</param>
@@ -35,6 +36,8 @@ internal sealed partial class Win32PInvoke
 
     // net10.0-windows10.0.19041.0 is net10.0 with symbols for a platform.
     private static readonly Regex PlatformFramework = new(@"^(net[0-9]+\.[0-9]+)-([a-z]+)[0-9.]*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static string WithoutPlatform(string framework) => PlatformFramework.Match(framework) is { Success: true } found ? found.Groups[1].Value : framework;
 
     private static ProjectInputs? ReadProjectInputs(XDocument document, string root, string projectFile,
         BuildSelection build, List<LayoutSource> imports, IEnumerable<string> candidates, bool checkFramework, out string? problem)
@@ -136,7 +139,7 @@ internal sealed partial class Win32PInvoke
             evaluator.SelectProjectReferences(), evaluator.ReferenceProblem, effective, evaluator.FileTimes,
             // The SDK turns this property into an attribute. A value that cannot be read may be true.
             DisablesMarshalling: !evaluator.TrySwitch("DisableRuntimeMarshalling", out bool disabled) || disabled,
-            HasImplicitUsings: dotnetSdk && evaluator["ImplicitUsings"]?.ToUpperInvariant() is "ENABLE" or "TRUE", others, unknown);
+            Usings: dotnetSdk ? evaluator.SelectUsings() : [], evaluator["PlatformTarget"], others, unknown);
 
         string[] With(int configuration, int framework) =>
             [.. symbols.Union(configurations[configuration]).Union(frameworks[framework]).Order(StringComparer.Ordinal)];
@@ -248,7 +251,7 @@ internal sealed partial class Win32PInvoke
 
             if (requested is null)
                 return Unsupported("no target framework was requested");
-            bool coreConsumer = TryReadCoreFramework(requested, out Version? consumer) ||
+            bool coreConsumer = TryReadCoreFramework(WithoutPlatform(requested), out Version? consumer) ||
                 TryReadLegacyCoreFramework(requested, out consumer);
             if (!coreConsumer && !TryReadStandardFramework(requested, out consumer))
                 return Unsupported("framework compatibility is outside the supported .NET targets");
@@ -298,6 +301,29 @@ internal sealed partial class Win32PInvoke
         {
             InputProblem ??= EvaluationProblem(file, operation, expression);
             return false;
+        }
+
+        /// <summary>
+        /// The usings of the SDK and those from <c>Using</c> items. HAIRS leaves out what it cannot evaluate, because then a name
+        /// is missing in the code, and the comparison says so.
+        /// </summary>
+        internal IReadOnlyList<GlobalUsing> SelectUsings()
+        {
+            List<GlobalUsing> selected = this["ImplicitUsings"]?.ToUpperInvariant() is "ENABLE" or "TRUE" ? [.. ImplicitUsings.Select(name => new GlobalUsing(name))] : [];
+            foreach (var (group, item, file, _) in referenceItemOperations.Where(operation => operation.Item.Name.LocalName == "Using"))
+            {
+                if (PropertyCondition(group, file) != true || PropertyCondition(item, file) != true)
+                    continue;
+                string[] removed = SplitAssignments(Read("Remove"));
+                selected.RemoveAll(found => removed.Contains(found.Name, StringComparer.OrdinalIgnoreCase));
+                selected.AddRange(SplitAssignments(Read("Include")).Select(name =>
+                    new GlobalUsing(name, bool.TryParse(Read("Static"), out bool isStatic) && isStatic, Read("Alias") is { Length: > 0 } alias ? alias : null)));
+
+                string? Read(string name) => (item.Attribute(name)?.Value ?? item.Elements().FirstOrDefault(element => element.Name.LocalName == name)?.Value) is { } value
+                    ? Expand(value, file) : null;
+            }
+
+            return selected;
         }
 
         private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
