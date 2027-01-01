@@ -337,7 +337,7 @@ internal sealed partial class Win32PInvoke
                         null when rules is Rules.Field => new AbiObject("object", null),
                         _ => Open(),
                     };
-                case { SpecialType: SpecialType.System_DateTime } when isBuiltIn && form is null:
+                case { SpecialType: SpecialType.System_DateTime } when isBuiltIn && form is null or Form.Struct:
                     return new AbiNumber("DATE", "r8") { Hint = ".NET makes a DATE of a DateTime, which is a double." };
                 case { SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr }:
                     return form is null or Form.SysInt or Form.SysUInt ? new AbiNumber(name, "intptr") : Open();

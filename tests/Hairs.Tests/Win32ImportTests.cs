@@ -97,7 +97,11 @@ public sealed class Win32ImportTests
         public struct PartlyViewed { public Words Length; public IntPtr Descriptor; public Bytes Inherit; }
         [StructLayout(LayoutKind.Explicit)] public struct Misplaced { [FieldOffset(0)] public uint Length; [FieldOffset(4)] public uint Inherit; [FieldOffset(8)] public IntPtr Descriptor; [FieldOffset(16)] public uint Other; }
         public struct Parts { public uint Low; public uint High; public short A; public short B; public short C; }
+        [StructLayout(LayoutKind.Explicit, Size = 16)] public struct Moved { [FieldOffset(0)] public int A; [FieldOffset(4)] public long B; [FieldOffset(12)] public int C; }
         [StructLayout(LayoutKind.Explicit)] public struct Union { [FieldOffset(0)] public Mouse Mouse; [FieldOffset(0)] public KeyPress Key; }
+        [StructLayout(LayoutKind.Explicit, Size = 24)] public struct WideNumber { [FieldOffset(0)] public uint Kind; [FieldOffset(4)] public uint Reserved; [FieldOffset(8)] public long Number; }
+        public struct WidePointers { public uint Kind; public uint Reserved; public IntPtr First; public IntPtr Second; }
+        [StructLayout(LayoutKind.Explicit)] public struct WideCut { [FieldOffset(0)] public uint Kind; [FieldOffset(4)] public long Number; [FieldOffset(12)] public uint Rest; [FieldOffset(16)] public IntPtr Second; }
         public struct KeyPress { public ushort Code; public ushort Scan; public uint Flags; public uint Time; public IntPtr Extra; }
         public struct AnyInput { public uint Type; public Union Content; }
         [StructLayout(LayoutKind.Explicit)] public struct ShiftedInput { [FieldOffset(0)] public uint Type; [FieldOffset(4)] public Mouse Mouse; [FieldOffset(4)] public KeyPress Key; }
@@ -111,6 +115,7 @@ public sealed class Win32ImportTests
         public delegate bool Enumerate(IntPtr window, string text, ref Point place);
         [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)] public delegate bool UnicodeEnumerate(IntPtr window, string text, ref Point place);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void Plain(int message);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate Window PlainWindow(int message);
         [UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate bool MarkedEnumerate(IntPtr window, string text, ref Point place);
         public delegate int Data(byte[] data, uint size, uint other);
         public delegate int SizedData([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] byte[] data, uint size, uint other);
@@ -359,7 +364,9 @@ public sealed class Win32ImportTests
     [InlineData("BOOL M()", Old, "bool M()", "passed")]
     [InlineData("BOOL M()", Generated, "[return: MarshalAs(UnmanagedType.U1)] bool M()", "failed", "BOOL", "BOOLEAN", "Windows has 4 bytes here, and the code has a single byte.", "return")]
     [InlineData("void M([In] double a)", Old, "void M(DateTime a)", "passed")]
+    [InlineData("void M([In] double a)", Old, "void M([MarshalAs(UnmanagedType.Struct)] DateTime a)", "passed")]
     [InlineData("void M([Out] double* a)", Old, "void M(out DateTime a)", "passed")]
+    [InlineData("void M([In] double* a)", Old, "void M(DateTime[] a)", "passed")]
     [InlineData("void M([In] long a)", Old, "void M(DateTime a)", "failed", "long", "DATE", ".NET makes a DATE of a DateTime, which is a double.")]
     [InlineData("void M([In] DECIMAL* a)", Old, "void M(in decimal a)", "passed")]
     [InlineData("void M([In] DECIMAL* a)", Old, "void M([MarshalAs(UnmanagedType.LPStruct)] decimal a)", "passed")]
@@ -508,6 +515,7 @@ public sealed class Win32ImportTests
     [InlineData("SECURITY", Generated, "in PartlyViewed", "incomplete", "At byte 0, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("SECURITY", Generated, "in Misplaced", "incomplete", "At byte 4, Windows has no field, and the code has a number of 4 bytes.", "x64")]
     [InlineData("TWO", Generated, "in Parts", "failed", "At byte 12, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
+    [InlineData("TWO", Generated, "in Moved", "failed", "At byte 4, the code has a number of 8 bytes, and Windows has one at byte 0.")]
     [InlineData("POINT", Generated, "in Halves", "incomplete", "At byte 0, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("POINT", Generated, "in Triple", "incomplete", "The struct begins like the one in Windows, but has 12 bytes instead of 8. Some methods take a longer struct as well.")]
     // A struct with a field for its size can be one of an earlier version.
@@ -530,6 +538,9 @@ public sealed class Win32ImportTests
     [InlineData("INPUT", Old, "in AnyInput", "passed", null, "x64")]
     [InlineData("INPUT", Old, "in ShiftedInput", "failed", "At byte 28, the code has a pointer, and Windows has one at byte 24.", "x64")]
     [InlineData("INPUT", Old, "in ShiftedInput", "passed", null, "x86")]
+    [InlineData("WIDE", Generated, "in WideNumber", "passed", null, "x64")]
+    [InlineData("WIDE", Generated, "in WidePointers", "passed", null, "x64")]
+    [InlineData("WIDE", Generated, "in WideCut", "failed", "At byte 4, Windows has a number of 4 bytes, and the code has a number of 8 bytes.", "x64")]
     [InlineData("INPUT", Old, "in ShortInput", "failed", "The struct has 16 bytes in the code, and 40 in Windows.", "x64")]
     [InlineData("CELL", Old, "in WideCell", "passed")]
     // The framework has some structs of Windows as well.
@@ -703,6 +714,7 @@ public sealed class Win32ImportTests
     [InlineData("OPENPROC", Old, "OpenWindow", "failed", "In the function, its parameter[0] is Window, and Windows has HANDLE. " + NoHandles)]
     [InlineData("OPENPROC", Old, "OpenReference", "failed", "In the function, its parameter[0] is HandleRef, and Windows has HANDLE. " + NoHandles)]
     [InlineData("OPENPROC", Old, "OpenedWindow", "failed", "In the function, its result is Window, and Windows has HANDLE. " + NoHandles)]
+    [InlineData("CPROC", Old, "PlainWindow", "failed", "In the function, its result is Window, and Windows has void. " + NoHandles)]
     [InlineData("HELDPROC", Old, "OfRawHeld", "passed")]
     [InlineData("HELDPROC", Old, "OfHeld", "failed", "In the function, its parameter[0] is Held*, and Windows has HELD*. " + NoHandles)]
     // What Windows hands over has to arrive, and what it expects has to come back. Often, the metadata does not know the direction.
@@ -782,6 +794,7 @@ public sealed class Win32ImportTests
     [InlineData("void M([Out] int* a)", Old, "void M(int* a)", "passed")]
     [InlineData("void M([In] SECURITY* a)", Old, "void M(RawSecurity* a)", "passed")]
     [InlineData("void M([In] HWND a)", Old, "void M(Window a)", "failed", "parameter[0]", "The project uses DisableRuntimeMarshalling, so .NET cannot hand over this Window.")]
+    [InlineData("void M([In] HWND a)", Old, "void M(HandleRef a)", "failed", "parameter[0]", "The project uses DisableRuntimeMarshalling, so .NET cannot hand over this HandleRef.")]
     [InlineData("void M([In] IOther a)", Old, "void M(IOther a)", "failed", "parameter[0]", "The project uses DisableRuntimeMarshalling, so .NET cannot hand over this IOther.")]
     [InlineData("HRESULT M()", "DllImport(\"user32.dll\", PreserveSig = false)", "void M()", "failed", "return", "The project uses DisableRuntimeMarshalling, so .NET refuses PreserveSig = false.")]
     [InlineData("void M([In] HWND a)", Generated, "void M(Window a)", "passed")]

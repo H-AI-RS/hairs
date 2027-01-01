@@ -481,12 +481,14 @@ internal sealed partial class Win32PInvoke
         HashSet<long> native = BytesOf(expected.Fields), managed = BytesOf(actual.Fields);
         return actual.Fields.Except(expected.Fields).Where(field =>
         {
+            // In a union, nobody says which alternative a field is for, so one that fits is enough.
             LayoutField[] covered = [.. expected.Fields.Where(field.Overlaps)];
-            // In a union, nobody says which alternative a field is for. But it cannot be one that reaches into the middle of all numbers there.
             bool isUnion = covered.Where((one, index) => covered[(index + 1)..].Any(one.Overlaps)).Any();
-            int reached = covered.Count(other => !field.Contains(other) && !other.Contains(field));
-            return !covered.All(own.Contains) && (!native.IsSupersetOf(BytesOf([field])) || reached == covered.Length ||
-                !isUnion && (reached != 0 || covered.All(other => !managed.IsSupersetOf(BytesOf([other])))));
+            return !covered.All(own.Contains) && (!native.IsSupersetOf(BytesOf([field])) || !isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))) ||
+                !covered.Any(other => other.Contains(field)) && (IsInside(field.Offset) || IsInside(field.Offset + field.Size)));
+
+            // Whether a place is in the middle of a number, and nowhere between two.
+            bool IsInside(long place) => covered.Any(other => other.Offset < place && place < other.Offset + other.Size) && covered.All(other => other.Offset != place && place != other.Offset + other.Size);
         });
     }
 
