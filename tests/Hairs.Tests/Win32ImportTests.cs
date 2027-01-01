@@ -25,6 +25,8 @@ public sealed class Win32ImportTests
         public struct Cut { public int A; public ushort B; }
         public struct Rough { public bool Flag; public int Number; }
         public struct Code { public int Value; }
+        public struct Code64 { public long Value; }
+        public struct Pieces { public uint Low; public uint High; }
         public struct Handle { public IntPtr Value; }
         public struct Security { public int Length; public IntPtr Descriptor; public bool Inherit; }
         public struct RawSecurity { public int Length; public IntPtr Descriptor; public int Inherit; }
@@ -680,10 +682,17 @@ public sealed class Win32ImportTests
     [InlineData("void M([Out] POINT* a)", "void M(byte* a)", "incomplete", "parameter[0]", "One pointer leads to bytes, and those can be anything, also POINT.")]
     [InlineData("void M([Out] POINT* a)", "void M(nint a)", "passed")]
     [InlineData("void M([In] long a)", "void M(Point a)", "passed")]
-    public void A_struct_is_handed_over_as_such_or_as_a_pointer(string native, string managed, string result, string? property = null, string? reason = null)
+    // Around a single field, a struct is the same as the field itself. Eight bytes fit a pointer only in some builds.
+    [InlineData("void M([In] HOLDER a)", "void M(nint a)", "passed")]
+    [InlineData("void M([In] HOLDER a)", "void M(long a)", "incomplete", "parameter[0]", "long has the size of HOLDER only in some builds.")]
+    [InlineData("void M([In] HOLDER a)", "void M(long a)", "incomplete", "parameter[0]", "long has the size of HOLDER only in some builds.", "x64")]
+    [InlineData("void M([In] HWND a)", "void M(Code64 a)", "incomplete", "parameter[0]", "Code64 has the size of HWND only in some builds.", "x64")]
+    [InlineData("void M([In] HWND a)", "void M(Pieces a)", "incomplete", "parameter[0]", "Pieces can have the size of HWND, but only one of them is a struct.", "x64")]
+    [InlineData("void M([In] long a)", "void M(Pieces a)", "passed", null, null, "x64")]
+    public void A_struct_is_handed_over_as_such_or_as_a_pointer(string native, string managed, string result, string? property = null, string? reason = null, string? platform = null)
     {
         foreach (string import in new[] { Generated, Old })
-            AssertProperty(Check(native, Import(import, managed)), property, null, null, reason, result);
+            AssertProperty(Check(native, Import(import, managed), platform: platform), property, null, null, reason, result);
     }
 
     [Theory(Timeout = 600000)]

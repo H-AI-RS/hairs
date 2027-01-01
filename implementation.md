@@ -172,7 +172,7 @@ Runs inside `assurance check`, `assurance status` and the review wizard when `ha
 
 ## Test Suite (`tests/Hairs.Tests/`)
 
-The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 413 test methods, which expand to 2,000 test cases. 33 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
+The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 450 test methods, which expand to 2,500 test cases. 48 of those cases need the [pinned Windows metadata](workflow.md#reproduce-the-pinned-winmd-validation) and are skipped unless `HAIRS_CLOSEHANDLE_REFERENCE_ROOT` points to it. One more is skipped on Windows, where creating a relative link needs a privilege.
 
 - `ReviewRecordTests`: Decision recording, timestamps, content hash verification.
 - `ReviewStoreTests`: Serialization round-tripping, file deletion.

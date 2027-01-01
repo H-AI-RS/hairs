@@ -57,7 +57,7 @@ Three areas have a roadmap of their own: the [review wizard](review-wizard-roadm
 The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 - [ ] Run `assurance check`, `coverage` and `supply-chain` on HAIRS itself, as information first and as a required check once item 2 is done.
-- [ ] Download the pinned Windows metadata so that the 33 test cases that need it are no longer skipped.
+- [ ] Download the pinned Windows metadata so that the 48 test cases that need it are no longer skipped.
 
 ### 4. Record file reviews from the CLI
 

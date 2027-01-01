@@ -689,9 +689,12 @@ internal sealed partial class Win32PInvoke
         // As with numbers, what fits only four-byte pointers is wrong if nobody says that the code is for them.
         if (sizes[^1].Native != sizes[^1].Managed || !isWrapper && !isUntyped || isFloat)
             return Differing(native, managed, pointerSize);
+        bool isPointer = CodeOf(other) is "intptr" or "uintptr";
+        if (isWrapper && isUntyped && isPointer != fields[0].Kind is LayoutKind.Pointer)
+            return Undecided($"{managed.Name} has the size of {native.Name} only in some builds.");
         // C# can see a number as several parts, as with the colors in a COLORREF. But if Windows has the struct, somebody has to put
         // its parts together. And nobody says what a pointer in it leads to, so the C# code should not claim it.
-        bool isView = managed is AbiStruct && native is AbiNumber { Code: not ("r4" or "r8") } &&
+        bool isView = managed is AbiStruct && native is AbiNumber { Code: not ("r4" or "r8") } && !isPointer &&
             fields.All(field => field.Kind is not LayoutKind.Float) && BytesOf(fields).Count == sizes[^1].Managed;
         return sizes.All(size => size.Native == size.Managed) && (isView || isWrapper && (isUntyped || managed is AbiStruct))
             ? Same : Undecided($"{managed.Name} can have the size of {native.Name}, but only one of them is a struct.");

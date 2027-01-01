@@ -534,7 +534,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out] IOther* a)", "[PreserveSig] int M(out Point a)", "failed", "parameter[0]", "IOther**", "Point*")]
     [InlineData("HRESULT M([Out] POINT* a)", "[PreserveSig] int M(out IOther a)", "failed", "parameter[0]", "POINT*", "IOther**")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(int a)", "failed", "parameter[0]", "TOKEN", "int")]
-    [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(void* a)", "incomplete", "parameter[0]", "TOKEN", "void*", "void* can have the size of TOKEN, but only one of them is a struct.")]
+    [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(void* a)", "incomplete", "parameter[0]", "TOKEN", "void*", "void* has the size of TOKEN only in some builds.")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(in long a)", "incomplete", "parameter[0]", "TOKEN", "long*", "long* can have the size of TOKEN, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IntPtr a)", "passed")]
     [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IOther a)", "incomplete", "parameter[0]", "HOLDER", "IOther*", "IOther* can have the size of HOLDER, but only one of them is a struct.")]
