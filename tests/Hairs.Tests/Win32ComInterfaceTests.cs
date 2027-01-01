@@ -919,6 +919,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("#if DEBUG\nclass Listener { Probe.IWidget widget; }\n#endif\n", null, "passed")]
     [InlineData("class Listener { Probe.IWidget widget; }", null, "passed")]
     [InlineData("class Listener : Probe.IWidget { public void Notify(string name, uint count) { } }", null, "passed", false)]
+    [InlineData("#if DEBUG\nclass Listener : Probe.IWidget { public void Notify(string name, uint count) { } }\n#endif\n", null, "passed", false)]
     public void A_class_in_another_project_can_implement_the_interface(string source, string? configuration, string result, bool isReferenced = true)
     {
         using var project = new TemporaryComponent();
