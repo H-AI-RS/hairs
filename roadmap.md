@@ -72,14 +72,13 @@ The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 ### 6. Verify more without judgement
 
-In Broiler.Native, the pilot component, 723 of 768 falsification criteria name a platform header that the declaration has to match. HAIRS can check most of that for Windows now. The [deterministic verification roadmap](deterministic-verification-roadmap.md#next) puts the next checks in this order:
+In Broiler.Native, the pilot component, 723 of 768 falsification criteria name a platform header that the declaration has to match. HAIRS can check most of that for Windows now: constants, enums, GUIDs, slot numbers, COM interfaces, imports, structs and delegates are [done](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata). The [deterministic verification roadmap](deterministic-verification-roadmap.md#next) puts the next checks in this order:
 
-1. [Read more from the Windows metadata](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata) that is already pinned. Constants, enums, GUIDs, COM interfaces, imports, structs and delegates are done. Slot numbers follow.
-2. [Secure the signature](deterministic-verification-roadmap.md#3-secure-the-signature) with a longer fingerprint and a check of who wrote it.
-3. [Catch what a review cannot show](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show), such as hidden characters and version tags that can move.
-4. [Add other sources](deterministic-verification-roadmap.md#5-add-other-sources) for generated files, tables, Linux, Android and ported code.
-5. [Take over rules that components enforce themselves](deterministic-verification-roadmap.md#6-take-over-rules-that-components-enforce-themselves), such as public API and forbidden APIs.
-6. [Use test results](deterministic-verification-roadmap.md#7-use-test-results).
+1. [Secure the signature](deterministic-verification-roadmap.md#3-secure-the-signature) with a longer fingerprint and a check of who wrote it.
+2. [Catch what a review cannot show](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show), such as hidden characters and version tags that can move.
+3. [Add other sources](deterministic-verification-roadmap.md#5-add-other-sources) for generated files, tables, Linux, Android and ported code.
+4. [Take over rules that components enforce themselves](deterministic-verification-roadmap.md#6-take-over-rules-that-components-enforce-themselves), such as public API and forbidden APIs.
+5. [Use test results](deterministic-verification-roadmap.md#7-use-test-results).
 
 ### 7. Release a stable 0.1.0
 

@@ -24,6 +24,7 @@ public sealed class Win32SlotTests
         [Guid(34, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IDXGIFolder : IUnknown { HRESULT Open(); HRESULT Close(); HRESULT OpenDocument(); HRESULT CloseDocument(); HRESULT GetCount(); }
         [Guid(35, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface AsyncIWidget : IUnknown { HRESULT Draw(); HRESULT Finish(); }
         [Guid(36, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IMFPresentation : IUnknown { HRESULT ResetAll(); HRESULT Single(); }
+        [Guid(37, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IShapeFunction : IUnknown { HRESULT Fill(); }
         public static class Apis { public const uint WIDGET_SLOT_COUNT = 5; public const uint CLEAR = 9; public const uint IWIDGET_DRAW_INDEX = 7;
         """;
 
@@ -101,6 +102,7 @@ public sealed class Win32SlotTests
     [InlineData("enum ThingVtbl { AddRef = 1, NotifyRelease = 3 }", "IThing", "passed")]
     [InlineData("enum ThingVtbl { AddRef = 1, PostRelease = 3 }", "IThing", "incomplete", "PostRelease", null, "3", "HAIRS found no clear counterpart for PostRelease. Name it in members.")]
     [InlineData("enum ThingVtbl { Invoke = 7, _Invoke = 6 }", "IThing", "passed")]
+    [InlineData("enum ThingVtbl { AddRef = 1, INVOKE = 7 }", "IThing", "incomplete", "INVOKE", null, "7", "HAIRS found no clear counterpart for INVOKE. Name it in members.")]
     [InlineData("enum NotifyVtbl { Hidden = 3, OpenDocument = 4 }", "IThingNotify", "passed")]
     [InlineData("enum NotifyVtbl { _Hidden = 3, OpenDocument = 4 }", "IThingNotify", "incomplete", "_Hidden", null, "3", "HAIRS found no clear counterpart for _Hidden. Name it in members.")]
     [InlineData("enum WidgetVtbl { Draw = 3, Set = 6 }", "IWidget", "incomplete", "Set", "6 or 7 (Set)", "6", "IWidget has several methods with the name Set. Name one of them by its slot: slot[6] or slot[7].")]
@@ -143,6 +145,7 @@ public sealed class Win32SlotTests
     [InlineData("// Number of Draw in the table of IWidget\nconst int VtblDraw = 3;", "IWidget.Draw")]
     [InlineData("const int IWidget_Draw_Slot = 3;", "IWidget.Draw")]
     [InlineData("const int WidgetDrawIndex = 3;", "IWidget.Draw")]
+    [InlineData("const int IWidget_Set2_Slot = 7;", "IWidget.Set")]
     [InlineData("const int VtblFolderOpenDocument = 5;", "IDXGIFolder.OpenDocument")]
     [InlineData("const int DXGI_FOLDER_OPEN_VTABLE_INDEX = 3;", "IDXGIFolder.Open")]
     [InlineData("const int IWidget2_Draw_Slot = 3;", "IWidget2.Draw")]
@@ -152,9 +155,12 @@ public sealed class Win32SlotTests
     [InlineData("static class IWidget { const int DrawSlot = 3; }", "IWidget.Draw")]
     [InlineData("static class IDXGIFolderVTbl { const int Open = 3; }", "IDXGIFolder.Open")]
     [InlineData("static class WidgetMethodIndices { const int Draw = 3; }", "IWidget.Draw")]
+    [InlineData("static class ShapeFunctionVtbl { const int Fill = 3; }", "IShapeFunction.Fill")]
     [InlineData("static class IWidgetUIVtbl { const int StartEngine = 5; }", "IThing.StartEngine")]
     // Windows has a constant called CLEAR, but it is not in such a table.
     [InlineData("static class WidgetVtbl { const int Clear = 4; }", "IWidget.Clear")]
+    [InlineData("/// <summary>The slot of <see cref=\"Windows.Win32.Com.IWidget.Clear\"/>.</summary>\nconst int CLEAR = 4;", "IWidget.Clear")]
+    [InlineData("// Number of Clear in the table of IWidget\nconst int CLEAR = 4;", "Apis.CLEAR")]
     // If there is only the method, whoever declares it can be meant.
     [InlineData("const int VtblStartEngine = 5;", "IThing.StartEngine")]
     [InlineData("const int Vtblget_Name = 9;", "IWidget.get_Name")]
@@ -169,6 +175,7 @@ public sealed class Win32SlotTests
     // Other words can mean something else, so they need the interface.
     [InlineData("const int StartEngineSlot = 5;", null)]
     [InlineData("const int OpenIndex = 3;", null)]
+    [InlineData("static class Folder { const int OpenIndex = 3; }", null)]
     [InlineData("const int VtblSize = 3;", null)]
     [InlineData("const int StartEngine = 5;", null)]
     [InlineData("/// <summary>IThing::StartEngine</summary>\nconst int StartEngine = 5;", null)]
@@ -180,11 +187,12 @@ public sealed class Win32SlotTests
     // Only a number can be a slot, and HAIRS has to be able to read it.
     [InlineData("const string VtblStartEngine = \"5\";", null)]
     [InlineData("const int VtblStartEngine = First + 2;", "!IThing.StartEngine is of another kind.")]
-    [InlineData("const int VtblAddRef = 1, VtblRelease = 2;", "!IUnknown.AddRef is of another kind.")]
+    [InlineData("const int VtblSize = 1, VtblRelease = 2;", "!IUnknown.Release is of another kind.")]
     // For an enum, the members decide, and its name if several interfaces have them.
     [InlineData("enum WidgetVtbl { QueryInterface, AddRef, Release, Draw, Clear }", "IWidget")]
     [InlineData("enum Widget2Vtbl { QueryInterface, AddRef, Release, Draw, GetCount }", "IWidget2")]
     [InlineData("enum TableVtbl { QueryInterface, AddRef, Release, Draw, GetCount }", "IWidget")]
+    [InlineData("enum TableVtbl { QueryInterface, AddRef, Release, Draw, Clear }", "IWidget")]
     [InlineData("enum ThingFunctionOrdinals : short { NotifyRelease = 3, StartEngine = 5 }", "IThing")]
     [InlineData("/// <summary>The index of each function of IThingNotify.</summary>\nenum Numbers { OpenDocument = 4, CloseDocument = 5 }", "IThingNotify")]
     [InlineData("enum DocumentVtbl { OpenDocument = 4, CloseDocument = 5 }", "?IDXGIFolder, IThingNotify")]
