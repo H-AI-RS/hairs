@@ -58,7 +58,7 @@ internal sealed partial class Win32PInvoke
                 return Incomplete(problem);
 
             string? platform = project?.References.Build.Platform;
-            int processors = platform?.ToUpperInvariant() switch { "X86" => 1, "X64" => 2, "ARM64" => 4, _ => EveryProcessor };
+            int processors = new Platform(platform).Processors;
             Definition[] candidates = DefinitionsFor(processors, image, reference.MetadataType);
             if (candidates.Length == 0)
                 return Incomplete($"The metadata has no type {reference.MetadataType}{(processors == EveryProcessor ? "" : " for " + platform)}.");
@@ -342,7 +342,7 @@ internal sealed partial class Win32PInvoke
         {
             MetadataReader reader = image.Reader;
             found = [.. image.TypesNamed(type).Select(definition => new Definition(
-                AttributeValue(reader, definition.GetCustomAttributes(), Annotations, "SupportedArchitectureAttribute")?.ReadInt32() ?? EveryProcessor,
+                ProcessorsOf(reader, definition.GetCustomAttributes()),
                 ReadGuid(reader, definition.GetCustomAttributes()), definition.Attributes.HasFlag(TypeAttributes.Interface),
                 IsBasedOn(reader, definition, "Enum") && EnumStorage(reader, definition) is { } storage ? InCSharp(storage) : null,
                 definition.GetFields().Select(reader.GetFieldDefinition).Where(field => field.Attributes.HasFlag(FieldAttributes.Static))

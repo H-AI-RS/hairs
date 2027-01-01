@@ -62,7 +62,7 @@ internal sealed partial class DeterministicVerification
             foreach (var (file, declaration, unit, kind) in NamedDeclarations(plan, symbols))
             {
                 var found = new Unreferenced(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1);
-                if (kind == "import" || !selects(found.File) || listed.Contains((found.File, found.Assembly, found.Subject)))
+                if (!selects(found.File) || listed.Contains((found.File, found.Assembly, found.Subject)))
                     continue;
                 if (unrelated.Contains((found.File, found.Assembly, found.Subject)))
                 {
@@ -70,13 +70,11 @@ internal sealed partial class DeterministicVerification
                     continue;
                 }
 
-                NamedValue value = NamedValue.Read(declaration);
-                var type = kind == "interface" ? (InterfaceDeclarationSyntax)declaration : null;
-                Win32PInvoke.NamedPlace place = type is null ? win32.FindPlace(source, value) : win32.FindInterface(source, type);
+                var (scope, place, problem) = Find(declaration);
                 if (place.Reference is { } reference)
                 {
-                    added.Add(new(found.File, found.Assembly, found.Subject, type is null ? Win32Constant : Win32Interface,
-                        reference.Member is null ? reference.MetadataType : $"{reference.MetadataType}.{reference.Member}", null, reference));
+                    added.Add(new(found.File, found.Assembly, found.Subject, scope,
+                        (reference.Member ?? reference.EntryPoint) is { } member ? $"{reference.MetadataType}.{member}" : reference.MetadataType, null, reference));
                 }
                 else if (place.Choices.Count != 0)
                 {
@@ -85,7 +83,7 @@ internal sealed partial class DeterministicVerification
                 }
                 else if (place.Unfit is { } other)
                 {
-                    unfit.Add((found, value.Problem ?? $"{other} is of another kind."));
+                    unfit.Add((found, problem ?? other));
                 }
                 else if (kind != "unreadable")
                 {
@@ -96,12 +94,22 @@ internal sealed partial class DeterministicVerification
             byte[] content = before is null ? NewCatalog(source, added) : Extend(before, existing!, added);
             Catalog result = Complete(Read<Catalog>(path, content));
             int kept = existing?.Entries?.Length ?? 0;
-            if (added.Count != 0 && (Unusable(path, result) ?? (result.Entries!.Length == kept + added.Count ? null : $"{path} cannot be extended.")) is { } problem)
-                throw new AssuranceInputException(problem);
+            if (added.Count != 0 && (Unusable(path, result) ?? (result.Entries!.Length == kept + added.Count ? null : $"{path} cannot be extended.")) is { } unusable)
+                throw new AssuranceInputException(unusable);
 
             var comparison = new DeterministicVerification(path);
             comparison.Compare(root, plan, sources, [(path, result with { Entries = [.. added] })], build, win32);
             return new(content, kept, added.Count, comparison, choices, unfit, unknown, leftOut, before);
+
+            (string Scope, Win32PInvoke.NamedPlace Place, string? Problem) Find(MemberDeclarationSyntax declaration)
+            {
+                if (declaration is MethodDeclarationSyntax method)
+                    return (Win32, win32.FindFunction(source, method), null);
+                if (declaration is InterfaceDeclarationSyntax type)
+                    return (Win32Interface, win32.FindInterface(source, type), null);
+                NamedValue value = NamedValue.Read(declaration);
+                return (Win32Constant, win32.FindPlace(source, value), value.Problem);
+            }
 
             HashSet<(string?, string?, string?)> Subjects(Func<Catalog, Entry[]?> entries) =>
                 [.. catalogs.SelectMany(catalog => entries(catalog) ?? []).OfType<Entry>().Select(entry => (entry.File, entry.Assembly, entry.Subject))];
@@ -218,6 +226,8 @@ internal sealed partial class DeterministicVerification
         parts.Add($"\"metadataType\": {Quoted(place.MetadataType!)}");
         if (place.Member is { } member)
             parts.Add($"\"member\": {Quoted(member)}");
+        if (place.EntryPoint is { } function)
+            parts.Add($"\"entryPoint\": {Quoted(function)}");
         if (place.Members is { } members)
         {
             string separator = members.Count > few ? ",\n          " : ", ", around = members.Count > few ? "\n          " : " ";

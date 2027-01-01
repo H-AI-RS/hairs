@@ -18,8 +18,7 @@ internal sealed partial class Win32PInvoke
     /// <summary>Where the metadata has the name of a declaration.</summary>
     /// <param name="Reference">The place, as an entry names it. Null if there is none, or if a person has to choose.</param>
     /// <param name="Choices">The places with different values between which a person has to choose, the closest names first.</param>
-    /// <param name="Unfit">A place that has the name, although no entry can use it: it is of another kind, or HAIRS cannot read
-    /// the declaration.</param>
+    /// <param name="Unfit">Why no entry can use a place that has the name.</param>
     internal sealed record NamedPlace(Reference? Reference, IReadOnlyList<string> Choices, string? Unfit = null);
 
     private static readonly NamedPlace Nowhere = new(null, []);
@@ -45,7 +44,7 @@ internal sealed partial class Win32PInvoke
         Place[] places = IsComplete(image, value.Name) ? [.. whole[true], .. alone[true]] : whole[true].Any() ? [.. whole[true]]
             : [.. alone[true], .. LongerNames(image, value.Name, [.. alone[true]])];
         return places.Length != 0 ? Choose(metadata, places, value)
-            : whole[false].Concat(alone[false]).FirstOrDefault() is { } unfit ? new(null, [], unfit.Name) : Nowhere;
+            : whole[false].Concat(alone[false]).FirstOrDefault() is { } unfit ? new(null, [], $"{unfit.Name} is of another kind.") : Nowhere;
 
         ILookup<bool, Place> Named(Func<string, string> read) => value.Names.SelectMany(name => PlacesNamed(image, read(name), value))
             .Distinct().ToLookup(found => found.Fits, found => found.Place);
@@ -149,7 +148,7 @@ internal sealed partial class Win32PInvoke
     {
         string[] types = [.. image.TypesByName[Plain(name)].Where(IsEnum)];
         if (members is null)
-            return new(null, [], types.FirstOrDefault());
+            return new(null, [], types.FirstOrDefault() is { } type ? $"{type} is of another kind." : null);
 
         Counterparts[] all = [.. types.Select(type => CounterpartsOf(image, type, members))];
         // Windows has thousands of enums, so a name can be the same by accident. Then no member has a counterpart.

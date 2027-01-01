@@ -526,7 +526,7 @@ public sealed class Win32ConstantTests
     [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NETFRAMEWORK", null, "failed", null)]
     [InlineData("<TargetFrameworks>net8.0;uap10.0</TargetFrameworks>", "NETFRAMEWORK", null, "incomplete", "The code depends on the target framework, and Probe.csproj does not say which one is used. Select one with --target-framework.")]
     [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", "net10.0", "passed", null)]
-    [InlineData("<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", "NET10_0_OR_GREATER", "net8.0", "failed", null)]
+    [InlineData("<TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>", "WINDOWS", "net10.0", "failed", null)]
     [InlineData("<TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>", "WINDOWS && NET8_0_OR_GREATER && !ANDROID", null, "passed", null)]
     [InlineData("<TargetFramework>net10.0-windows</TargetFramework>", "WINDOWS7_0_OR_GREATER", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of net10.0-windows.")]
     [InlineData("<TargetFramework>net10.0-windows</TargetFramework>", "WINDOWS7_0 || WINDOWS8_0 || WINDOWS10_0 || WINDOWS11_0 || WINDOWS12_0 || true", null, "incomplete", "The code depends on the target framework, and HAIRS does not know all symbols of net10.0-windows.")]

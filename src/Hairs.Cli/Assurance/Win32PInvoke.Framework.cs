@@ -84,7 +84,7 @@ internal sealed partial class Win32PInvoke
                     return ReadFrameworkPack(match.Directory, tfm, version, packName, standard);
             }
 
-            return Missing($"No installed stable {packName} reference pack was found for '{framework}'.");
+            return Missing($"No installed stable {packName} reference pack was found for '{framework}'. Restoring the project installs it.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or
             XmlException or BadImageFormatException or NotSupportedException)

@@ -53,101 +53,12 @@ internal sealed partial class Win32PInvoke
         return value.ReadUInt16() == 0 && value.RemainingBytes == 0 ? release : null;
     }
 
-    private static int? ReadByteCountIndex(MetadataReader reader, IEnumerable<Parameter> parameters)
+    // The function with which a class releases its handle. Null if HAIRS cannot tell it.
+    private static string? ReadSafeHandleRelease(LayoutProject project, INamedTypeSymbol handle, Compilation compilation, out string? problem)
     {
-        if (AttributeValue(reader, parameters.SelectMany(parameter => parameter.GetCustomAttributes()),
-            "Windows.Win32.Foundation.Metadata", "MemorySizeAttribute") is not { } value ||
-            value.ReadUInt16() != 1 || value.ReadByte() != 0x53 ||
-            value.ReadSerializationTypeCode() != SerializationTypeCode.Int16 ||
-            value.ReadSerializedString() != "BytesParamIndex")
-            return null;
-        int index = value.ReadInt16();
-        return index >= 0 && value.RemainingBytes == 0 ? index : null;
-    }
-
-    private static string ByteArrayMarshalling(string direction, string subtype, int index) =>
-        FormattableString.Invariant($"LPArray({direction}, {subtype}, SizeParamIndex={index})");
-
-    private static string? ReadByteArrayMarshalling(AttributeSyntax[] attributes)
-    {
-        var marshalling = attributes.Where(attribute => AttributeName(attribute, "MarshalAs")).Take(2).ToArray();
-        if (marshalling is not [var marshal] || marshal.ArgumentList?.Arguments is not [var kind, _, _] || kind.NameEquals is not null ||
-            EnumMember(kind.Expression, "UnmanagedType") != "LPArray" ||
-            attributes.Any(attribute => attribute != marshal && !AttributeName(attribute, "In") && !AttributeName(attribute, "Out")))
-            return attributes.Length == 0 ? DefaultArray : null;
-        var options = marshal.ArgumentList.Arguments.Skip(1).ToArray();
-        if (options.FirstOrDefault(arg => arg.NameEquals?.Name.Identifier.ValueText == "ArraySubType") is not { } subtype ||
-            EnumMember(subtype.Expression, "UnmanagedType") is not { } element ||
-            options.FirstOrDefault(arg => arg.NameEquals?.Name.Identifier.ValueText == "SizeParamIndex")?.Expression
-                is not LiteralExpressionSyntax { Token.Value: int index })
-            return null;
-        string direction = (attributes.Any(attribute => AttributeName(attribute, "In")),
-            attributes.Any(attribute => AttributeName(attribute, "Out"))) switch
-        {
-            (true, false) => "In",
-            (false, true) => "Out",
-            (true, true) => "In, Out",
-            _ => "implicit"
-        };
-        return ByteArrayMarshalling(direction, element, index);
-    }
-
-    private static string? ReadNativeCallback(MetadataImage image, TypeDefinition callback)
-    {
-        MetadataReader reader = image.Reader;
-        if (!IsBasedOn(reader, callback, "MulticastDelegate") ||
-            AttributeValue(reader, callback.GetCustomAttributes(), "System.Runtime.InteropServices",
-                "UnmanagedFunctionPointerAttribute") is not { } attribute)
-            return null;
-        string? convention = attribute.ReadInt32() switch { 1 or 3 => "Stdcall", 2 => "Cdecl", _ => null };
-        if (convention is null || attribute.ReadUInt16() != 0 || attribute.RemainingBytes != 0)
-            return null;
-
-        var methods = callback.GetMethods().Select(reader.GetMethodDefinition)
-            .Where(method => reader.StringComparer.Equals(method.Name, "Invoke")).Take(2).ToArray();
-        if (methods is not [var invoke])
-            return null;
-        BlobReader blob = reader.GetBlobReader(invoke.Signature);
-        SignatureHeader header = blob.ReadSignatureHeader();
-        if (header.Kind != SignatureKind.Method || header.CallingConvention != SignatureCallingConvention.Default ||
-            !header.IsInstance || header.IsGeneric)
-            return null;
-        int count = blob.ReadCompressedInteger();
-        if (count < 0 || count >= blob.RemainingBytes)
-            return null;
-        string? result = NativeType(image, ref blob, allowCallback: false);
-        var parameters = new string?[count];
-        for (int i = 0; i < parameters.Length; i++)
-            parameters[i] = NativeType(image, ref blob, allowCallback: false);
-        return blob.RemainingBytes == 0 ? CallbackSignature(convention, result == "BOOL" ? "i4" : result, parameters) : null;
-    }
-
-    private static string? ReadManagedCallback(FunctionPointerTypeSyntax callback)
-    {
-        if (callback.CallingConvention is not { ManagedOrUnmanagedKeyword.RawKind: (int)SyntaxKind.UnmanagedKeyword,
-            UnmanagedCallingConventionList.CallingConventions: [var convention] } ||
-            callback.ParameterList.Parameters.Any(parameter => parameter.Modifiers.Count != 0))
-            return null;
-        var types = callback.ParameterList.Parameters.Select(parameter => Scalar(parameter.Type)).ToArray();
-        return types.Length == 0 ? null : CallbackSignature(convention.Name.ValueText, types[^1], types[..^1]);
-    }
-
-    private static string? CallbackSignature(string convention, string? result, string?[] parameters) =>
-        result is null || parameters.Any(parameter => parameter is null)
-            ? null : $"unmanaged[{convention}]({string.Join(", ", parameters)}) -> {result}";
-
-    private string? ReadSafeHandleRelease(LayoutProject? project, NameSyntax type, out string? problem)
-    {
-        problem = project?.References.Problem;
-        if (project is null || project.TreeFor(type.SyntaxTree.FilePath) != type.SyntaxTree ||
-            Compile(project, emits: true, out problem) is not { } layout)
-            return null;
-
-        problem = $"The class {type.WithoutTrivia()} cannot be compared. It has to be sealed, derive from SafeHandleMinusOneIsInvalid, " +
+        problem = $"The class {handle.Name} cannot be compared. It has to be sealed, derive from SafeHandleMinusOneIsInvalid, " +
             "pass true to its base constructor, and release the handle with a single call to an import from kernel32.dll.";
-        SemanticModel model = layout.Compilation.GetSemanticModel(type.SyntaxTree);
-        if (model.GetTypeInfo(type).Type is not INamedTypeSymbol handle ||
-            handle.BaseType?.ToDisplayString() != "Microsoft.Win32.SafeHandles.SafeHandleMinusOneIsInvalid" ||
+        if (handle.BaseType?.ToDisplayString() != "Microsoft.Win32.SafeHandles.SafeHandleMinusOneIsInvalid" ||
             !handle.IsSealed || handle.InstanceConstructors is not [var constructor] ||
             constructor.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is not ConstructorDeclarationSyntax
             {
@@ -161,21 +72,18 @@ internal sealed partial class Win32PInvoke
             release.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is not MethodDeclarationSyntax
             {
                 ExpressionBody.Expression: InvocationExpressionSyntax invocation
-            } || invocation.ArgumentList.Arguments is not [var argument])
+            } || invocation.ArgumentList.Arguments is not [var argument] || !compilation.ContainsSyntaxTree(invocation.SyntaxTree))
             return null;
 
-        if (!layout.Compilation.ContainsSyntaxTree(invocation.SyntaxTree))
-            return null;
-        SemanticModel releaseModel = layout.Compilation.GetSemanticModel(invocation.SyntaxTree);
-        if (releaseModel.GetSymbolInfo(argument.Expression).Symbol is not IFieldSymbol { Name: "handle" } field ||
+        SemanticModel model = compilation.GetSemanticModel(invocation.SyntaxTree);
+        if (model.GetSymbolInfo(argument.Expression).Symbol is not IFieldSymbol { Name: "handle" } field ||
             field.ContainingType.ToDisplayString() != "System.Runtime.InteropServices.SafeHandle" ||
-            releaseModel.GetSymbolInfo(invocation).Symbol is not IMethodSymbol target ||
-            target.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is not MethodDeclarationSyntax declaration ||
-            ReadImport(declaration, out _) is not { Convention: "StdCall", Return: { Type: "bool", Marshalling: "Bool" },
-                Parameters: [{ Type: "intptr", Marshalling: "blittable" }] } releaseImport ||
-            !IsLibrary("kernel32.dll", releaseImport.Library))
+            model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol { Parameters: [{ RefKind: RefKind.None } parameter] } target ||
+            ReadFunction(target, out _) is not { Convention: "StdCall" } import || !IsLibrary("kernel32.dll", import.Library) ||
+            ManagedType(target.ReturnType, target.GetReturnTypeAttributes(), import.Marshalling) is not AbiNumber { Name: "BOOL", IsConverted: true } ||
+            ManagedType(parameter.Type, parameter.GetAttributes(), import.Marshalling) is not AbiNumber { Code: "intptr" })
             return null;
         problem = project.DoubtAbout(handle) ?? project.DoubtAbout(target);
-        return problem is null ? releaseImport.EntryPoint : null;
+        return problem is null ? import.Names[0] : null;
     }
 }

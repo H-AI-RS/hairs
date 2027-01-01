@@ -25,13 +25,10 @@ namespace Hairs.Cli.Assurance;
 
 internal sealed partial class Win32PInvoke
 {
-    private const string SecurityAttributesPointer = "Windows.Win32.Security.SECURITY_ATTRIBUTES*";
-    private const string OverlappedPointer = "Windows.Win32.System.IO.OVERLAPPED*";
-    private readonly Dictionary<(LayoutProject Project, bool Emits), (ManagedLayout? Layout, string? Problem)> managedLayouts = [];
+    private readonly Dictionary<LayoutProject, (ManagedLayout? Layout, string? Problem)> managedLayouts = [];
 
-    /// <param name="Image">The compiled project, or null if only its symbols are needed.</param>
-    private sealed record ManagedLayout(string Project, CSharpCompilation Compilation, MetadataImage? Image,
-        IReadOnlyList<ManagedLayout> Dependencies)
+    /// <param name="Missing">Why a part of the code is not there, or null if all of it is.</param>
+    private sealed record ManagedLayout(string Project, CSharpCompilation Compilation, IReadOnlyList<ManagedLayout> Dependencies, string? Missing)
     {
         internal string Name => Compilation.AssemblyName!;
     }
@@ -96,11 +93,20 @@ internal sealed partial class Win32PInvoke
         /// Why the project may pass text and bool in another way than usual, or null. A module can have another default
         /// than <c>CharSet.Ansi</c>. Without runtime marshalling, a bool is one byte, whatever <c>MarshalAs</c> says.
         /// </summary>
-        internal string? MarshallingDoubt => (changesMarshalling ??= References.DisablesMarshalling || sources.Values.Any(source =>
-            source.Text is { } text && (text.Contains("DefaultCharSet", StringComparison.Ordinal) || text.Contains("DisableRuntimeMarshalling", StringComparison.Ordinal))))
+        internal string? MarshallingDoubt => (changesMarshalling ??= References.DisablesMarshalling || sources.Values.Any(source => ChangesMarshalling(source.Text)))
             ? "The project uses DefaultCharSet or DisableRuntimeMarshalling, which change how .NET passes text and bool." : null;
 
         private bool? changesMarshalling;
+
+        private static bool ChangesMarshalling(string? text) => text is not null &&
+            (text.Contains("DefaultCharSet", StringComparison.Ordinal) || text.Contains("DisableRuntimeMarshalling", StringComparison.Ordinal));
+
+        /// <summary>Why HAIRS cannot tell which of these attributes the selected build has, or null.</summary>
+        internal string? RulesDoubt => (rulesDoubt ??= new(SelectedPaths.Where(file => ChangesMarshalling(sources[file].Text))
+            .Select(file => Differs(file, tree => string.Join('\n', tree.GetCompilationUnitRoot().AttributeLists.Select(list => Text(list)))))
+            .FirstOrDefault(doubt => doubt is not null))).Value;
+
+        private StrongBox<string?>? rulesDoubt;
 
         private LayoutReferences EvaluateReferences()
         {
@@ -161,7 +167,8 @@ internal sealed partial class Win32PInvoke
              from project in WithReferences()
              where project.TreeFor(reference.SyntaxTree.FilePath) == reference.SyntaxTree
              from unit in project.UnitsOf(reference.SyntaxTree).SelectMany(named => named)
-             where unit.Declaration == reference.GetSyntax()
+             // A field can declare several constants at once.
+             where unit.Declaration == (reference.GetSyntax() is VariableDeclaratorSyntax one ? one.FirstAncestorOrSelf<BaseFieldDeclarationSyntax>() : reference.GetSyntax())
              select project.DoubtAbout(reference.SyntaxTree.FilePath, unit.Unit.Name)).FirstOrDefault(doubt => doubt is not null);
 
         /// <summary>Whether the code of this project can use the types of another one, or both are the same.</summary>
@@ -276,10 +283,14 @@ internal sealed partial class Win32PInvoke
             string Key(IReadOnlyCollection<string> symbols) => string.Join(' ', used.Where(symbols.Contains));
         }
 
-        internal IEnumerable<SyntaxTree>? CompilationTrees() => References.SymbolProblem is null &&
-            References.CompileProblem is null && SelectedPaths.All(file => sources[file] is { Text: not null, Usable: true })
-            ? SelectedPaths.Select(file => TreeFor(file)!)
-            : null;
+        /// <summary>The files that the selected build compiles, or null if HAIRS cannot tell which those are.</summary>
+        internal IEnumerable<SyntaxTree>? CompilationTrees() => References.SymbolProblem is null && References.CompileProblem is null
+            ? SelectedPaths.Where(IsReadable).Select(file => TreeFor(file)!) : null;
+
+        /// <summary>What is missing in these files, or null.</summary>
+        internal string? UnreadFile => SelectedPaths.FirstOrDefault(file => !IsReadable(file)) is { } file ? $"HAIRS cannot read {file}." : null;
+
+        private bool IsReadable(string file) => sources[file] is { Text: not null, Usable: true };
 
         private bool IsSelected(string file) => References.CompileProblem is null &&
             (References.CompileFiles is null || References.CompileFiles.Contains(file));
@@ -415,58 +426,19 @@ internal sealed partial class Win32PInvoke
         }
     }
 
-    // Returns why the layouts could not be compared, or null.
-    private string? CompareLayouts(MetadataImage native, string nativeType, TypeSyntax managedType,
-        LayoutProject? project, string name, out Property property)
-    {
-        string? problem = project?.References.Problem;
-        // The importing project's platform determines the process ABI for
-        // both sides, even when a reference uses a different build platform.
-        int pointerSize = PointerSize(project);
-        Func<int, LayoutStorage?> expected = native.FindType(nativeType) is { } definition
-            ? size => Layout(native, definition, size) : static _ => null;
-        Func<int, LayoutStorage?> actual = static _ => null;
-        SyntaxTree tree = managedType.SyntaxTree;
-        if (project is not null && project.TreeFor(tree.FilePath) == tree)
-        {
-            ManagedLayout? managed = Compile(project, emits: true, out problem);
-            if (managed?.Compilation.GetSemanticModel(tree).GetTypeInfo(managedType).Type is INamedTypeSymbol symbol)
-            {
-                MetadataImage? owner = symbol.ContainingAssembly?.Name == managed.Name ? managed.Image
-                    : managed.Dependencies.FirstOrDefault(dependency => dependency.Name == symbol.ContainingAssembly?.Name)?.Image;
-                problem ??= project.LayoutDoubt;
-                if (problem is null && owner?.FindType(MetadataName(symbol)) is { } definitionInOwner)
-                    actual = size => Layout(owner, definitionInOwner, size);
-                else
-                    problem ??= $"The covered sources do not declare {managedType.WithoutTrivia()}, so its layout cannot be compared.";
-            }
-
-            if (expected(pointerSize) is null || actual(pointerSize) is null)
-                problem ??= $"The layout of {(actual(pointerSize) is null ? managedType.WithoutTrivia().ToString() : nativeType)} cannot be compared. " +
-                    "HAIRS reads only structs whose fields are numbers, pointers or such structs.";
-        }
-
-        // Without a platform, the layouts have to agree for both pointer sizes.
-        string[] results = [.. (pointerSize == 0 ? new[] { 4, 8 } : [pointerSize]).Select(size => CompareStorage(expected(size), actual(size)))];
-        string result = results.Contains("failed") ? "failed" : results.Contains("incomplete") ? "incomplete" : "passed";
-        if (result == "incomplete")
-            problem ??= $"{managedType.WithoutTrivia()} covers the same bytes as {nativeType}, but with other fields.";
-        property = new Property(name, result, expected(pointerSize)?.Description, actual(pointerSize)?.Description);
-        return problem;
-    }
-
     // Only the bytes count. A structure may write a number with the other sign, nest its fields in another
     // way, or leave out an alternative of a union, as .NET's own NativeOverlapped does.
     private static string CompareStorage(LayoutStorage? expected, LayoutStorage? actual)
     {
         if (expected is null || actual is null)
             return "incomplete";
-        HashSet<long> native = Bytes(expected.Fields), managed = Bytes(actual.Fields);
+        HashSet<LayoutField> wanted = [.. expected.Fields];
+        HashSet<long> native = BytesOf(expected.Fields), managed = BytesOf(actual.Fields);
         // A field contradicts Windows if it covers only a part of a number, or more than that.
-        if (expected.Size != actual.Size || actual.Fields.Except(expected.Fields).Any(IsCut))
+        if (expected.Size != actual.Size || actual.Fields.Except(wanted).Any(IsCut))
             return "failed";
         // A structure may leave a field out where it states its size or its offsets. Otherwise, somebody may have forgotten it.
-        return actual.Fields.All(expected.Fields.Contains) && native.Except(managed).All(place => actual.Stated.Any(part => part.Offset <= place && place < part.Offset + part.Size))
+        return actual.Fields.All(wanted.Contains) && native.Except(managed).All(place => actual.Stated.Any(part => part.Offset <= place && place < part.Offset + part.Size))
             ? "passed" : "incomplete";
 
         bool IsCut(LayoutField field)
@@ -474,28 +446,25 @@ internal sealed partial class Win32PInvoke
             LayoutField[] covered = [.. expected.Fields.Where(field.Overlaps)];
             // In a union, nobody says which alternative a field is for.
             bool isUnion = covered.Where((one, index) => covered[(index + 1)..].Any(one.Overlaps)).Any();
-            return covered.Length != 0 && (!native.IsSupersetOf(Bytes([field])) || !isUnion && covered.All(other => !managed.IsSupersetOf(Bytes([other]))));
+            return covered.Length != 0 && (!native.IsSupersetOf(BytesOf([field])) || !isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))));
         }
-
-        static HashSet<long> Bytes(IEnumerable<LayoutField> fields) =>
-            [.. fields.SelectMany(field => Enumerable.Range(0, field.Size).Select(index => field.Offset + index))];
     }
 
-    /// <param name="emits">Whether an image is needed. The compiler makes one only if the project has no error, but it knows
-    /// the symbols in any case.</param>
-    private ManagedLayout? Compile(LayoutProject project, bool emits, out string? problem) => CompileLayout(project, emits,
+    private static HashSet<long> BytesOf(IEnumerable<LayoutField> fields) => [.. fields.SelectMany(field => Enumerable.Range(0, field.Size).Select(index => field.Offset + index))];
+
+    // Reads the symbols of the captured sources. Nothing runs, neither a source generator nor the build of the component, and an
+    // error in one place does not matter for the others.
+    private ManagedLayout? Compile(LayoutProject project, out string? problem) => CompileLayout(project,
         new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal), out problem);
 
-    // Emit only captured sources from this project. Do not load the assembly, execute
-    // source generators, or run the component's build.
-    private ManagedLayout? CompileLayout(LayoutProject project, bool emits, HashSet<string> activePaths, out string? problem)
+    private ManagedLayout? CompileLayout(LayoutProject project, HashSet<string> activePaths, out string? problem)
     {
         if (activePaths.Contains(project.Path))
         {
             problem = $"ProjectReference cycle reaches '{project.Path}'.";
             return null;
         }
-        if (managedLayouts.TryGetValue((project, emits), out var cached))
+        if (managedLayouts.TryGetValue(project, out var cached))
         {
             problem = cached.Problem;
             return cached.Layout;
@@ -504,8 +473,8 @@ internal sealed partial class Win32PInvoke
         activePaths.Add(project.Path);
         try
         {
-            ManagedLayout? layout = CompileProject(project, emits, activePaths, out problem);
-            managedLayouts[(project, emits)] = (layout, problem);
+            ManagedLayout? layout = CompileProject(project, activePaths, out problem);
+            managedLayouts[project] = (layout, problem);
             return layout;
         }
         finally
@@ -514,30 +483,31 @@ internal sealed partial class Win32PInvoke
         }
     }
 
-    private ManagedLayout? CompileProject(LayoutProject project, bool emits, HashSet<string> activePaths, out string? problem)
+    private ManagedLayout? CompileProject(LayoutProject project, HashSet<string> activePaths, out string? problem)
     {
-        problem = project.References.Problem;
-        if (!project.References.Supported || project.CompilationTrees() is not { } trees)
+        problem = null;
+        if (project.CompilationTrees() is not { } trees)
         {
-            problem ??= $"HAIRS cannot read all source files of {project.Path}.";
+            problem = project.References.Problem;
             return null;
         }
 
+        // Without a file or a referenced project, only its types are missing, as with a package.
+        string? missing = project.References.ReferenceProblem ?? project.UnreadFile;
         var dependencies = new List<ManagedLayout>();
         foreach (LayoutProject reference in project.References.Projects)
         {
-            if (CompileLayout(reference, emits, activePaths, out problem) is not { } dependency)
-                return null;
-            dependencies.Add(dependency);
-            dependencies.AddRange(dependency.Dependencies);
+            ManagedLayout? dependency = CompileLayout(reference, activePaths, out string? lost);
+            missing ??= lost ?? dependency?.Missing;
+            if (dependency is not null)
+                dependencies.AddRange([dependency, .. dependency.Dependencies]);
         }
 
         ManagedLayout[] distinct = [.. dependencies.DistinctBy(dependency => dependency.Name)];
-        if (distinct.GroupBy(dependency => dependency.Project, StringComparer.Ordinal)
-            .FirstOrDefault(group => group.Count() > 1) is { } conflict)
+        foreach (var conflict in distinct.GroupBy(dependency => dependency.Project, StringComparer.Ordinal).Where(group => group.Count() > 1).ToArray())
         {
-            problem = $"ProjectReference graph for '{project.Path}' selects conflicting builds of '{conflict.Key}'.";
-            return null;
+            missing ??= $"ProjectReference graph for '{project.Path}' selects conflicting builds of '{conflict.Key}'.";
+            distinct = [.. distinct.Except(conflict)];
         }
 
         string identity = JsonSerializer.Serialize(new { project.Path, project.References.Build });
@@ -563,20 +533,10 @@ internal sealed partial class Win32PInvoke
                 $"global using {(item.Alias is { } alias ? alias + " = " : item.IsStatic ? "static " : "")}global::{item.Name};\n")), CSharpAssuranceScanner.OptionsFor([])));
         }
 
-        if (!emits)
-            return new ManagedLayout(project.Path, compilation, null, distinct);
-
-        using var buffer = new MemoryStream();
-        var emitted = compilation.Emit(buffer);
-        if (!emitted.Success)
-        {
-            problem = DescribeErrors(project, emitted.Diagnostics);
-            return null;
-        }
-
-        var image = new MetadataImage(buffer.ToArray(), distinct.ToDictionary(dependency => dependency.Name,
-            dependency => dependency.Image!, StringComparer.Ordinal));
-        return new ManagedLayout(project.Path, compilation, image, distinct);
+        // The SDK writes this attribute if the project file asks for it.
+        if (project.References.DisablesMarshalling)
+            compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText("[assembly: global::System.Runtime.CompilerServices.DisableRuntimeMarshalling]", CSharpAssuranceScanner.OptionsFor([])));
+        return new ManagedLayout(project.Path, compilation, distinct, missing);
     }
 
     /// <summary>A using that the project file adds to every source file.</summary>
@@ -586,33 +546,18 @@ internal sealed partial class Win32PInvoke
     private static readonly string[] ImplicitUsings =
         ["System", "System.Collections.Generic", "System.IO", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks"];
 
-    // In source order and in English, so that every machine reports the same text.
-    private static string DescribeErrors(LayoutProject project, IEnumerable<Diagnostic> diagnostics)
-    {
-        string[] errors = [.. diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
-            .Select(diagnostic => (diagnostic, span: diagnostic.Location.GetLineSpan()))
-            .OrderBy(error => error.span.Path, StringComparer.Ordinal).ThenBy(error => error.span.StartLinePosition)
-            .ThenBy(error => error.diagnostic.Id, StringComparer.Ordinal)
-            .Select(error => (error.span.IsValid && error.span.Path.Length != 0
-                    ? FormattableString.Invariant($"{error.span.Path}({error.span.StartLinePosition.Line + 1},{error.span.StartLinePosition.Character + 1}): ") : "") +
-                $"{error.diagnostic.Id} {error.diagnostic.GetMessage(CultureInfo.InvariantCulture)}")];
-        const int shown = 3;
-        return $"HAIRS cannot compile {project.Path}. It uses only the source files of the project, without packages and source generators. " +
-            FormattableString.Invariant($"{errors.Length} error{(errors.Length == 1 ? "" : "s")}: ") +
-            string.Join("; ", errors.Take(shown)) + (errors.Length > shown ? "; …" : "");
-    }
-
-    private static string MetadataName(INamedTypeSymbol type) =>
-        type.ContainingType is { } enclosing ? MetadataName(enclosing) + "+" + type.MetadataName
-        : type.ContainingNamespace.IsGlobalNamespace ? type.MetadataName
-        : type.ContainingNamespace.ToDisplayString() + "." + type.MetadataName;
-
     // The description shows the ordering, packing, explicit offsets and declared sizes. The fields
     // are the numbers and pointers in it, wherever they are nested, and are known for one pointer size.
     private sealed record LayoutStorage(string Description, long Size, int Alignment, IReadOnlyList<LayoutField> Fields)
     {
         /// <summary>The parts that state their size or their offsets, so that nobody expects them to name every field.</summary>
         internal IReadOnlyList<(long Offset, long Size)> Stated { get; init; } = [];
+
+        /// <summary>Where there is a pointer to text, and of which kind: BSTR, PWSTR or PSTR.</summary>
+        internal IReadOnlyList<(long Offset, string Name)> Texts { get; init; } = [];
+
+        /// <summary>Where a list of any length begins, and what each of its elements takes up. It can only be at the end.</summary>
+        internal (long Offset, LayoutStorage Element)? List { get; init; }
     }
 
     private enum LayoutKind { Integer, Pointer, Float }
@@ -624,35 +569,21 @@ internal sealed partial class Win32PInvoke
 
     private const int DeepestLayout = 16;
 
-    private static LayoutStorage? Layout(MetadataImage image, TypeDefinition type, int pointerSize, int depth = 0)
+    private static LayoutStorage? Layout(MetadataImage image, TypeDefinition type, int pointerSize, int processors, int depth)
     {
-        MetadataReader reader = image.Reader;
         TypeAttributes kind = type.Attributes & TypeAttributes.LayoutMask;
-        if (depth >= DeepestLayout || !IsBasedOn(reader, type, "ValueType") || type.GetGenericParameters().Count != 0 ||
-            kind is not (TypeAttributes.SequentialLayout or TypeAttributes.ExplicitLayout) ||
-            // An inline array or a fixed buffer declares one field and takes up the space of many.
-            AttributeValue(reader, type.GetCustomAttributes(), "System.Runtime.CompilerServices", "InlineArrayAttribute") is not null ||
-            AttributeValue(reader, type.GetCustomAttributes(), "System.Runtime.CompilerServices", "UnsafeValueTypeAttribute") is not null)
+        if (depth >= DeepestLayout || kind is not (TypeAttributes.SequentialLayout or TypeAttributes.ExplicitLayout))
             return null;
 
         bool isExplicit = kind == TypeAttributes.ExplicitLayout;
         var fields = new List<(long? Offset, LayoutStorage Storage)>();
-        foreach (FieldDefinitionHandle handle in type.GetFields())
+        foreach (FieldDefinition field in type.GetFields().Select(image.Reader.GetFieldDefinition).Where(field => !field.Attributes.HasFlag(FieldAttributes.Static)))
         {
-            FieldDefinition field = reader.GetFieldDefinition(handle);
-            if (field.Attributes.HasFlag(FieldAttributes.Static))
-                continue;
-
-            if (!field.GetMarshallingDescriptor().IsNil)
+            Abi abi = field.DecodeSignature(new NativeTypes(image, processors, type, depth + 1), null);
+            if (!field.GetMarshallingDescriptor().IsNil || StorageOf(abi, pointerSize) is not { } storage)
                 return null;
-
-            BlobReader signature = reader.GetBlobReader(field.Signature);
-            if (signature.ReadSignatureHeader().Kind != SignatureKind.Field)
-                return null;
-
-            LayoutStorage? storage = FieldStorage(image, ref signature, pointerSize, depth);
-            if (storage is null || signature.RemainingBytes != 0)
-                return null;
+            if (abi is AbiArray { Element: var element } && AttributeValue(image.Reader, field.GetCustomAttributes(), Annotations, "FlexibleArrayAttribute") is not null)
+                storage = storage with { List = (0, StorageOf(element, pointerSize)!) };
             fields.Add((isExplicit ? field.GetOffset() : null, storage));
         }
 
@@ -673,6 +604,8 @@ internal sealed partial class Win32PInvoke
         var descriptions = new List<string>();
         var storages = new List<LayoutField>();
         var stated = new List<(long Offset, long Size)>();
+        var texts = new List<(long Offset, string Name)>();
+        (long Offset, LayoutStorage Element)? list = null;
         long extent = 0;
         int alignment = 1;
         foreach (var (position, storage) in fields)
@@ -686,6 +619,8 @@ internal sealed partial class Win32PInvoke
             extent = Math.Max(extent, offset + storage.Size);
             storages.AddRange(storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset }));
             stated.AddRange(storage.Stated.Select(inner => (offset + inner.Offset, inner.Size)));
+            texts.AddRange(storage.Texts.Select(inner => (offset + inner.Offset, inner.Name)));
+            list = storage.List is var (start, element) ? (offset + start, element) : null;
             descriptions.Add(isExplicit || pointerSize != 0
                 ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);
         }
@@ -698,42 +633,13 @@ internal sealed partial class Win32PInvoke
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
-        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated };
+        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Texts = texts, List = isExplicit ? null : list };
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;
 
     private static LayoutStorage PointerStorage(int pointerSize) =>
         new("pointer-sized", pointerSize, Math.Max(1, pointerSize), [new(0, pointerSize, LayoutKind.Pointer)]);
-
-    private static LayoutStorage? FieldStorage(MetadataImage image, ref BlobReader signature, int pointerSize, int depth)
-    {
-        SignatureTypeCode code = signature.ReadSignatureTypeCode();
-        if (code is SignatureTypeCode.Pointer or SignatureTypeCode.FunctionPointer)
-        {
-            // It takes up the same space, whatever it leads to.
-            signature.Offset = signature.Length;
-            return PointerStorage(pointerSize);
-        }
-
-        if (code is SignatureTypeCode.IntPtr or SignatureTypeCode.UIntPtr)
-            return PointerStorage(pointerSize);
-
-        if (code == SignatureTypeCode.TypeHandle)
-        {
-            EntityHandle handle = signature.ReadTypeHandle();
-            if (image.ResolveLayoutType(handle) is not var (owner, type))
-                return image.IsGuid(handle) ? GuidStorage : null;
-            if (IsBasedOn(owner.Reader, type, "Enum"))
-                return EnumStorage(owner.Reader, type) is { } storage ? NumberStorage(storage) : null;
-            // The metadata has a pointer to an object or a function. In C#, .NET converts such a field.
-            return image.IsWindows && (type.Attributes.HasFlag(TypeAttributes.Interface) || IsBasedOn(owner.Reader, type, "MulticastDelegate"))
-                ? PointerStorage(pointerSize) : Layout(owner, type, pointerSize, depth + 1);
-        }
-
-        // In C#, .NET can convert a char to a single byte.
-        return code == SignatureTypeCode.Char && image.IsWindows ? NumberStorage("u2") : Scalar(code) is { } scalar and not "void" ? NumberStorage(scalar) : null;
-    }
 
     private static LayoutStorage NumberStorage(string code)
     {

@@ -168,17 +168,18 @@ internal sealed partial class DeterministicVerification
     /// <summary>How many differences of one declaration are printed. An enum can have thousands of members.</summary>
     internal const int Listed = 10;
 
-    /// <summary>A property for a person. The report keeps the codes that name the storage of a Windows type.</summary>
+    /// <summary>A property for a person. The report keeps the codes in the layout of a structure.</summary>
     internal static Win32PInvoke.Property Readable(Evidence evidence, Win32PInvoke.Property property) =>
-        evidence.Win32 is null || !IsStorage(property) ? property : property with
+        evidence.Win32 is null || !IsLayout(property) ? property : property with
         {
             Expected = property.Expected is { } expected ? Win32PInvoke.InCSharp(expected) : null,
-            Actual = property.Actual is { } actual && !property.IsNamed ? Win32PInvoke.InCSharp(actual) : property.Actual,
+            Actual = property.Actual is { } actual ? Win32PInvoke.InCSharp(actual) : null,
         };
 
+    private static bool IsLayout(Win32PInvoke.Property property) => property.Name.EndsWith(".layout", StringComparison.Ordinal);
+
     /// <summary>Whether a property compares a type or a structure.</summary>
-    internal static bool IsStorage(Win32PInvoke.Property property) => property.Name.StartsWith("signature.", StringComparison.Ordinal) ||
-        property.Name.StartsWith("layout.", StringComparison.Ordinal) || property.Name.EndsWith(".layout", StringComparison.Ordinal);
+    internal static bool IsStorage(Win32PInvoke.Property property) => property.Name.StartsWith("signature.", StringComparison.Ordinal) || IsLayout(property);
 
     private static string Difference(Win32PInvoke.Property property)
     {
