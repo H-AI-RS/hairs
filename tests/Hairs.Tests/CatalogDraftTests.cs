@@ -265,10 +265,11 @@ public sealed class CatalogDraftTests
         Assert.Equal("    HAIRS found no clear counterpart for All. Name it in members.", lines[7]);
         Assert.Equal("No entry, because Windows does not have the name:", lines[9]);
         Assert.Matches(@"^  Constants\.cs\(\d+\): Probe\.Constants\.MaxItems$", lines[10]);
-        Assert.Equal("Results of the new entries: 2 passed, 2 failed, 1 incomplete, 0 ambiguous", lines[11]);
+        Assert.Matches(@"^  Constants\.cs\(\d+\): Probe\.Constants\.CloseHandle\(nint\)$", lines[11]);
+        Assert.Equal("Results of the new entries: 2 passed, 2 failed, 1 incomplete, 0 ambiguous", lines[12]);
         Assert.Equal("Wrote 5 entries to references/windows.json. They count only after a person has gone through them and pinned the file in the policy: " +
-            DeterministicVerification.Fingerprint(project.ReadBytes("references/windows.json")), lines[12]);
-        Assert.Equal(13, lines.Length);
+            DeterministicVerification.Fingerprint(project.ReadBytes("references/windows.json")), lines[13]);
+        Assert.Equal(14, lines.Length);
     }
 
     // Until a person pins the draft, nothing counts. After that, the check gives what the draft has announced.

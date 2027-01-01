@@ -85,8 +85,7 @@ internal static partial class AssuranceCommand
                 .SelectMany(group => group.All(Matches) ? [group.Key] : group.Where(Matches).Select(property => property.Name))];
             if (matches.Length != 0)
                 WriteLine(output, $"  Matches: {string.Join(", ", matches)}");
-            string[] projected = [.. PropertiesOf(evidence).Where(property => Matches(property) && property.Expected != property.Actual &&
-                (DeterministicVerification.IsStorage(property) && !property.Name.StartsWith("slot[", StringComparison.Ordinal) || Win32PInvoke.HasOtherName(property)))
+            string[] projected = [.. PropertiesOf(evidence).Where(property => Matches(property) && Win32PInvoke.HasOtherName(property))
                 .Select(property => $"{property.Name} ({property.Actual} for {property.Expected})")];
             if (projected.Length != 0)
                 WriteLine(output, $"  Other type, same storage: {string.Join(", ", projected)}");

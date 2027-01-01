@@ -677,7 +677,7 @@ public sealed class DeterministicVerificationTests
         Assert.Contains(expected, review);
         if (configuration == "Release")
         {
-            Assert.Contains("  Matches: library, entryPoint, callingConvention, setLastError, signature, marshalling", review);
+            Assert.Contains("  Matches: library, entryPoint, callingConvention, setLastError, signature", review);
             Assert.Contains("  Other type, same storage: signature.return (int for BOOL), signature.parameter[0] (nint for HANDLE)", review);
             Assert.DoesNotContain("A release needs no signature here", review);
         }
@@ -808,8 +808,8 @@ public sealed class DeterministicVerificationTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("int CloseHandle(uint handle)", "signature.parameter[0] is uint, and the reference says HANDLE.")]
-    [InlineData("long CloseHandle(nint handle)", "signature.return is long, and the reference says BOOL.")]
+    [InlineData("int CloseHandle(uint handle)", "signature.parameter[0] is uint, and the reference says HANDLE (Windows has as many bytes as a pointer here, and the code has 4 bytes).")]
+    [InlineData("long CloseHandle(nint handle)", "signature.return is long, and the reference says BOOL (Windows has 4 bytes here, and the code has 8 bytes).")]
     public void A_contradiction_names_types_as_in_CSharp(string declaration, string expected)
     {
         using var project = new TemporaryComponent();
@@ -827,12 +827,11 @@ public sealed class DeterministicVerificationTests
         using var project = new TemporaryComponent();
         project.WriteBytes("Windows.Win32.winmd", Win32PInvokeTests.Metadata.Value);
         project.Write("docs.md", "Test snapshot.");
-        string source = "using u8 = System.Byte;\n" + Constants("[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] " +
-            "internal static extern unsafe int CloseHandle(u8* handle);");
+        string source = Constants("[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] internal static extern unsafe int CloseHandle(u8* handle);") +
+            "\npublic struct u8 { public int first; }";
         Verify(project, source, Win32Entry(project, "Probe.Constants.CloseHandle(u8*)"));
         string output = project.Run("check", "--root", project.Root).Output;
-        Assert.Contains("HAIRS cannot tell what u8* leads to, because other code defines the type.", output);
-        Assert.Contains("signature.parameter[0]: incomplete (expected HANDLE, found u8*)", output);
+        Assert.Contains("signature.parameter[0]: incomplete (expected HANDLE, found u8*). u8* can have the size of HANDLE, but only one of them is a struct.", output);
     }
 
     internal static object Win32Entry(TemporaryComponent project, string subject)

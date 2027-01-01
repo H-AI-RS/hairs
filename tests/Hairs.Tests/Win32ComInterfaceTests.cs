@@ -26,6 +26,8 @@ public sealed class Win32ComInterfaceTests
         using Guid = System.Guid;
         using InAttribute = System.Runtime.InteropServices.InAttribute;
         using OutAttribute = System.Runtime.InteropServices.OutAttribute;
+        using DllImportAttribute = System.Runtime.InteropServices.DllImportAttribute;
+        using CallingConvention = System.Runtime.InteropServices.CallingConvention;
         namespace Windows.Win32.Foundation.Metadata
         {
             public sealed class GuidAttribute : System.Attribute { public GuidAttribute(uint a, ushort b, ushort c, byte d, byte e, byte f, byte g, byte h, byte i, byte j, byte k) { } }
@@ -34,6 +36,11 @@ public sealed class Win32ComInterfaceTests
             public sealed class CanReturnMultipleSuccessValuesAttribute : System.Attribute { }
             public sealed class NativeArrayInfoAttribute : System.Attribute { public string CountFieldName; public int CountConst; public short CountParamIndex; }
             public sealed class MemorySizeAttribute : System.Attribute { public short BytesParamIndex; }
+            public sealed class RAIIFreeAttribute : System.Attribute { public RAIIFreeAttribute(string release) { } }
+            public sealed class DocumentationAttribute : System.Attribute { public DocumentationAttribute(string link) { } }
+            public sealed class FlexibleArrayAttribute : System.Attribute { }
+            public enum Architecture { X86 = 1, X64 = 2, Arm64 = 4 }
+            public sealed class SupportedArchitectureAttribute : System.Attribute { public SupportedArchitectureAttribute(Architecture architecture) { } }
         }
         namespace Windows.Win32.Foundation
         {
@@ -64,7 +71,44 @@ public sealed class Win32ComInterfaceTests
             public unsafe struct SAFEARRAY { public ushort dimensions; public void* data; }
             public struct LIST { public int count; public KIND kind; public char letter; public BOOLEAN flag; public Windows.Win32.Com.IUnknown owner; public WNDPROC callback; }
             public enum KIND { KIND_A }
-            public delegate int WNDPROC(int message);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate int WNDPROC(int message);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate BOOL ENUMPROC(HWND window, PWSTR text, POINT* place);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)] public delegate void CPROC(int message);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate int FARPROC();
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate void GETPROC(WNDPROC other);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate int DATAPROC([NativeArrayInfo(CountParamIndex = 1)] byte* data, uint size, uint other);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate HANDLE OPENPROC(HANDLE file, int access);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate int HELDPROC(HELD* held);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate void FILLPROC([System.Runtime.InteropServices.In] POINT* place, [System.Runtime.InteropServices.Out] uint* value, [System.Runtime.InteropServices.In, System.Runtime.InteropServices.Out] uint* state);
+            [NativeTypedef] public unsafe struct HANDLE { public void* Value; }
+            [NativeTypedef] public struct CHAR { public byte Value; }
+            public struct HELD { public HANDLE handle; }
+            public unsafe struct BLOB { public uint size; public byte* data; }
+            public unsafe struct CLASS { public uint style; public WNDPROC procedure; public PWSTR name; }
+            public unsafe struct NODE { public NODE* next; public POINT* place; public IDENTITY* id; }
+            public struct IDENTITY { public Guid id; }
+            public struct TEXTS { public PWSTR first; public PSTR second; }
+            public unsafe struct RECORDA { public RECORDA* next; public PSTR name; }
+            public unsafe struct RECORDW { public RECORDW* next; public PWSTR name; }
+            public unsafe struct RECORDS { public RECORDA* first; }
+            public unsafe struct DECIMAL { public ushort reserved; public byte scale; public byte sign; public uint high; public ulong low; }
+            public struct OWNER { public Windows.Win32.Com.IOther other; }
+            public struct CELL { public LETTER letter; public ushort attributes; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct LETTER { [System.Runtime.InteropServices.FieldOffset(0)] public char wide; [System.Runtime.InteropServices.FieldOffset(0)] public CHAR narrow; }
+            public struct INPUT { public uint type; public EVENT content; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct EVENT { [System.Runtime.InteropServices.FieldOffset(0)] public MOUSE mouse; [System.Runtime.InteropServices.FieldOffset(0)] public KEY key; }
+            public struct MOUSE { public int x; public int y; public uint data; public uint flags; public uint time; public nuint extra; }
+            public struct KEY { public ushort code; public ushort scan; public uint flags; public uint time; public nuint extra; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct EITHER { [System.Runtime.InteropServices.FieldOffset(0)] public PWSTR text; [System.Runtime.InteropServices.FieldOffset(0)] public WNDPROC procedure; }
+            [NativeTypedef] public struct COLORREF { public uint Value; }
+            [NativeTypedef] public struct REGHANDLE { public ulong Value; }
+            public unsafe struct SECURITY { public uint nLength; public void* descriptor; public BOOL inherit; }
+            public unsafe struct VERSIONED { public uint cbSize; public uint first; public void* second; public uint third; public uint fourth; public long fifth; }
+            public struct FLAGS { public BOOL first; public BOOLEAN second; public VARIANT_BOOL third; public PWSTR name; }
+            public unsafe struct NAMED { public uint kind; public char*[,] name; }
+            public unsafe struct LISTED { public uint count; [FlexibleArray] public int*[,] values; }
+            public unsafe struct POINTS { public uint count; [FlexibleArray] public POINT*[,] values; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)] public struct TIGHT { public byte first; public uint second; }
         }
         namespace Windows.Win32.Com
         {
@@ -88,6 +132,7 @@ public sealed class Win32ComInterfaceTests
     private const string Types = """
         public enum Kind { A } public enum Small : ushort { A }
         public struct Point { public int X; public int Y; }
+        public struct Gap { public byte First; public int Second; }
         public struct Primary(int x, int y) { public int X = x; public int Y = y; }
         public struct Captured(int x, int y) { public int X = x; public int Y() => y; }
         public struct Triple { public int A; public int B; public int C; }
@@ -126,7 +171,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(int a)", "passed")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.U4)] uint a)", "passed")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Error)] int a)", "passed")]
-    [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.U2)] uint a)", "incomplete", "parameter[0]", "uint", "uint", ".NET does not accept UnmanagedType.U2 for uint.")]
+    [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.U2)] uint a)", "failed", "parameter[0]", "uint", "uint", ".NET does not accept UnmanagedType.U2 for uint.")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Currency)] uint a)", "incomplete", "parameter[0]", "uint", "uint", "uint is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(ulong a)", "failed", "parameter[0]", "uint", "ulong")]
     [InlineData("HRESULT M([In] uint a)", "[PreserveSig] int M(float a)", "failed", "parameter[0]", "uint", "float")]
@@ -166,7 +211,8 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out] void** a)", "[PreserveSig] int M(out IntPtr a)", "passed")]
     [InlineData("HRESULT M([Out] void** a)", "[PreserveSig] int M(out int a)", "failed", "parameter[0]", "void**", "int*")]
     [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(IntPtr a)", "passed")]
-    [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(delegate* unmanaged<int, int> a)", "incomplete", "parameter[0]", "WNDPROC", "delegate* unmanaged<int, int>", "HAIRS does not compare the functions behind function pointers here yet.")]
+    [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(delegate* unmanaged<int, int> a)", "passed")]
+    [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(delegate* unmanaged<long, int> a)", "failed", "parameter[0]", "WNDPROC", "delegate* unmanaged<long, int>", "In the function, its parameter[0] is long, and Windows has int.")]
     [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(IOther a)", "failed", "parameter[0]", "WNDPROC", "IOther*")]
     // Whether a value goes in or comes out. The metadata is not always exact there, so a person decides.
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M(in uint a)", "passed")]
@@ -191,7 +237,9 @@ public sealed class Win32ComInterfaceTests
     // Arrays
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] uint[] a)", "passed")]
     [InlineData("HRESULT M([In] uint* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray, SizeConst = 4)] ulong[] a)", "failed", "parameter[0]", "uint*", "ulong*")]
-    [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] uint[] a)", "incomplete", "parameter[0].direction", "out", "in")]
+    // .NET does not copy such an array, so C# sees what Windows writes there. But it makes a copy of text.
+    [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] uint[] a)", "passed")]
+    [InlineData("HRESULT M([Out] BSTR* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4), MarshalUsing(typeof(BStrStringMarshaller), ElementIndirectionDepth = 1)] string[] a)", "incomplete", "parameter[0].direction", "out", "in")]
     [InlineData("HRESULT M([Out] uint* a)", "[PreserveSig] int M([Out, MarshalUsing(ConstantElementCount = 4)] uint[] a)", "passed")]
     [InlineData("HRESULT M([In] BOOL* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.Bool)] bool[] a)", "passed")]
     [InlineData("HRESULT M([In] BOOL* a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.VariantBool)] bool[] a)", "failed", "parameter[0]", "BOOL*", "VARIANT_BOOL*")]
@@ -273,7 +321,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] TWO* a)", "[PreserveSig] int M(Pair a)", Old, "failed", "sequential(pack=8, size=0, bytes=16, align=8)[0:i8, 8:i4, 12:i4]", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, "parameter[0].layout")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Pair a)", Generated, "incomplete", "POINT*", "Pair", "HAIRS cannot tell yet what Windows gets for this Pair.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Derived a)", Old, "incomplete", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, null, "parameter[0].layout")]
-    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Around a)", Old, "incomplete", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, null, "parameter[0].layout")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Around a)", Old, "passed")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Free a)", Old, "incomplete", "POINT*", "Free", "HAIRS cannot tell yet what Windows gets for this Free.")]
     // With ComImport, .NET gets a small struct like a number, but no struct that Windows returns.
     [InlineData("HRESULT M()", "[PreserveSig] Code M()", Old, "passed")]
@@ -309,7 +357,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] int a, [In] uint language)", "[PreserveSig, LCIDConversion(1)] int M(int a)", Old, "passed")]
     [InlineData("HRESULT M([In] WNDPROC a)", "[PreserveSig] int M(Action a)", Old, "incomplete", "WNDPROC", "Action", "HAIRS cannot tell yet what Windows gets for this Action.")]
     // The runtime does not know this attribute, so it is a mistake.
-    [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M([MarshalUsing(typeof(BStrStringMarshaller))] string a)", Old, "incomplete", "BSTR", "string", "string is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
+    [InlineData("HRESULT M([In] BSTR a)", "[PreserveSig] int M([MarshalUsing(typeof(Utf16StringMarshaller))] string a)", Old, "passed")]
     // Nobody can see in the code what .NET makes of an array, an object or a string, so the output says it.
     [InlineData("HRESULT M([Out] void* a)", "[PreserveSig] int M([Out] byte[] a)", Old, "incomplete", "void*", "SAFEARRAY*",
         "Windows does not say what the pointer leads to, and .NET hands over SAFEARRAY*. With ComImport, byte[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
@@ -319,8 +367,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out] void** a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.IUnknown)] out object a)", Old, "passed")]
     [InlineData("HRESULT M([Out] void** a)", "[PreserveSig] int M(out object a)", Old, "failed", "void**", "VARIANT*", "With ComImport, object becomes VARIANT unless MarshalAs says otherwise.")]
     [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M(object a)", Old, "failed", "IOther*", "VARIANT", "With ComImport, object becomes VARIANT unless MarshalAs says otherwise.")]
-    [InlineData("HRESULT M([In] byte* a)", "[PreserveSig] int M(int[] a)", Old, "incomplete", "byte*", "SAFEARRAY*",
-        "One pointer leads to bytes, and those can be anything, also SAFEARRAY. With ComImport, int[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
+    [InlineData("HRESULT M([In] byte* a)", "[PreserveSig] int M(int[] a)", Old, "failed", "byte*", "SAFEARRAY*", "With ComImport, int[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(int[] a)", Old, "failed", "POINT", "SAFEARRAY", "With ComImport, int[] becomes SAFEARRAY* unless MarshalAs says otherwise.", "parameter[0].layout")]
     [InlineData("HRESULT M([In] PROPVARIANT a)", "[PreserveSig] int M(object a)", Old, "incomplete", "PROPVARIANT", "VARIANT",
         "A PROPVARIANT can have a type that .NET does not convert, such as VT_LPWSTR. Then the call throws an exception.", "parameter[0].layout")]
@@ -340,9 +387,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] IStream a)", "[PreserveSig] int M(System.Runtime.InteropServices.ComTypes.IStream a)", Generated, "incomplete", "IStream*", "IStream", "HAIRS cannot tell yet what Windows gets for this IStream.")]
     [InlineData("HRESULT M([Out] FILETIME* a)", "[PreserveSig] int M(out System.Runtime.InteropServices.ComTypes.FILETIME a)", Old, "passed")]
     [InlineData("HRESULT M([Out] FILETIME* a)", "[PreserveSig] int M(out System.Runtime.InteropServices.ComTypes.FILETIME a)", Generated, "passed")]
-    [InlineData("HRESULT M([Out] POINT* a)", "[PreserveSig] int M(out System.Runtime.InteropServices.ComTypes.FILETIME a)", Old, "incomplete", "POINT", "FILETIME", "HAIRS knows FILETIME only by its name.", "parameter[0].layout")]
-    [InlineData("HRESULT M([In] HWND a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Interface)] IntPtr a)", Old, "incomplete", "HWND", "nint", ".NET does not accept UnmanagedType.Interface for nint.")]
-    [InlineData("HRESULT M([In] KIND a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.U2)] Kind a)", Old, "incomplete", "KIND", "Kind", ".NET does not accept UnmanagedType.U2 for Kind.")]
+    [InlineData("HRESULT M([Out] POINT* a)", "[PreserveSig] int M(out System.Runtime.InteropServices.ComTypes.FORMATETC a)", Old, "incomplete", "POINT", "FORMATETC", "HAIRS knows FORMATETC only by its name.", "parameter[0].layout")]
+    [InlineData("HRESULT M([In] HWND a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Interface)] IntPtr a)", Old, "failed", "HWND", "nint", ".NET does not accept UnmanagedType.Interface for nint.")]
+    [InlineData("HRESULT M([In] KIND a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.U2)] Kind a)", Old, "failed", "KIND", "Kind", ".NET does not accept UnmanagedType.U2 for Kind.")]
     // The source generator needs a word on each of them.
     [InlineData("HRESULT M([In] VARIANT a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.Struct)] object a)", Generated, "passed")]
     [InlineData("HRESULT M([In] VARIANT a)", "[PreserveSig] int M(ComVariant a)", Generated, "passed")]
@@ -472,7 +519,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Captured a)", "passed")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(long a)", "incomplete", "parameter[0]", "POINT", "long", "long can have the size of POINT, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(int a)", "failed", "parameter[0]", "POINT", "int")]
-    [InlineData("HRESULT M([In] long a)", "[PreserveSig] int M(Point a)", "incomplete", "parameter[0]", "long", "Point", "Point can have the size of long, but only one of them is a struct.")]
+    // Both halves of the number are in the struct. In the other struct, a part of it gets lost.
+    [InlineData("HRESULT M([In] long a)", "[PreserveSig] int M(Point a)", "passed")]
+    [InlineData("HRESULT M([In] long a)", "[PreserveSig] int M(Gap a)", "incomplete", "parameter[0]", "long", "Gap", "Gap can have the size of long, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Point a)", "passed")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(Point a)", "failed", "parameter[0]", "POINT*", "Point")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(in Point a)", "failed", "parameter[0]", "POINT", "Point*")]
@@ -486,7 +535,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out] IOther* a)", "[PreserveSig] int M(out Point a)", "failed", "parameter[0]", "IOther**", "Point*")]
     [InlineData("HRESULT M([Out] POINT* a)", "[PreserveSig] int M(out IOther a)", "failed", "parameter[0]", "POINT*", "IOther**")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(int a)", "failed", "parameter[0]", "TOKEN", "int")]
-    [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(void* a)", "incomplete", "parameter[0]", "TOKEN", "void*", "void* can have the size of TOKEN, but only one of them is a struct.")]
+    [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(void* a)", "incomplete", "parameter[0]", "TOKEN", "void*", "void* has the size of TOKEN only in some builds.")]
     [InlineData("HRESULT M([In] TOKEN a)", "[PreserveSig] int M(in long a)", "incomplete", "parameter[0]", "TOKEN", "long*", "long* can have the size of TOKEN, but only one of them is a struct.")]
     [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IntPtr a)", "passed")]
     [InlineData("HRESULT M([In] HOLDER a)", "[PreserveSig] int M(IOther a)", "incomplete", "parameter[0]", "HOLDER", "IOther*", "IOther* can have the size of HOLDER, but only one of them is a struct.")]
@@ -498,8 +547,9 @@ public sealed class Win32ComInterfaceTests
         "The struct has 12 bytes in the code, and 8 in Windows.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] Triple[] a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", "sequential(pack=8, size=0, bytes=12, align=4)[0:i4, 4:i4, 8:i4]",
         "The struct has 12 bytes in the code, and 8 in Windows.")]
-    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "Only one of POINT and int is a struct.")]
-    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "incomplete", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", null, "HAIRS cannot tell the layout of Loose. It reads only structs of the project whose fields are numbers, pointers or such structs.")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M([MarshalUsing(ConstantElementCount = 4)] int[] a)", "incomplete", "parameter[0]", "POINT*", "int*", "POINT has 8 bytes, and int only 4. That is fine only if the pointer leads to several of them.")]
+    [InlineData("HRESULT M([Out] POINT* a)", "[PreserveSig] int M(out int a)", "failed", "parameter[0]", "POINT*", "int*", "POINT has 8 bytes, and int only 4.")]
+    [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(in Loose a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", "sequential(pack=8, size=0, bytes=2, align=1)[0:u1, 1:u1]", "The struct has 2 bytes in the code, and 8 in Windows.")]
     [InlineData("HRESULT M([In] POINT a)", "[PreserveSig] int M(Special a)", "incomplete", "parameter[0]", "POINT", "Special", "Special is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     [InlineData("HRESULT M([In] KIND a)", "[PreserveSig] int M(Converted a)", "incomplete", "parameter[0]", "KIND", "Converted", "Converted is converted in a way of its own here, so HAIRS cannot tell what Windows gets.")]
     [InlineData("HRESULT M([Out] KIND* a)", "[PreserveSig] int M(Converted* a)", "passed")]
@@ -525,6 +575,40 @@ public sealed class Win32ComInterfaceTests
     public void A_struct_needs_the_same_bytes(string native, string managed, string result, string? property = null,
         string? expected = null, string? actual = null, string? reason = null) =>
         Compare(native, managed, result, property, expected, actual, reason, types: "[StructLayout(LayoutKind.Explicit)] public struct Exact { [FieldOffset(0)] public long Number; } public struct Tagged { public ushort Type; public Exact Content; } public struct Items { public int Count; public Kind Kind; public ushort Letter; public byte Flag; public IntPtr Owner; public IntPtr Callback; }");
+
+    // What the fields are for does not show in the layout, and the runtime refuses some of them.
+    [Theory(Timeout = 600000)]
+    [InlineData("HRESULT M([In] CLASS* a)", "[PreserveSig] int M(in Class a)", "passed")]
+    [InlineData("HRESULT M([In] CLASS* a)", "[PreserveSig] int M(in WrongClass a)", "failed", "parameter[0].layout[8]", "WNDPROC", "WrongProcedure", "Windows calls the function with StdCall, and the code says Cdecl.")]
+    [InlineData("HRESULT M([In] CLASS* a)", "[PreserveSig] int M(in AnsiClass a)", "failed", "parameter[0].layout[16]", "PWSTR", "PSTR", "In a struct, string becomes PSTR unless CharSet or MarshalAs says otherwise.")]
+    [InlineData("HRESULT M([In] BLOB* a)", "[PreserveSig] int M(in Blob a)", "failed", "parameter[0].layout[8]", "byte*", "SAFEARRAY*", "In a struct, byte[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
+    [InlineData("HRESULT M([In] BLOB* a)", "[PreserveSig] int M(in WithBuilder a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:u4, 4:pointer-sized]", null,
+        ".NET cannot hand over WithBuilder because of its field WithBuilder.Data. The runtime does not accept a StringBuilder in a struct.")]
+    // A COM object hands out text that the caller has to release, and .NET does so.
+    [InlineData("HRESULT M([Out] CLASS* a)", "[PreserveSig] int M(out Class a)", "passed")]
+    [InlineData("HRESULT M([In] RECORDS* a)", "[PreserveSig] int M(in Records a)", "incomplete", "parameter[0].layout[0]", "RECORDA*", "Record*",
+        "The metadata has RECORDA here, and the code fits RECORDW. The metadata often names the struct for ANSI text, also where Windows takes RECORDW.")]
+    [InlineData("HRESULT M([Out] HELD* a)", "[PreserveSig] int M(out Held a)", "failed", "parameter[0]", "HELD*", "Held*", "The runtime cannot make an object for the handle that Windows puts into Held.")]
+    [InlineData("HRESULT M([Out] HANDLE* a)", "[PreserveSig] int M(out SafeHandle a)", "failed", "parameter[0]", "HANDLE*", "SafeHandle*", "SafeHandle is abstract, so the runtime cannot make one of a handle that it gets.")]
+    public void The_fields_of_a_struct_count_as_well(string native, string managed, string result, string? property = null, string? expected = null, string? actual = null, string? reason = null) =>
+        Compare(native, managed, result, property, expected, actual, reason, Old, """
+            public delegate int Procedure(int message); [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int WrongProcedure(int message);
+            public struct Class { public uint Style; public Procedure Function; [MarshalAs(UnmanagedType.LPWStr)] public string Name; } public struct WrongClass { public uint Style; public WrongProcedure Function; public IntPtr Name; }
+            public struct AnsiClass { public uint Style; public IntPtr Function; public string Name; } public struct Blob { public uint Size; public byte[] Data; } public struct WithBuilder { public uint Size; public System.Text.StringBuilder Data; }
+            public class Window : SafeHandle { public Window() : base(default, true) { } public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; } public struct Held { public Window Handle; }
+            public unsafe struct Record { public Record* Next; public char* Name; } public unsafe struct Records { public Record* First; }
+            """);
+
+    // Two interfaces can differ only in their text, and then the letter says which one it is.
+    [Theory(Timeout = 600000)]
+    [InlineData("IWidget", "incomplete")]
+    [InlineData("IWidgetA", "passed")]
+    public void The_letter_of_an_interface_says_which_text_it_takes(string name, string result)
+    {
+        Win32PInvoke.Evidence evidence = Check($"{name} : IUnknown {{ HRESULT M([In] RECORDA* a);", "[PreserveSig] int M(in Record a);", types: "public unsafe struct Record { public Record* Next; public sbyte* Name; }",
+            metadataType: "Windows.Win32.Com." + name);
+        Assert.True(result == evidence.Result, string.Join(Environment.NewLine, evidence.Properties.Select(found => found.ToString()).Prepend(evidence.Problem ?? "")));
+    }
 
     // The compiler knows the fields of a struct, whatever else the project lacks.
     [Theory(Timeout = 600000)]
@@ -554,11 +638,12 @@ public sealed class Win32ComInterfaceTests
         "At byte 16, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("[StructLayout(LayoutKind.Explicit)] public struct Mine { [FieldOffset(0)] public byte Kind; [FieldOffset(4)] public long Content; [FieldOffset(12)] public uint Tail; }", "failed")]
     [InlineData("[StructLayout(LayoutKind.Auto)] public struct Mine { public byte Kind; public long Content; public uint Tail; }", "incomplete", false)]
-    [InlineData("struct Mine { public byte Kind; public long Content; [MarshalAs(UnmanagedType.U4)] public uint Tail; }", "incomplete", false)]
+    // Generated code hands a struct over as it is, whatever MarshalAs says.
+    [InlineData("struct Mine { public byte Kind; public long Content; [MarshalAs(UnmanagedType.U4)] public uint Tail; }", "passed")]
     [InlineData("struct Mine { public byte Kind; public long Content; public string Tail; }", "incomplete", false)]
     [InlineData("struct Mine { public byte Kind; public long Content; public uint Tail; public event Action Changed; }", "incomplete", false)]
-    [InlineData("unsafe struct Mine { public fixed byte Kind[8]; public long Content; public uint Tail; }", "incomplete", false)]
-    [InlineData("struct Mine { public Four Kind; public long Content; public uint Tail; } [System.Runtime.CompilerServices.InlineArray(4)] public struct Four { byte first; }", "incomplete", false)]
+    [InlineData("unsafe struct Mine { public fixed byte Kind[8]; public long Content; public uint Tail; }", "incomplete")]
+    [InlineData("struct Mine { public Four Kind; public long Content; public uint Tail; } [System.Runtime.CompilerServices.InlineArray(4)] public struct Four { byte first; }", "incomplete")]
     [InlineData("partial struct Mine { public byte Kind; public long Content; } public partial struct Mine { public uint Tail; }", "incomplete", false)]
     public void The_layout_of_a_struct_is_read_from_the_code(string declaration, string result, bool isKnown = true, string? note = null)
     {
@@ -762,15 +847,18 @@ public sealed class Win32ComInterfaceTests
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] int[] a, uint b)", "incomplete", "parameter[0].length", "parameter[1]", "parameter[1]",
         "Windows counts bytes in parameter[1], and .NET counts elements. " + CanImplement)]
     [InlineData(Generated, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b, [In] uint c)", "void M([MarshalUsing(CountElementName = \"c\")] uint[] a, uint b, uint c)",
-        "incomplete", "parameter[0].length", "parameter[1]", "parameter[2]", "Windows counts in parameter[1], but the code names parameter[2]. " + Implements)]
+        "failed", "parameter[0].length", "parameter[1]", "parameter[2]", "Windows counts in parameter[1], but the code names parameter[2]. " + Implements)]
     [InlineData(Generated, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b, [In] uint c)", "void M([MarshalUsing(CountElementName = \"b\")] uint[] a, uint b, uint c)", "passed")]
     [InlineData(Generated, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "void M([MarshalUsing(ConstantElementCount = 4)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([Out, MemorySize(BytesParamIndex = 1)] void* a, [In] uint b)", "void M([Out, MarshalAs(UnmanagedType.LPArray, SizeConst = 8)] byte[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([In, NativeArrayInfo(CountFieldName = \"x\", CountConst = 3, CountParamIndex = 1)] uint* a, [In] uint b, [In] uint c)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] uint[] a, uint b, uint c)",
-        "incomplete", "parameter[0].length", "parameter[1]", "parameter[2]", "Windows counts in parameter[1], but the code names parameter[2]. " + CanImplement)]
+        "failed", "parameter[0].length", "parameter[1]", "parameter[2]", "Windows counts in parameter[1], but the code names parameter[2]. " + CanImplement)]
     [InlineData(Old, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "POINT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "[PreserveSig] void M(out Point p, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([In] uint* a, [In] uint b)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] uint[] a, uint b)", "passed")]
+    // C# can hand over a SafeHandle, but not get one this way.
+    [InlineData(Old, "HRESULT M([In] HANDLE a)", "void M(Microsoft.Win32.SafeHandles.SafeWaitHandle a)", "incomplete", "parameter[0]", "HANDLE", "SafeWaitHandle",
+        "Windows calls the method, and there .NET cannot make or return an object for a handle. " + CanImplement)]
     public void Windows_calls_a_class_that_implements_the_interface(string form, string native, string managed, string result,
         string? property = null, string? expected = null, string? actual = null, string? reason = null)
     {
@@ -1319,6 +1407,30 @@ public sealed class Win32ComInterfaceTests
         using var buffer = new MemoryStream();
         var emitted = compilation.Emit(buffer);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-        return buffer.ToArray();
+        return WithArrays(buffer.ToArray());
     });
+
+    // C# has no field with an array inside, as the metadata has them. So the samples have a table of pointers in its place, and
+    // this turns its signature into the shorter one of int[1], POINT[1] or char[32]. Nobody reads the bytes that are left.
+    private static byte[] WithArrays(byte[] image)
+    {
+        const byte pointer = 0x0f, table = 0x14, structure = 0x11, character = 0x03, integer = 0x08;
+        byte[] shape = [2, 0, 2, 0, 0];
+        int found = 0;
+        for (int place = 0; place < image.Length - 9; place++)
+        {
+            if (image[place] != table || image[place + 1] != pointer || image[place + 2] is not (structure or character or integer))
+                continue;
+            byte element = image[place + 2];
+            int end = place + (element == structure ? 4 : 3);
+            if (!image.AsSpan(end, shape.Length).SequenceEqual(shape))
+                continue;
+            image.AsSpan(place + 2, end - place - 2).CopyTo(image.AsSpan(place + 1));
+            new byte[] { 1, 1, (byte)(element == character ? 32 : 1), 0, 0, 0 }.CopyTo(image, end - 1);
+            found++;
+        }
+
+        Assert.Equal(3, found);
+        return image;
+    }
 }

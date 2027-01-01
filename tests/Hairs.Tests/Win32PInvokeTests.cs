@@ -128,175 +128,178 @@ public sealed class Win32PInvokeTests
 
     [Theory(Timeout = 600000)]
     [InlineData("CreateFileW", "passed", null, null, null)]
-    [InlineData("CreateFileW", "failed", "marshalling.parameter[0]", "LPWStr", "LPStr")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[0]", "LPWStr", "LPStr")]
     [InlineData("CreateFileW", "failed", "signature.parameter[2]", "uint share", "ulong share")]
     [InlineData("CreateFileW", "failed", "signature.parameter[3]", "void* security", "uint security")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null)]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public int Inherit;", "public short Inherit;")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public int Inherit;", "public bool Inherit;")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public unsafe struct SecurityAttributes", "public unsafe struct DifferentType")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null)]
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public int Inherit;", "public short Inherit;")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]")]
+    // Behind a pointer, a bool has a single byte.
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public int Inherit;", "public bool Inherit;")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "public unsafe struct SecurityAttributes", "public unsafe struct DifferentType")]
     // .NET converts an object, so it is no pointer in the struct. An enum is a number.
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public void* Descriptor;", "public IThing Descriptor; public interface IThing { }")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public int Inherit;", "public Choice Inherit; public enum Choice { No, Yes }")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "public void* Descriptor;", "public IThing Descriptor; public interface IThing { }")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "public int Inherit;", "public Choice Inherit; public enum Choice { No, Yes }")]
     [InlineData("ReadFile", "passed", null, null, null)]
     [InlineData("ReadFile", "failed", "signature.parameter[3]", "uint* read", "ulong* read")]
-    [InlineData("ReadFile", "incomplete", "marshalling.parameter[4]", "void* overlapped", "out nint overlapped")]
+    // Windows writes the whole struct there.
+    [InlineData("ReadFile", "failed", "signature.parameter[4]", "void* overlapped", "out nint overlapped")]
     [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "nint buffer")]
-    [InlineData("ReadFile", "passed", "marshalling.parameter[1]", "byte* buffer", "nint buffer")]
     [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "void* buffer")]
     [InlineData("ReadFile", "passed", "signature.parameter[3]", "uint* read", "int* read")]
     [InlineData("ReadFile", "passed", "signature.parameter[2]", "uint count", "int count")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "nint name")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "ushort* name")]
     [InlineData("CreateFileW", "passed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "char* name")]
-    [InlineData("CreateFileW", "failed", "marshalling.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "string name")]
-    [InlineData("CreateFileW", "passed", "marshalling.parameter[0]", "string name", "string? name")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "string name")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[0]", "string name", "string? name")]
     [InlineData("CreateFileW", "incomplete", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "byte* name")]
     [InlineData("CreateFileW", "failed", "signature.parameter[0]", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name", "uint* name")]
     [InlineData("CreateFileW", "passed", "library", "Kernel32.dll", "kernel32")]
-    [InlineData("CreateFileW", "failed", "library", "Kernel32.dll", "kernel32.drv")]
-    [InlineData("CreateFileW", "passed", "marshalling.parameter[0]", "LPWStr", "LPTStr")]
-    [InlineData("CreateFileW", "passed", "marshalling.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U4)] uint access")]
-    [InlineData("CreateFileW", "failed", "marshalling.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U2)] uint access")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
+    // Another library can have the function as well.
+    [InlineData("CreateFileW", "incomplete", "library", "Kernel32.dll", "kernel32.drv")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[0]", "LPWStr", "LPTStr")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U4)] uint access")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[1]", "uint access", "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.U2)] uint access")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "public uint Size;\n    public void* Descriptor;\n    public int Inherit;", "public int Size; public nint Descriptor; public uint Inherit;")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Size = 24)]")]
     // A name for the padding moves nothing, and neither does a field that is left out. But a number is not read together with its padding.
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x86", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;\n    public int Inherit;",
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public uint Size;", "public uint Size; public uint Padding;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "LayoutKind.Sequential)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;\n    public int Inherit;",
         "LayoutKind.Sequential, Size = 24)]\npublic unsafe struct SecurityAttributes\n{\n    public uint Size;\n    public void* Descriptor;", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public ulong Offset;", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public OffsetUnion OffsetOrPointer;", "public float Offset; public uint OffsetHigh;")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public uint Size;", "public ulong Size;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset; public uint OffsetHigh;", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public uint Offset;")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public ulong Offset;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", "public OffsetUnion OffsetOrPointer;", "public float Offset; public uint OffsetHigh;")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "public nuint Internal;", "public ulong Internal;", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "passed", "signature.parameter[1]", "byte* buffer", "nuint buffer")]
     [InlineData("ReadFile", "incomplete", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x64", "net10.0")]
     [InlineData("ReadFile", "failed", "signature.parameter[0]", "nint file", "long file", "referenced", "Release", "x86", "net10.0")]
     [InlineData("ReadFile", "incomplete", "signature.parameter[0]", "nint file", "long file")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(2)] public struct Pair { public uint First; }")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(3)] public struct Pair { public uint First; }")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", "public struct Offsets { public uint Low; public uint High; }", "public unsafe struct Offsets { public fixed uint Both[2]; }")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(2)] public struct Pair { public uint First; }")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "public uint Low; public uint High;", "public Pair Both; [System.Runtime.CompilerServices.InlineArray(3)] public struct Pair { public uint First; }")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", "public struct Offsets { public uint Low; public uint High; }", "public unsafe struct Offsets { public fixed uint Both[2]; }")]
     [InlineData("ReadFile", "failed", "signature.parameter[1]", "byte* buffer", "uint buffer")]
     [InlineData("ReadFile", "incomplete", "signature.parameter[1]", "byte* buffer", "ushort* buffer")]
     [InlineData("ReadFile", "failed", "signature.parameter[2]", "uint count", "nint count")]
     [InlineData("ReadFile", "failed", "setLastError", "SetLastError = true", "SetLastError = false")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null)]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", "FieldOffset(0)] public void* Pointer;", "FieldOffset(4)] public void* Pointer;")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public uint Low; public uint High;", "public ulong Low; public uint High;")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "referenced", "Release", "x86", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "referenced", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "referenced", "Release", "ARM64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "x86", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "referenced", "Release", "ARM64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null)]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "FieldOffset(0)] public void* Pointer;", "FieldOffset(4)] public void* Pointer;")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "public uint Low; public uint High;", "public ulong Low; public uint High;")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "referenced", "Release", "x86", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "referenced", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "referenced", "Release", "ARM64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "referenced", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "referenced", "Release", "ARM64", "net10.0")]
     // There, every field has four bytes, so packing moves nothing.
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]", "referenced", "Release", "x86", "net10.0")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", "FieldOffset(0)] public void* Pointer;", "FieldOffset(4)] public void* Pointer;", "referenced", "Release", "ARM64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", "LayoutKind.Sequential)]", "LayoutKind.Sequential, Pack = 1)]", "referenced", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "FieldOffset(0)] public void* Pointer;", "FieldOffset(4)] public void* Pointer;", "referenced", "Release", "ARM64", "net10.0")]
     [InlineData("ReadFile", "failed", "callingConvention", "ExactSpelling = true", "CallingConvention = global::System.Runtime.InteropServices.CallingConvention.Cdecl", "same", "Release", "x86", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "referenced")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", "public int Inherit;", "public short Inherit;", "referenced")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "transitive")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", "public uint Low; public uint High;", "public ulong Low; public uint High;", "transitive")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "uncovered")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "cycle")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "conditional")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "conditional", "DEBUG")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "conditional", "Release")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "conditional-group", "Release")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "conditional-group", "Debug")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "conditional-platform", "Debug")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "conditional-transitive", "Release")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "conditional-transitive", "Debug")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "conditional-output", "Release")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "conditional-output", "Debug")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "configuration-platform", "Release", "x64")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "configuration-platform", "release", "X64")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "configuration-platform", "Release", "x86")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "configuration-platform", "Debug", "x64")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "configuration-platform", "Release")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "conditional-platform", null, "x64")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "configuration-platform-and", "Release", "x64")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "configuration-platform-and", "Release", "x86")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "configuration-platform-framework", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "configuration-platform-framework", "Release", "x64", "net9.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "configuration-platform-framework", "Release", "x64")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "framework-only", null, null, "NET10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "framework-and", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "framework-and", "Release", "x64", "net10.0-windows")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "framework-pack", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "framework-pack", "Release", "x64", "net99.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "symbols", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "symbols", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", null, null, "symbols", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", null, null, "symbols-no-framework", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "symbols-unsupported", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "symbols-imports", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "symbols-imports", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", null, null, "symbols-imports", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "symbols-import-cycle", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "compile-include", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", null, null, "compile-include", "Release", "x86", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "compile-remove", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "failed", "layout.parameter[3]", null, null, "compile-remove", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "compile-missing", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "directory-reference", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "directory-reference", "Release", "x86", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "imported-reference", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "imported-reference", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "imported-reference-removed", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "choose-import", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "choose-import", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "failed", "layout.parameter[4]", null, null, "choose-import", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "choose-import", "Release", "x86", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "choose-unknown", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "choose-or-precedence", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "choose-or-grouped-false", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "choose-or-nested", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "choose-or-short-circuit", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "choose-or-exists", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "choose-or-malformed", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "path-functions", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "path-functions", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "path-function-outside", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "path-function-unsupported", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "string-functions", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "string-functions", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "string-function-unsupported", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "system-path-functions", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "system-path-functions", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "system-path-outside", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "wildcard-import", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "wildcard-import", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "wildcard-import", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "wildcard-import-outside", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "wildcard-import-escaped", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "wildcard-reference", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "wildcard-reference", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "wildcard-reference", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "wildcard-reference-outside", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "wildcard-remove-outside", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "wildcard-exclude-update", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "wildcard-exclude-update", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "wildcard-exclude-update", "Debug", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "wildcard-exclude-outside", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "wildcard-update-outside", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "reference-invalid-culture", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "reference-incompatible-culture", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "reference-metadata", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "reference-metadata", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "reference-metadata-missing-pack", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "reference-metadata-invalid", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "reference-metadata-conflict", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "passed", "layout.parameter[3]", null, null, "global-remove", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "passed", "layout.parameter[4]", null, null, "global-remove-transitive", "Release", "x64", "net10.0")]
-    [InlineData("ReadFile", "incomplete", "layout.parameter[4]", null, null, "global-remove-missing-framework", "Release", "x64", "net10.0")]
-    [InlineData("CreateFileW", "incomplete", "layout.parameter[3]", null, null, "global-remove-invalid", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "referenced")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", "public int Inherit;", "public short Inherit;", "referenced")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "transitive")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", "public uint Low; public uint High;", "public ulong Low; public uint High;", "transitive")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "uncovered")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "cycle")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "conditional")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "conditional", "DEBUG")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "conditional", "Release")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "conditional-group", "Release")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "conditional-group", "Debug")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "conditional-platform", "Debug")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "conditional-transitive", "Release")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "conditional-transitive", "Debug")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "conditional-output", "Release")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "conditional-output", "Debug")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "configuration-platform", "Release", "x64")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "configuration-platform", "release", "X64")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "configuration-platform", "Release", "x86")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "configuration-platform", "Debug", "x64")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "configuration-platform", "Release")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "conditional-platform", null, "x64")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "configuration-platform-and", "Release", "x64")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "configuration-platform-and", "Release", "x86")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "configuration-platform-framework", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "configuration-platform-framework", "Release", "x64", "net9.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "configuration-platform-framework", "Release", "x64")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "framework-only", null, null, "NET10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "framework-and", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "framework-and", "Release", "x64", "net10.0-windows")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "framework-pack", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "framework-pack", "Release", "x64", "net99.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "symbols", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "symbols", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", null, null, "symbols", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", null, null, "symbols-no-framework", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "symbols-unsupported", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "symbols-imports", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "symbols-imports", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", null, null, "symbols-imports", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "symbols-import-cycle", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "compile-include", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", null, null, "compile-include", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "compile-remove", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "failed", "signature.parameter[3].layout", null, null, "compile-remove", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "compile-missing", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "directory-reference", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "directory-reference", "Release", "x86", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "imported-reference", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "imported-reference", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "imported-reference-removed", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "choose-import", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "choose-import", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "failed", "signature.parameter[4].layout", null, null, "choose-import", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "choose-import", "Release", "x86", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "choose-unknown", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "choose-or-precedence", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "choose-or-grouped-false", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "choose-or-nested", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "choose-or-short-circuit", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "choose-or-exists", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "choose-or-malformed", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "path-functions", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "path-functions", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "path-function-outside", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "path-function-unsupported", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "string-functions", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "string-functions", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "string-function-unsupported", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "system-path-functions", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "system-path-functions", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "system-path-outside", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "wildcard-import", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "wildcard-import", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "wildcard-import", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "wildcard-import-outside", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "wildcard-import-escaped", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "wildcard-reference", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "wildcard-reference", "Release", "x64", "net10.0")]
+    // Nobody covers one of the other projects, but the struct is there.
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "wildcard-reference", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "wildcard-reference-outside", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "wildcard-remove-outside", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "wildcard-exclude-update", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "wildcard-exclude-update", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "wildcard-exclude-update", "Debug", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "wildcard-exclude-outside", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "wildcard-update-outside", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "reference-invalid-culture", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "reference-incompatible-culture", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "reference-metadata", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "reference-metadata", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "reference-metadata-missing-pack", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "reference-metadata-invalid", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "reference-metadata-conflict", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "passed", "signature.parameter[3].layout", null, null, "global-remove", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "passed", "signature.parameter[4].layout", null, null, "global-remove-transitive", "Release", "x64", "net10.0")]
+    [InlineData("ReadFile", "incomplete", "signature.parameter[4].layout", null, null, "global-remove-missing-framework", "Release", "x64", "net10.0")]
+    [InlineData("CreateFileW", "incomplete", "signature.parameter[3].layout", null, null, "global-remove-invalid", "Release", "x64", "net10.0")]
     public void File_api_projections_match_win32_signatures(
         string export, string outcome, string? property, string? from, string? to, string mode = "same",
         string? configuration = null, string? platform = null, string? targetFramework = null)
@@ -315,7 +318,7 @@ public sealed class Win32PInvokeTests
             """;
         bool create = export == "CreateFileW";
         string declaration = import + "\n" + (create ? createFile : readFile);
-        bool typed = property?.StartsWith("layout.", StringComparison.Ordinal) == true;
+        bool typed = property?.EndsWith(".layout", StringComparison.Ordinal) == true;
         if (typed)
         {
             declaration = declaration.Replace("void* security", "SecurityAttributes* security")
@@ -1058,7 +1061,7 @@ public sealed class Win32PInvokeTests
             "Windows.Win32.Storage.FileSystem.Apis", export,
             new(docsFile, published ? DocumentationCommit : "test", Pin(docsFile), docsFile + "#-returns", true));
         using var verifier = new Win32PInvoke(project.Root);
-        Win32PInvoke.Evidence result = WithProjectCulture(() => verifier.Check(method, reference, layoutProject));
+        Win32PInvoke.Evidence result = WithProjectCulture(() => verifier.Check(method, reference, layoutProject, layoutProject.References.Problem ?? "missing"));
         Assert.Equal(outcome, result.Result);
         string[] diagnostic = mode switch
         {
@@ -1070,7 +1073,6 @@ public sealed class Win32PInvokeTests
             "reference-metadata-invalid" => ["build/ReferenceOverrides.props", "ProjectReference Update metadata AdditionalProperties", "LayoutFlavor"],
             "reference-metadata-missing-pack" => ["Layouts.csproj", "reference pack", "net99.0"],
             "symbols-import-cycle" => ["Directory.Build.props", "Import cycle"],
-            "cycle" => ["ProjectReference cycle", "Probe.csproj"],
             _ => []
         };
         Assert.All(diagnostic, expected => Assert.Contains(expected, result.Problem));
@@ -1229,10 +1231,16 @@ public sealed class Win32PInvokeTests
                 Assert.Equal(layout.Expected, layout.Actual);
         }
         if (property is not null)
-            Assert.Contains(result.Properties, item => item.Name == property && item.Result == outcome);
+        {
+            // If HAIRS cannot tell which code the project has, it compares nothing. And without the type, there is no layout.
+            if (outcome == "incomplete" && result.Properties.Count == 0)
+                Assert.NotNull(result.Problem);
+            else
+                Assert.Contains(result.Properties, item => (item.Name == property || outcome == "incomplete" && item.Name + ".layout" == property) && item.Result == outcome);
+        }
         else
         {
-            Assert.Equal(create ? 21 : 17, result.Properties.Count);
+            Assert.Equal(create ? 12 : 10, result.Properties.Count);
             Assert.All(result.Properties, item => Assert.Equal("passed", item.Result));
         }
 
@@ -1261,15 +1269,15 @@ public sealed class Win32PInvokeTests
     [InlineData("EnumWindows", "signature.parameter[0]", "failed", "unmanaged[Stdcall]", "unmanaged[Cdecl]")]
     [InlineData("EnumWindows", "signature.parameter[0]", "failed", "<nint, nint, int>", "<nint, nint, byte>")]
     [InlineData("EnumWindows", "signature.parameter[0]", "passed", "delegate* unmanaged[Stdcall]<nint, nint, int> callback", "nint callback")]
-    [InlineData("WriteFile", "marshalling.parameter[1]", "passed")]
-    [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "SizeParamIndex = 2", "SizeParamIndex = 3")]
-    [InlineData("WriteFile", "marshalling.parameter[1]", "passed", "UnmanagedType.U1", "UnmanagedType.I1")]
-    [InlineData("WriteFile", "marshalling.parameter[1]", "failed", "InteropServices.In]", "InteropServices.Out]")]
+    [InlineData("WriteFile", "signature.parameter[1]", "passed")]
+    [InlineData("WriteFile", "signature.parameter[1].length", "failed", "SizeParamIndex = 2", "SizeParamIndex = 3")]
+    [InlineData("WriteFile", "signature.parameter[1]", "passed", "UnmanagedType.U1", "UnmanagedType.I1")]
+    [InlineData("WriteFile", "signature.parameter[1].direction", "incomplete", "InteropServices.In]", "InteropServices.Out]")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "passed")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "failed", "Native.FindCloseChangeNotification(handle)", "Native.CloseHandle(handle)")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", "extern ChangeNotificationHandle", "extern nint")]
     [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", ": base(true)", ": base(false)")]
-    [InlineData("FindFirstChangeNotificationW", "ownership.referenceAgreement", "incomplete", "release-pin")]
+    [InlineData("FindFirstChangeNotificationW", "ownership.release", "incomplete", "release-pin")]
     [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "passed")]
     [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "passed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(nuint")]
     [InlineData("FindCloseChangeNotification", "signature.parameter[0]", "failed", "FindCloseChangeNotification(nint", "FindCloseChangeNotification(uint")]
@@ -1315,7 +1323,7 @@ public sealed class Win32PInvokeTests
         var method = project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
             .Single(candidate => candidate.Identifier.ValueText == export);
         using var verifier = new Win32PInvoke(component.Root);
-        Win32PInvoke.Evidence result = verifier.Check(method, reference, project);
+        Win32PInvoke.Evidence result = verifier.Check(method, reference, project, "missing");
         Assert.Equal(outcome, result.Result);
         if (property is not null)
             Assert.Equal(outcome, Assert.Single(result.Properties, item => item.Name == property).Result);
@@ -1331,18 +1339,18 @@ public sealed class Win32PInvokeTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("[I.LibraryImport(\"kernel32.dll\")] static partial int CloseHandle(nint handle);", "LibraryImport cannot be compared yet.")]
-    [InlineData("[DllImport(\"kernel32.dll\")] static extern int CloseHandle(nint handle);", "DllImport has to be written as global::System.Runtime.InteropServices.DllImport.")]
-    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "The library name has to be a string literal.")]
-    [InlineData("[I.DllImport(\"kernel32.dll\", CharSet = I.CharSet.Unicode)] static extern int CloseHandle(nint handle);", "The DllImport argument 'CharSet = global::System.Runtime.InteropServices.CharSet.Unicode' cannot be compared yet.")]
-    [InlineData("[I.DllImport(\"kernel32.dll\", PreserveSig = false)] static extern int CloseHandle(nint handle);", "The DllImport argument 'PreserveSig = false' cannot be compared yet.")]
-    [InlineData("[I.DllImport(\"kernel32.dll\")] [System.Obsolete] static extern int CloseHandle(nint handle);", "The attribute 'System.Obsolete' cannot be compared yet.")]
-    [InlineData("[System.Obsolete] static extern int CloseHandle(nint handle);", "Only a static extern method with a DllImport attribute can be compared.")]
-    [InlineData("static int CloseHandle(nint handle) => 0;", "Only a static extern method with a DllImport attribute can be compared.")]
+    [InlineData("[DllImport(\"kernel32.dll\")] static extern int CloseHandle(nint handle);", "HAIRS does not find the attribute DllImport, so it cannot tell what .NET does. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("[I.DllImport(Library)] static extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]
+    [InlineData("[I.LibraryImport(Library)] static partial int CloseHandle(nint handle);", "HAIRS cannot read the name of the library or of the function.")]
+    [InlineData("[I.LibraryImport(\"kernel32.dll\", EntryPoint = Name)] static partial int CloseHandle(nint handle);", "HAIRS cannot read the name of the library or of the function.")]
+    [InlineData("[I.LibraryImport(\"kernel32.dll\")] static int CloseHandle(nint handle) => 0;", "With LibraryImport, only a static partial method without a body can be compared.")]
+    [InlineData("[I.DllImport(\"kernel32.dll\")] extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]
+    [InlineData("[System.Obsolete] static extern int CloseHandle(nint handle);", "Only a static method with LibraryImport or DllImport can be compared.")]
+    [InlineData("static int CloseHandle(nint handle) => 0;", "Only a static method with LibraryImport or DllImport can be compared.")]
     public void An_import_that_cannot_be_read_says_why(string declaration, string reason)
     {
         using var component = new TemporaryComponent();
-        string source = "static partial class Native { " + declaration.Replace("I.", "global::System.Runtime.InteropServices.") + " }";
+        string source = "partial class Native { " + declaration.Replace("I.", "global::System.Runtime.InteropServices.") + " }";
         var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "CloseHandle",
             CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
         Assert.Equal(("incomplete", reason), (result.Result, result.Problem));
@@ -1355,44 +1363,46 @@ public sealed class Win32PInvokeTests
     [InlineData(0, "nuint", "passed")]
     [InlineData(0, "int*", "incomplete")]
     [InlineData(0, "uint", "failed")]
-    [InlineData(1, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "incomplete", "incomplete")]
-    [InlineData(1, "byte[]", "incomplete", "incomplete")]
-    [InlineData(2, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "passed", "incomplete")]
-    [InlineData(2, "byte[]", "passed", "incomplete")]
-    [InlineData(2, "[global::System.Runtime.InteropServices.In] byte[]", "passed", "incomplete")]
+    [InlineData(1, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "incomplete")]
+    [InlineData(1, "byte[]", "incomplete")]
+    [InlineData(2, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "passed")]
+    [InlineData(2, "byte[]", "passed")]
+    [InlineData(2, "[global::System.Runtime.InteropServices.In] byte[]", "passed")]
     [InlineData(2, "ExitCode*", "passed")]
     [InlineData(2, "uint*", "passed")]
     [InlineData(2, "delegate* unmanaged[Stdcall]<nint, int>", "passed")]
     [InlineData(2, "int", "failed")]
-    [InlineData(3, "byte[]", "passed", "incomplete")]
-    [InlineData(3, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPStr)] string", "incomplete", "incomplete")]
+    [InlineData(3, "byte[]", "passed")]
+    [InlineData(3, "byte[]?", "passed")]
+    [InlineData(3, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPStr)] string", "passed")]
+    [InlineData(3, "string", "passed")]
+    [InlineData(3, "[global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)] string", "incomplete")]
     [InlineData(3, "sbyte*", "passed")]
     [InlineData(3, "ushort*", "incomplete")]
     [InlineData(3, "uint", "failed")]
-    [InlineData(3, "delegate* unmanaged[Stdcall]<nint, int>", "incomplete")]
+    [InlineData(3, "delegate* unmanaged[Stdcall]<nint, int>", "failed")]
     [InlineData(4, "global::System.UInt32*", "passed")]
     [InlineData(4, "int*", "passed")]
     [InlineData(4, "nuint", "passed")]
     [InlineData(4, "void*", "passed")]
-    [InlineData(4, "ExitCode*", "incomplete")]
+    [InlineData(4, "ExitCode*", "passed")]
     [InlineData(4, "i8*", "incomplete")]
+    // A name in the code can look like one of the codes in the report.
     [InlineData(4, "u4*", "incomplete")]
     [InlineData(4, "ulong*", "failed")]
-    [InlineData(4, "byte[]", "incomplete", "incomplete")]
+    [InlineData(4, "byte[]", "incomplete")]
     [InlineData(4, "byte*", "incomplete")]
     [InlineData(5, "nint", "passed")]
-    [InlineData(5, "Size", "incomplete", "incomplete")]
-    [InlineData(5, "nuint?", "incomplete", "incomplete")]
-    [InlineData(3, "byte[]?", "passed", "incomplete")]
+    [InlineData(5, "Size", "passed")]
     [InlineData(5, "double", "failed")]
     [InlineData(6, "nint*", "passed")]
     [InlineData(6, "uint*", "failed")]
-    [InlineData(6, "uint*", "incomplete", "passed", "x86")]
-    [InlineData(6, "uint*", "failed", "passed", "x64")]
-    [InlineData(6, "ulong*", "incomplete", "passed", "x64")]
+    [InlineData(6, "uint*", "incomplete", "x86")]
+    [InlineData(6, "uint*", "failed", "x64")]
+    [InlineData(6, "ulong*", "incomplete", "x64")]
     [InlineData(6, "ulong*", "incomplete")]
-    [InlineData(6, "ulong*", "failed", "passed", "x86")]
-    public void A_parameter_fails_only_if_its_storage_differs(int index, string type, string signature, string marshalling = "passed", string? platform = null)
+    [InlineData(6, "ulong*", "failed", "x86")]
+    public void A_parameter_fails_only_if_its_storage_differs(int index, string type, string expected, string? platform = null)
     {
         string[] types = ["nint", "nint", "void*", "byte*", "uint*", "nuint", "nuint*"];
         types[index] = type;
@@ -1400,29 +1410,34 @@ public sealed class Win32PInvokeTests
         string source = "using i8 = System.SByte; using Size = System.UIntPtr; enum ExitCode : uint { } struct u4 { long Value; } static unsafe class Native { " +
             "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] static extern int Slots(" +
             string.Join(", ", types.Select((text, position) => $"{text} p{position}")) + "); }";
-        var project = new Win32PInvoke.LayoutProject("Probe.csproj", []) { ResolveReferences = () => new(null, [], true, new("Release", platform, "net10.0")) };
+        var project = new Win32PInvoke.LayoutProject("Probe.csproj", [("Native.cs", source, true)]) { ResolveReferences = () => new(null, [], true, new("Release", platform, "net10.0")) };
         var result = CheckTestMetadata(component, "Windows.Win32.Foundation.Apis", "Slots",
-            CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project);
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project);
 
-        Assert.All(result.Properties.Where(item => !item.Name.EndsWith($"parameter[{index}]")), item => Assert.Equal("passed", item.Result));
-        Assert.Equal((signature, marshalling), (Result("signature"), Result("marshalling")));
-        bool named = type is "ExitCode*" or "i8*" or "u4*";
-        Assert.Equal(result.Result != "incomplete" ? null
-            : named ? $"HAIRS cannot tell what {type} leads to, because other code defines the type." : "HAIRS cannot judge every difference.", result.Problem);
-        string Result(string name) => Assert.Single(result.Properties, item => item.Name == $"{name}.parameter[{index}]").Result;
+        string name = $"signature.parameter[{index}]";
+        Assert.All(result.Properties.Where(item => item.Name != name), item => Assert.Equal("passed", item.Result));
+        Win32PInvoke.Property property = Assert.Single(result.Properties, item => item.Name == name);
+        Assert.Equal((expected, expected), (property.Result, result.Result));
+        // A contradiction needs a reason only if the names do not show it.
+        if (expected == "failed")
+            Assert.StartsWith("Windows has ", property.Reason ?? "Windows has ", StringComparison.Ordinal);
+        else
+            Assert.Equal(expected == "incomplete", property.Reason is not null);
     }
 
     // What counts is what the function gets, not how the attribute is written.
     [Theory(Timeout = 600000)]
+    [InlineData("", "passed")]
     [InlineData("[I.In, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
     [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
     [InlineData("[I.MarshalAs(LPArray, ArraySubType = I1, SizeParamIndex = 1)]", "passed")]
-    [InlineData("[I.In, I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "incomplete")]
-    [InlineData("", "incomplete")]
-    [InlineData("[I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "failed")]
-    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 0)]", "failed")]
-    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U2, SizeParamIndex = 1)]", "failed")]
-    public void An_input_array_is_compared_by_what_it_passes(string attributes, string expected)
+    // Copying it back as well does no harm.
+    [InlineData("[I.In, I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
+    [InlineData("[I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "incomplete", ".direction", "Windows reads here. With [Out] alone, .NET may not hand over what is there.")]
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 0)]", "failed", ".length", "Windows counts in parameter[1], but the code names parameter[0].")]
+    // The runtime looks at ArraySubType only for a type that can become several ones.
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U2, SizeParamIndex = 1)]", "passed")]
+    public void An_input_array_is_compared_by_what_it_passes(string attributes, string expected, string? property = null, string? reason = null)
     {
         using var component = new TemporaryComponent();
         string list = attributes.Replace("LPArray", "I.UnmanagedType.LPArray").Replace(" = U", " = I.UnmanagedType.U").Replace(" = I1", " = I.UnmanagedType.I1")
@@ -1431,16 +1446,20 @@ public sealed class Win32PInvokeTests
             Assert.IsType<MethodDeclarationSyntax>(SyntaxFactory.ParseMemberDeclaration(
                 "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)] " +
                 $"static extern int Save({list} byte[] data, uint size);")));
-        Assert.Equal(expected, Assert.Single(result.Properties, item => item.Name == "marshalling.parameter[0]").Result);
         Assert.Equal(expected, result.Result);
+        if (property is null)
+            Assert.All(result.Properties, item => Assert.Equal("passed", item.Result));
+        else
+            Assert.Equal((expected, reason), Assert.Single(result.Properties, item => item.Name == "signature.parameter[0]" + property) is var found ? (found.Result, found.Reason) : default);
     }
 
     // Both attributes count for a whole project, and the SDK writes the second one if the project file asks for it.
     [Theory(Timeout = 600000)]
     [InlineData("", "", "passed")]
-    [InlineData("[module: System.Runtime.InteropServices.DefaultCharSet(System.Runtime.InteropServices.CharSet.Unicode)]", "", "incomplete")]
-    [InlineData("[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]", "", "incomplete")]
-    [InlineData("", "<DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>", "incomplete")]
+    // With MarshalAs, it is a BOOL for every kind of text. Without runtime marshalling, it has a single byte, whatever MarshalAs says.
+    [InlineData("[module: System.Runtime.InteropServices.DefaultCharSet(System.Runtime.InteropServices.CharSet.Unicode)]", "", "passed")]
+    [InlineData("[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]", "", "failed")]
+    [InlineData("", "<DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>", "failed")]
     [InlineData("", "<DisableRuntimeMarshalling>false</DisableRuntimeMarshalling>", "passed")]
     public void A_project_can_change_how_text_and_bool_are_passed(string attribute, string property, string expected)
     {
@@ -1458,10 +1477,8 @@ public sealed class Win32PInvokeTests
             project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project);
 
         Assert.Equal(expected, result.Result);
-        Assert.Equal((expected, expected), (Result("signature.return"), Result("marshalling.return")));
-        Assert.Equal("passed", Result("signature.parameter[0]"));
-        Assert.Equal(expected == "passed" ? null
-            : "The project uses DefaultCharSet or DisableRuntimeMarshalling, which change how .NET passes text and bool.", result.Problem);
+        // The runtime does not keep an error either then, but throws an exception.
+        Assert.Equal((expected, expected, "passed"), (Result("signature.return"), Result("setLastError"), Result("signature.parameter[0]")));
         string Result(string name) => Assert.Single(result.Properties, item => item.Name == name).Result;
     }
 
@@ -1472,22 +1489,22 @@ public sealed class Win32PInvokeTests
         Win32PInvoke.LayoutProject project = FileProject("nint", "nint", "");
         var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
             project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, "CloseHandle");
-        Assert.Equal(new Win32PInvoke.Property("ownership.release", "incomplete", "CloseHandle", "raw handle"),
+        Assert.Equal(new Win32PInvoke.Property("ownership.release", "incomplete", "CloseHandle", "nint", "A raw handle does not say who releases it."),
             Assert.Single(result.Properties, item => item.Name == "ownership.release"));
-        Assert.Equal(("incomplete", "A raw handle does not say who releases it."), (result.Result, result.Problem));
+        Assert.Equal("incomplete", result.Result);
     }
 
-    // .NET can make a bool of four bytes, of two or of one, so it has to say which.
+    // .NET can make a bool of four bytes, of two or of one. A float comes in another register.
     [Theory(Timeout = 600000)]
-    [InlineData("int", "", "passed", "passed")]
-    [InlineData("uint", "", "passed", "passed")]
-    [InlineData("bool", "Bool", "passed", "passed")]
-    [InlineData("bool", "", "passed", "passed")]
-    [InlineData("bool", "U1", "failed", "failed")]
-    [InlineData("bool", "VariantBool", "failed", "failed")]
-    [InlineData("byte", "", "failed", "passed")]
-    [InlineData("float", "", "failed", "passed")]
-    public void A_BOOL_takes_four_bytes(string type, string marshalling, string signature, string expected)
+    [InlineData("int", "", "passed")]
+    [InlineData("uint", "", "passed")]
+    [InlineData("bool", "Bool", "passed")]
+    [InlineData("bool", "", "passed")]
+    [InlineData("bool", "U1", "failed")]
+    [InlineData("bool", "VariantBool", "failed")]
+    [InlineData("byte", "", "failed")]
+    [InlineData("float", "", "failed")]
+    public void A_BOOL_takes_four_bytes(string type, string marshalling, string expected)
     {
         const string interop = "global::System.Runtime.InteropServices.";
         using var component = new TemporaryComponent();
@@ -1495,15 +1512,15 @@ public sealed class Win32PInvokeTests
             Assert.IsType<MethodDeclarationSyntax>(SyntaxFactory.ParseMemberDeclaration($"[{interop}DllImport(\"kernel32.dll\", SetLastError = true)] " +
                 (marshalling.Length == 0 ? "" : $"[return: {interop}MarshalAs({interop}UnmanagedType.{marshalling})] ") +
                 $"static extern {type} CloseHandle(nint handle);")));
-        Assert.Equal((signature, expected), (Result("signature.return"), Result("marshalling.return")));
-        string Result(string name) => Assert.Single(result.Properties, item => item.Name == name).Result;
+        Assert.Equal(expected, Assert.Single(result.Properties, item => item.Name == "signature.return").Result);
+        Assert.Equal(expected, result.Result);
     }
 
-    // Without exact spelling, .NET finds the function with an A as well.
+    // Without exact spelling, .NET finds the function with an A as well. With it, some libraries have the name without the A too.
     [Theory(Timeout = 600000)]
     [InlineData("ProbeA", "", "passed", "passed")]
     [InlineData("Probe", "", "passed", "passed")]
-    [InlineData("Probe", ", ExactSpelling = true", "failed", "failed")]
+    [InlineData("Probe", ", ExactSpelling = true", "incomplete", "incomplete")]
     [InlineData("ProbeW", "", "failed", "failed")]
     [InlineData("Renamed", ", EntryPoint = \"Probe\"", "passed", "passed")]
     [InlineData("ProbeA", ", EntryPoint = \"#12\"", "incomplete", "incomplete")]
@@ -1517,47 +1534,32 @@ public sealed class Win32PInvokeTests
         Assert.Equal((outcome, entryPoint), (result.Result, Assert.Single(result.Properties, item => item.Name == "entryPoint").Result));
     }
 
-    // The SDK adds these usings to every file. Without a selected framework, HAIRS has only a part of what they name.
+    // The SDK adds these usings to every file.
     [Theory(Timeout = 600000)]
     [InlineData(true, "passed")]
     [InlineData(false, "incomplete")]
     public void A_struct_can_rely_on_the_usings_of_the_SDK(bool hasUsings, string result)
     {
         using var component = new TemporaryComponent();
-        Win32PInvoke.LayoutProject project = FileProject("SecurityAttributes*", "nint", "public class Other { public List<int> Items; public Guid Id; }");
+        Win32PInvoke.LayoutProject project = FileProject("SecurityAttributes*", "nint", "", "public int Inherit;", "public Int32 Inherit;");
         project.ResolveReferences = () => new(null, [], true) { Usings = hasUsings ? [new("System"), new("System.Collections.Generic"), new("System.Linq")] : [] };
         var evidence = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
             project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
-        Assert.Equal(result, Assert.Single(evidence.Properties, item => item.Name == "layout.parameter[3]").Result);
-        Assert.Equal(!hasUsings, evidence.Problem?.Contains("CS0246") == true);
+        Assert.Equal((result, result), (evidence.Result, Assert.Single(evidence.Properties, item => item.Name == "signature.parameter[3].layout").Result));
     }
 
+    // Source generators do not run, and packages are not there, so most projects do not compile as they are.
     [Theory(Timeout = 600000)]
-    [InlineData("SecurityAttributes*", "nint", "layout.parameter[3]")]
-    [InlineData("nint", "FileHandle", "ownership.release")]
-    public void A_project_that_does_not_compile_names_the_first_errors(string security, string handle, string property)
+    [InlineData("SecurityAttributes*", "nint", null)]
+    [InlineData("nint", "FileHandle", "CloseHandle")]
+    public void An_error_elsewhere_in_the_project_makes_no_difference(string security, string handle, string? release)
     {
         using var component = new TemporaryComponent();
-        Win32PInvoke.LayoutProject project = FileProject(security, handle, "public class Other { public List<int> Items; public Absent Field; }");
-        CultureInfo previous = CultureInfo.CurrentUICulture;
-        try
-        {
-            // The report reads the same on every machine, whatever its language.
-            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("de-DE");
-            var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
-                project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, handle == "FileHandle" ? "CloseHandle" : null);
-
-            Assert.Equal("incomplete", result.Result);
-            Assert.Equal("incomplete", Assert.Single(result.Properties, item => item.Name == property).Result);
-            Assert.NotNull(result.LayoutInputs);
-            Assert.StartsWith("HAIRS cannot compile Probe.csproj. It uses only the source files of the project, without packages " +
-                "and source generators. 2 errors: Other.cs(1,29): CS0246 The type or namespace name 'List<>'", result.Problem);
-            Assert.Contains("; Other.cs(1,53): CS0246 The type or namespace name 'Absent'", result.Problem);
-        }
-        finally
-        {
-            CultureInfo.CurrentUICulture = previous;
-        }
+        Win32PInvoke.LayoutProject project = FileProject(security, handle, "public partial class Other { public List<int> Items; public Absent Field; public partial int Generated(); }");
+        var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, release);
+        Assert.Equal(("passed", null), (result.Result, result.Problem));
+        Assert.NotNull(result.LayoutInputs);
     }
 
     [Theory(Timeout = 600000)]
@@ -1572,10 +1574,11 @@ public sealed class Win32PInvokeTests
             project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, "CloseHandle");
         Assert.Equal(outcome, result.Result);
         Assert.NotNull(result.LayoutInputs);
+        string? found = Assert.Single(result.Properties, item => item.Name == "ownership.release").Reason;
         if (reason is null)
-            Assert.Null(result.Problem);
+            Assert.Null(found);
         else
-            Assert.StartsWith(reason, result.Problem);
+            Assert.StartsWith(reason, found);
     }
 
     // Nobody has selected a configuration, so the real build may have another struct or another handle class.
@@ -1591,9 +1594,9 @@ public sealed class Win32PInvokeTests
     [InlineData("FileHandle", "base(true)", "\n#if !DEBUG\nbase(true)\n#endif\n", "", true)]
     [InlineData("FileHandle", "Native.CloseHandle(handle)", "Closing.CloseHandle(handle)", "public static class Closing {\n#if DEBUG\n[global::System.Runtime.InteropServices.DllImport(\"other.dll\")]\n#else\n" +
         "[global::System.Runtime.InteropServices.DllImport(\"kernel32.dll\")]\n#endif\n[return: global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.Bool)] internal static extern bool CloseHandle(nint handle); }", true)]
-    [InlineData("FileHandle", "=> Native.CloseHandle(handle)", "{\n#if DEBUG\nSystem.Console.WriteLine();\n#endif\nreturn Native.CloseHandle(handle); }", "", null)]
+    [InlineData("FileHandle", "=> Native.CloseHandle(handle)", "{\n#if DEBUG\nSystem.Console.WriteLine();\n#endif\nreturn Native.CloseHandle(handle); }", "", true)]
     [InlineData("FileHandle", "", "", "\n#if DEBUG\npublic struct Flag { public byte Value; }\n#endif\n", false)]
-    public void Types_that_differ_between_the_possible_builds_are_not_compared(string type, string from, string to, string other, bool? affected)
+    public void Types_that_differ_between_the_possible_builds_are_not_compared(string type, string from, string to, string other, bool affected)
     {
         using var component = new TemporaryComponent();
         bool handle = type == "FileHandle";
@@ -1601,8 +1604,8 @@ public sealed class Win32PInvokeTests
         project.ResolveReferences = () => new(null, [], true, Symbols: []) { OtherBuilds = [new(["DEBUG"], "Select a configuration.")] };
         var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
             project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project, handle ? "CloseHandle" : null);
-        Assert.Equal(affected == false ? "passed" : "incomplete", result.Result);
-        Assert.Equal(affected == true, result.Problem == "Select a configuration.");
+        Assert.Equal(affected ? "incomplete" : "passed", result.Result);
+        Assert.Equal(affected, result.Properties.Select(item => item.Reason).Append(result.Problem).Contains("Select a configuration."));
     }
 
     // The struct can also come from a project that this one uses, and that project can have several frameworks.
@@ -1631,16 +1634,17 @@ public sealed class Win32PInvokeTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("SecurityAttributes*", "Inherit", "public bool Inherit", "The layout of SecurityAttributes cannot be compared. HAIRS reads only structs whose fields are numbers, pointers or such structs.")]
-    [InlineData("SecurityAttributes*", "uint Size;", "uint SizeLow; public float SizeHigh;", null)]
-    [InlineData("System.Guid*", "", "", "The covered sources do not declare System.Guid, so its layout cannot be compared.")]
-    public void A_layout_that_cannot_be_compared_says_why(string security, string from, string to, string? reason)
+    [InlineData("SecurityAttributes*", "public int Inherit", "public Missing Inherit", "incomplete", "HAIRS cannot tell the layout of SecurityAttributes because of its field SecurityAttributes.Inherit. HAIRS does not find the type Missing. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("SecurityAttributes*", "uint Size;", "uint SizeLow; public float SizeHigh;", "failed", "The struct has 16 bytes in the code, and 12 in Windows. This is so for pointers of four bytes. If the code is not for them, select a platform with --platform.")]
+    [InlineData("System.Guid*", "", "", "failed", "The struct has 16 bytes in the code, and 12 in Windows.")]
+    public void A_layout_that_cannot_be_compared_says_why(string security, string from, string to, string outcome, string reason)
     {
         using var component = new TemporaryComponent();
-        Win32PInvoke.LayoutProject project = FileProject(security, "nint", "", from == "Inherit" ? "public int Inherit" : from, to);
+        Win32PInvoke.LayoutProject project = FileProject(security, "nint", "", from, to);
         var result = CheckTestMetadata(component, "Windows.Win32.Storage.FileSystem.Apis", "CreateFileW",
             project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), project);
-        Assert.Equal((reason is null ? "failed" : "incomplete", reason), (result.Result, result.Problem));
+        Win32PInvoke.Property layout = Assert.Single(result.Properties, item => item.Name == "signature.parameter[3].layout");
+        Assert.Equal((outcome, outcome, reason), (result.Result, layout.Result, layout.Reason));
     }
 
     [Fact(Timeout = 600000)]
@@ -1703,8 +1707,12 @@ public sealed class Win32PInvokeTests
         component.Write("docs.md", "Test snapshot: last error is available on failure.");
         var reference = new Win32PInvoke.Reference(new("Windows.Win32.winmd", "test", Pin("Windows.Win32.winmd")), type, export,
             new("docs.md", "test", Pin("docs.md"), "docs.md#-returns", true, release));
+        // Without a project, the file of the method is the only one in it.
+        project ??= new("Probe.csproj", [("Native.cs", method.Parent is null ? $"static unsafe partial class Native {{ {method} }}" : method.SyntaxTree.ToString(), true)]);
+        if (project.TreeFor(method.SyntaxTree.FilePath) != method.SyntaxTree)
+            method = project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(other => other.Identifier.ValueText == method.Identifier.ValueText);
         using var verifier = new Win32PInvoke(component.Root);
-        return verifier.Check(method, reference, project);
+        return verifier.Check(method, reference, project, "missing");
 
         string Pin(string path) => DeterministicVerification.Fingerprint(component.ReadBytes(path));
     }
@@ -1756,12 +1764,13 @@ public sealed class Win32PInvokeTests
     [InlineData("failed", "signature.return", "extern bool", "extern short")]
     [InlineData("failed", "signature.parameterCount", "nint handle", "")]
     [InlineData("failed", "callingConvention", "ExactSpelling = true", "CallingConvention = global::System.Runtime.InteropServices.CallingConvention.Cdecl")]
-    [InlineData("failed", "marshalling.return", "UnmanagedType.Bool", "UnmanagedType.U1")]
+    [InlineData("failed", "signature.return", "UnmanagedType.Bool", "UnmanagedType.U1")]
     [InlineData("failed", "setLastError", "SetLastError = true", "SetLastError = false")]
     [InlineData("failed", "entryPoint", "EntryPoint = \"CloseHandle\"", "EntryPoint = \"CloseOther\"")]
-    [InlineData("failed", "library", "KERNEL32.dll", "other.dll")]
+    [InlineData("incomplete", "library", "KERNEL32.dll", "other.dll")]
     [InlineData("incomplete", "signature.parameter[0]", "nint handle", "ref nint handle")]
-    [InlineData("incomplete", "setLastError.referenceAgreement", null, null)]
+    // The documentation in the entry says something else than the metadata.
+    [InlineData("incomplete", "setLastError", null, null)]
     [InlineData("incomplete", "documentation pin", null, null)]
     [InlineData("incomplete", "metadata pin", null, null)]
     [InlineData("incomplete", "malformed metadata", null, null)]
@@ -1831,7 +1840,7 @@ public sealed class Win32PInvokeTests
                             version = published ? DocumentationCommit : "test",
                             fingerprint = Pin(docsFile),
                             locator = "CloseHandle.md#return-value",
-                            setLastError = property != "setLastError.referenceAgreement",
+                            setLastError = (outcome, property) != ("incomplete", "setLastError"),
                         },
                     },
                 },
@@ -1876,7 +1885,7 @@ public sealed class Win32PInvokeTests
                 item => item!["name"]!.GetValue<string>() == property && item["result"]!.GetValue<string>() == outcome);
         else
         {
-            Assert.Equal(9, detail["properties"]!.AsArray().Count);
+            Assert.Equal(6, detail["properties"]!.AsArray().Count);
             Assert.All(detail["properties"]!.AsArray(), item => Assert.Equal("passed", item!["result"]!.GetValue<string>()));
         }
 

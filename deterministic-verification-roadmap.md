@@ -11,9 +11,8 @@ Checking Windows imports (P/Invoke) is one part of this and has a [roadmap of it
 | Constants | A C# declaration that a person approved | Yes, if rated `None` or `Low` for security and IP |
 | Constants, enums, GUIDs and handles | Pinned Windows metadata | Constants with the same name and type, with the same limit |
 | COM interfaces and their methods | Pinned Windows metadata | No |
+| Imports, with the structs and callbacks that they use | Pinned Windows metadata | No |
 | `DllImport` methods as a whole | A C# declaration that a person approved | No |
-| `DllImport` methods, property by property | Pinned Windows metadata and documentation | No |
-| The structs `SECURITY_ATTRIBUTES` and `OVERLAPPED` behind an import | Pinned Windows metadata | No |
 
 A contradiction stops the check in every case, even if a person has signed the declaration or if it is exempt.
 
@@ -21,7 +20,7 @@ A contradiction stops the check in every case, even if a person has signed the d
 
 [Broiler.Native](https://github.com/Broiler-Platform/Broiler.Native), the pilot component, contains bindings for Windows, Linux and Android with 1,008 relevant units. Throwaway scripts compared its commit `837aec7` with the Windows metadata that HAIRS already pins. The results decide the order below.
 
-- **None of its imports can be verified today.** 326 of 329 use `LibraryImport`, which HAIRS cannot read, and the other three use short attribute names. Its constants are exempt, so the only rule that counts for a release applies to none of its units.
+- **None of its imports could be verified.** 326 of 329 use `LibraryImport`, and the other three use short attribute names. HAIRS could read neither before step 2. Its constants are exempt, so the only rule that counts for a release applies to none of its units.
 - **Most of its reviews are comparisons.** 723 of its 768 falsification criteria name a platform header that the declaration has to match, for example "is not slot 3 of IStream". 350 of them are about COM interfaces. About 110 add a condition on buffers or lifetimes that still needs a person.
 - **Four of its Windows constants and GUIDs are wrong.** For example, `UiaItemStatusPropertyId` is 30028, but the Windows SDK says 30026. All four are exempt, so nobody is asked to review them. One of the GUIDs is also on a COM interface, and the AI assessment there repeats the wrong value in its criterion.
 
@@ -58,8 +57,8 @@ The pinned metadata also describes constants, COM interfaces, structs and callba
 - [x] **Constants, enums and GUIDs.** The new scope `win32-constant` compares them, and handles as well. [How it works](workflow.md#compare-constants-enums-and-guids-with-windows)
 - [x] **Draft the catalog.** `hairs assurance draft-catalog` writes the entries, because nobody wants to write hundreds of them by hand. It finds the places by name only, and a person still has to approve the file. [How it works](workflow.md#draft-the-entries) For the constants of the pilot, it drafts 502 entries. 494 match, and HAIRS cannot judge four. Four contradict Windows: three of the wrong values, and `E_NOTFOUND`, which has another meaning there. The fourth wrong value has another name than in Windows, so a person has to write its entry. For two more names, a person has to choose the right constant.
 - [x] **COM interfaces.** The new scope `win32-com-interface` compares the ID, the base, and each method in its slot, for `GeneratedComInterface` and for `ComImport`. [How it works](workflow.md#compare-com-interfaces-with-windows) `draft-catalog` writes these entries as well. Of the pilot's 41 interfaces with 313 methods, 33 match, and HAIRS cannot judge seven. The last one has the wrong ID, which is one of the four errors above.
-- [ ] **Imports as people write them.** `LibraryImport` and short attribute names come first. The [P/Invoke roadmap](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) has the measured order. Then draft their entries as well. The pilot needs 190 of them, and each one also needs a fact from the documentation.
-- [ ] **Structs and callbacks on their own.** HAIRS can already compare layouts, but only for two structs that an import points to. The pilot declares 57 structs with a fixed layout and 54 delegates for Windows.
+- [x] **Imports as people write them.** HAIRS reads `LibraryImport` and `DllImport` as .NET does, with the structs and callbacks that they use. [How it works](workflow.md#compare-imports-with-windows) `draft-catalog` writes these entries as well, and they no longer need a fact from the documentation. Of the pilot's 191 Windows imports, 147 match, and none contradicts Windows. In 40 others, a person has to decide whether the last error matters, and four need a look. The [P/Invoke roadmap](pinvoke-verifier-roadmap.md#3-cover-more-interop-declarations) has the details.
+- [ ] **Structs and callbacks on their own.** HAIRS compares those that an import or a COM interface uses. Others have no entry of their own, for example a struct that code reads from a buffer. The pilot declares 57 structs with a fixed layout and 54 delegates for Windows.
 - [ ] **Slot numbers.** Some code calls a COM method by its number, without an interface in C#. The pilot has 50 such constants for Direct2D, DirectWrite and DXGI, such as `VtblSetTransform = 30`. All of them match the metadata, but only a script has compared them so far.
 
 ### 3. Secure the signature

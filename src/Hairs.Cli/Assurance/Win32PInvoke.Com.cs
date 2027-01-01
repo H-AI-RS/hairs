@@ -36,26 +36,8 @@ internal sealed partial class Win32PInvoke
 
     /// <param name="IsCertain">Whether the code makes a class for Windows. Any other one can also be for C# only, or HAIRS cannot
     /// tell whether it has the interface.</param>
-    private sealed record Called(bool IsCertain, string Reason);
-
-    /// <param name="IsKept">Whether Windows marks it as const, so that nobody else may change or release it.</param>
-    /// <param name="Count">The parameter with the number of elements or of bytes, or null if the metadata names none.</param>
-    private sealed record NativeParameter(Abi Type, ParameterAttributes Direction, string? Name, bool IsKept, (int Parameter, bool IsBytes)? Count);
-
-    /// <param name="IsRead">Whether C# hands a value over. Null if a plain pointer leaves that open.</param>
-    /// <param name="IsWritten">Whether C# takes a value back. Null if a plain pointer leaves that open.</param>
-    /// <param name="Name">Null for a parameter that only .NET adds.</param>
-    private sealed record ManagedParameter(Abi Type, bool? IsRead, bool? IsWritten, string? Name = null)
-    {
-        /// <summary>Whether the code has Out for a plain value, where it changes nothing.</summary>
-        internal bool HasUselessOut { get; init; }
-
-        /// <summary>For an array, whether the code says how long it is, and which parameter has the length.</summary>
-        internal (bool IsStated, int? Count)? Length { get; init; }
-
-        /// <summary>Whether .NET makes a new value of what comes back.</summary>
-        internal bool IsReturned { get; init; }
-    }
+    /// <param name="Reason">How HAIRS knows it, or null if there is nothing to add.</param>
+    private sealed record Called(bool IsCertain, string? Reason);
 
     /// <summary>The slot of a method in the table of its interface.</summary>
     /// <param name="Subject">The name under which HAIRS reviews the method.</param>
@@ -99,7 +81,7 @@ internal sealed partial class Win32PInvoke
             if (declaration is null || project is null)
                 return Incomplete(missing);
 
-            ManagedLayout? compiled = Compile(project, emits: false, out string? problem);
+            ManagedLayout? compiled = Compile(project, out string? problem);
             inputs = CaptureLayoutInputs(project, ReferencesFor(project.References.Build.TargetFramework).Pack);
             if (compiled?.Compilation.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration) is not { } symbol)
                 return Incomplete(problem ?? missing);
@@ -118,11 +100,11 @@ internal sealed partial class Win32PInvoke
 
             if (ReadInterface(symbol, declaration, CalledBy(declaration, project, projects), out problem) is not { } managed)
                 return Incomplete(problem!);
-            if (DoubtAbout(project, symbol, managed) is { } doubt)
+            if (DoubtAbout(project, [.. managed.Methods.Select(method => method.Method)], symbol.AllInterfaces) is { } doubt)
                 return Incomplete(doubt);
-            CompareMethods(image, native, managed, reference, PointerSize(project), properties);
+            CompareMethods(image, native, managed, reference, PlatformOf(project), properties);
             CompareEnd(native, managed, properties);
-            return new Evidence(Overall(properties), reference, properties, null, inputs)
+            return new Evidence(Overall(properties), reference, properties, MissingFor(compiled, properties), inputs)
             {
                 Slots = [.. from method in managed.Methods
                     let member = DeclarationOf(method.Method)!.AncestorsAndSelf().OfType<MemberDeclarationSyntax>().First()
@@ -177,6 +159,12 @@ internal sealed partial class Win32PInvoke
             : symbol.IsComImport ? "With ComImport, a base only says that the object has this interface as well, and the metadata does not say so." : null;
         return new("base", isBase ? "passed" : open is null ? "failed" : "incomplete", native.Bases.FirstOrDefault()?.Name, parent.Name, open);
     }
+
+    // A part of the code that is not there can only leave a type open.
+    private static string? MissingFor(ManagedLayout compiled, List<Property> properties) => Overall(properties) == "incomplete" &&
+        properties.Any(property => property.Result == "incomplete" && OfType.IsMatch(property.Name)) ? compiled.Missing : null;
+
+    private static readonly Regex OfType = new(@"(?:^base|\.return|\.parameter\[[0-9]+\]|\.layout)$", RegexOptions.CultureInvariant);
 
     private const string OnlySources = "It reads the source files of the project, but no packages and no generated code.";
 
@@ -270,7 +258,7 @@ internal sealed partial class Win32PInvoke
     private Called? CalledThrough(DerivedType found, IReadOnlySet<string> names, (string File, int Position) place, bool isOther, bool isShared)
     {
         var (project, file, type, name) = found;
-        if (Compile(project, emits: false, out string? problem) is not { } layout)
+        if (Compile(project, out string? problem) is not { } layout)
             return Unknown(problem);
         if (project.TreeFor(file) is not { } tree)
         {
@@ -347,10 +335,7 @@ internal sealed partial class Win32PInvoke
         }
 
         problem = null;
-        AttributeData? generated = InteropAttribute(symbol.GetAttributes(), "Marshalling.GeneratedComInterfaceAttribute");
-        ITypeSymbol? marshaller = generated?.NamedArguments.FirstOrDefault(argument => argument.Key == "StringMarshallingCustomType").Value.Value as ITypeSymbol;
-        string? text = !isGenerated ? "BSTR" : NumberOf(generated, "StringMarshalling") switch { 1 => "PSTR", 2 => "PWSTR", _ => TextOf(marshaller) };
-        return new(methods, slot, new(text, IsBuiltIn: !isGenerated, IsCustom: text is null && marshaller is not null), called);
+        return new(methods, slot, isGenerated ? GeneratedRules(InteropAttribute(symbol.GetAttributes(), "Marshalling.GeneratedComInterfaceAttribute")!, symbol.ContainingAssembly) : new("BSTR", Rules.Com), called);
 
         static ManagedInterface? Unsupported(string reason, out string? problem)
         {
@@ -376,24 +361,7 @@ internal sealed partial class Win32PInvoke
     // A method with this name stands for one or more slots that ComImport leaves out.
     private static readonly Regex Gap = new("^_VtblGap[0-9]*(?:_([0-9]{1,4}))?$", RegexOptions.CultureInvariant);
 
-    // Why another build can see other types in the signatures than the selected one, or null.
-    private static string? DoubtAbout(LayoutProject project, INamedTypeSymbol symbol, ManagedInterface managed)
-    {
-        INamedTypeSymbol[] types = [.. managed.Methods.SelectMany(method => method.Method.Parameters.Select(parameter => parameter.Type).Prepend(method.Method.ReturnType))
-            .Select(TargetOf).OfType<INamedTypeSymbol>().Concat(symbol.AllInterfaces).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)];
-        return types.Where(type => type.TypeKind is not TypeKind.Struct).Select(project.DoubtAbout).FirstOrDefault(doubt => doubt is not null) ??
-            // The framework is the same for every build.
-            (types.Any(type => type.TypeKind is TypeKind.Struct && type.DeclaringSyntaxReferences.Length != 0) ? project.LayoutDoubt : null);
-
-        static ITypeSymbol TargetOf(ITypeSymbol type) => type switch
-        {
-            IPointerTypeSymbol pointer => TargetOf(pointer.PointedAtType),
-            IArrayTypeSymbol array => TargetOf(array.ElementType),
-            _ => type,
-        };
-    }
-
-    private void CompareMethods(MetadataImage image, NativeInterface native, ManagedInterface managed, Reference reference, int pointerSize, List<Property> properties)
+    private void CompareMethods(MetadataImage image, NativeInterface native, ManagedInterface managed, Reference reference, Platform platform, List<Property> properties)
     {
         string[] table = [.. native.Table.Select(method => image.Reader.GetString(method.Name))];
         foreach (string name in (reference.Members ?? new Dictionary<string, string>()).Keys.Where(name => managed.Methods.All(method => method.Method.Name != name)))
@@ -406,7 +374,7 @@ internal sealed partial class Win32PInvoke
             if (expected is not null && IsSameMethod(expected, name))
             {
                 properties.Add(new(property, "passed", expected, method.Name));
-                CompareSignature(image, $"{property}.{method.Name}", native.Table[slot], method, managed, pointerSize, properties);
+                CompareSignature(image, $"{property}.{method.Name}", native.Table[slot], method, managed, platform, properties);
                 continue;
             }
 
@@ -421,7 +389,7 @@ internal sealed partial class Win32PInvoke
             }
 
             var signature = new List<Property>();
-            CompareTypes(image, property, native.Table[slot], method, managed, pointerSize, signature);
+            CompareTypes(image, property, native.Table[slot], method, managed.Marshalling, managed.Called, platform, signature);
             bool fits = Overall(signature) != "failed";
             properties.Add(new(property, fits || managed.Called is not { IsCertain: true } ? "incomplete" : "failed", expected, method.Name,
                 name != method.Name ? $"The entry names {name}, but Windows has no such method."
@@ -445,14 +413,14 @@ internal sealed partial class Win32PInvoke
     }
 
     private void CompareSignature(MetadataImage image, string name, MethodDefinition native, IMethodSymbol method, ManagedInterface managed,
-        int pointerSize, List<Property> properties)
+        Platform platform, List<Property> properties)
     {
         int first = properties.Count;
-        CompareTypes(image, name, native, method, managed, pointerSize, properties);
+        CompareTypes(image, name, native, method, managed.Marshalling, managed.Called, platform, properties);
 
         // Many interfaces have nothing but the name of a method that they do not use.
         bool isOnlyName = method.Parameters.Length == 0 && method.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Int32;
-        MethodSignature<Abi> signature = native.DecodeSignature(new NativeTypes(image), null);
+        MethodSignature<Abi> signature = native.DecodeSignature(new NativeTypes(image, platform.Processors), null);
         if (!isOnlyName || signature.ParameterTypes.Length == 0 && signature.ReturnType is not AbiStruct || managed.Called is { IsCertain: true })
             return;
         for (int index = first; index < properties.Count; index++)
@@ -460,138 +428,6 @@ internal sealed partial class Win32PInvoke
             if (properties[index] is { Result: "failed" } failed)
                 properties[index] = failed with { Result = "incomplete", Reason = Sentences(failed.Reason, managed.Called?.Reason ?? OnlyFillsSlot) };
         }
-    }
-
-    private void CompareTypes(MetadataImage image, string name, MethodDefinition native, IMethodSymbol method, ManagedInterface managed,
-        int pointerSize, List<Property> properties)
-    {
-        MetadataReader reader = image.Reader;
-        MethodSignature<Abi> signature = native.DecodeSignature(new NativeTypes(image), null);
-        var declared = native.GetParameters().Select(reader.GetParameter).ToDictionary(parameter => parameter.SequenceNumber);
-        List<NativeParameter> wanted = [.. signature.ParameterTypes.Select((type, index) => !declared.TryGetValue(index + 1, out Parameter parameter)
-            ? new NativeParameter(type, default, null, false, null)
-            : new(type, parameter.Attributes, reader.GetString(parameter.Name) is var text && Numbered.IsMatch(text) ? null : text, IsKept(reader, parameter), CountOf(reader, parameter)))];
-        Abi result = signature.ReturnType;
-
-        Abi returned = method.ReturnsByRef || method.ReturnsByRefReadonly ? new AbiUnknown("ref", "HAIRS does not know how .NET gets a reference from Windows.")
-            : ManagedType(method.ReturnType, method.GetReturnTypeAttributes(), managed.Marshalling);
-        var parameters = method.Parameters.Select(parameter => ParameterOf(parameter, managed.Marshalling)).ToList();
-        bool isPreserved = method.MethodImplementationFlags.HasFlag(MethodImplAttributes.PreserveSig), returnsValue = returned is not AbiNumber { Code: "void" };
-        if (!isPreserved)
-        {
-            // .NET checks the HRESULT by itself. What the C# method returns is the last parameter in Windows.
-            if (returnsValue)
-                parameters.Add(new(new AbiPointer(returned) { Hint = AddsResult }, false, true));
-            returned = new AbiNumber("HRESULT", "i4") { IsConverted = true };
-        }
-
-        // .NET adds a number for the language in front of this parameter.
-        if (InteropAttribute(method.GetAttributes(), "LCIDConversionAttribute")?.ConstructorArguments is [var position] && NumberOf(position) is { } language && language >= 0 && language <= parameters.Count)
-            parameters.Insert(language, new(new AbiNumber("uint", "u4"), null, null));
-
-        // A method of Windows writes a struct that it returns to a pointer in front of the parameters. C# can declare it there.
-        if (result is AbiStruct && returned is not AbiStruct && parameters.Count == wanted.Count + 1)
-        {
-            wanted = [new(new AbiPointer(result), ParameterAttributes.Out, null, false, null), .. wanted.Select(parameter => parameter with { Count = parameter.Count is var (count, isBytes) ? (count + 1, isBytes) : null })];
-            result = returned is AbiNumber { Code: "void" } ? returned : wanted[0].Type;
-        }
-
-        Add(name + ".return", result, returned, isInput: false, isInput => CompareResult(image, result, returned, pointerSize, managed.Marshalling.IsBuiltIn, isInput),
-            !isPreserved && AttributeValue(reader, native.GetCustomAttributes(), Annotations, "CanReturnMultipleSuccessValuesAttribute") is not null
-                ? "Windows has several codes for success here. Without PreserveSig, the code does not see which one it was."
-            : returned is AbiText && declared.TryGetValue(0, out Parameter value) && IsKept(reader, value) ? StaysInWindows : null);
-        if (wanted.Count != parameters.Count)
-        {
-            properties.Add(new(name + ".parameterCount", "failed", wanted.Count.ToString(CultureInfo.InvariantCulture), parameters.Count.ToString(CultureInfo.InvariantCulture),
-                !isPreserved && returnsValue && parameters.Count == wanted.Count + 1
-                    ? AddsResult + (method.ReturnType.SpecialType is SpecialType.System_Int32 ? " If the int is the HRESULT, the method needs PreserveSig." : "") : null));
-            return;
-        }
-
-        for (int index = 0; index < parameters.Count; index++)
-        {
-            string part = FormattableString.Invariant($"{name}.parameter[{index}]");
-            NativeParameter expected = wanted[index];
-            ManagedParameter actual = parameters[index];
-            bool reads = expected.Direction.HasFlag(ParameterAttributes.In), writes = expected.Direction.HasFlag(ParameterAttributes.Out);
-            Add(part, expected.Type, actual.Type, !writes && actual.IsWritten != true, isInput => Compare(image, expected.Type, actual.Type, pointerSize, isInput),
-                expected.IsKept && writes && actual.Type is AbiPointer { Target: AbiText } ? StaysInWindows : null);
-
-            // Only the names can tell two parameters of the same type apart. Two that are exchanged are no coincidence.
-            if (actual.Name is { } own && !IsNamed(expected, own) && wanted.FindIndex(other => IsNamed(other, own)) is >= 0 and var place)
-            {
-                bool isExchanged = parameters[place].Name is { } there && IsNamed(expected, there);
-                properties.Add(new(part + ".name", isExchanged ? "failed" : "incomplete", expected.Name, own, FormattableString.Invariant($"Windows has {own} as parameter[{place}].")));
-            }
-
-            string? direction = writes && actual.IsWritten == false ? "Windows writes here, but C# does not take over what it writes."
-                : reads && actual.IsRead == false ? "Windows reads here, but C# does not hand over a value."
-                : actual.HasUselessOut && expected.Type is AbiPointer { Target: AbiNumber { IsRaw: false } or AbiObject or AbiText or AbiPointer }
-                    ? "For a plain value, [Out] changes nothing. If it is for what Windows writes, use out." : null;
-            if (direction is not null)
-                properties.Add(new(part + ".direction", "incomplete", Direction(reads, writes), Direction(actual.IsRead == true, actual.IsWritten == true), direction));
-
-            // The array of a caller is as long as it is. Only for one from Windows, .NET needs the length.
-            string? length = actual.Length is not var (isStated, count) || managed.Called is null && !actual.IsReturned ? null
-                : !isStated ? "MarshalAs does not say how many elements there are, so C# gets only the first one."
-                : count is null || expected.Count is not var (wantedCount, isBytes) ? null
-                : count != wantedCount ? FormattableString.Invariant($"Windows counts in parameter[{wantedCount}], but the code names parameter[{count}].")
-                : isBytes && actual.Type is AbiPointer { Target: not AbiNumber { Code: "i1" or "u1" } } ? FormattableString.Invariant($"Windows counts bytes in parameter[{count}], and .NET counts elements.") : null;
-            if (length is not null)
-                properties.Add(new(part + ".length", "incomplete", ParameterAt(expected.Count?.Parameter), ParameterAt(actual.Length?.Count), Sentences(length, actual.IsReturned ? null : managed.Called?.Reason)));
-        }
-
-        // Compares what goes in as such. If a class has the interface, Windows calls the method, and everything goes the other way as well.
-        void Add(string part, Abi expected, Abi actual, bool isInput, Func<bool, Comparison> compare, string? doubt)
-        {
-            Comparison comparison = compare(isInput);
-            if (managed.Called is { } called && compare(!isInput) is var other && Severity(other) > Severity(comparison))
-                comparison = other with { Result = called.IsCertain ? other.Result : "incomplete", Reason = Sentences(other.Reason, called.Reason) };
-            if (comparison.Result == "passed" && doubt is not null)
-                comparison = comparison with { Result = "incomplete", Reason = doubt };
-            properties.Add(new(part, comparison.Result, expected.Name, actual.Name, comparison.Result == "passed" ? null : Sentences(comparison.Reason, HintOf(actual))));
-            if (comparison.Structs is var (one, another))
-                properties.Add(CompareLayouts(part + ".layout", one, another, pointerSize, comparison.IsTarget, HintOf(actual)));
-        }
-
-        static int Severity(Comparison comparison) => comparison.Result switch { "passed" => 0, "incomplete" => 1, _ => 2 };
-        static string Direction(bool reads, bool writes) => reads && writes ? "in and out" : writes ? "out" : "in";
-        static string? ParameterAt(int? index) => index is null ? null : FormattableString.Invariant($"parameter[{index}]");
-        static bool IsNamed(NativeParameter parameter, string name) => parameter.Name is { } other && Plain(other) == Plain(name);
-    }
-
-    // What the metadata has for a parameter that Windows gives no name.
-    private static readonly Regex Numbered = new("^param[0-9]+$", RegexOptions.CultureInvariant);
-
-    private const string AddsResult = "Without PreserveSig, .NET adds what the C# method returns as a last parameter.";
-    private const string StaysInWindows = "Windows marks this text as const, so it can be one that Windows keeps. But .NET releases every string that it gets. An IntPtr leaves it alone.";
-
-    private static string? Sentences(params string?[] sentences) => string.Join(' ', sentences.OfType<string>()) is { Length: > 0 } text ? text : null;
-
-    private static bool IsKept(MetadataReader reader, Parameter parameter) => AttributeValue(reader, parameter.GetCustomAttributes(), Annotations, "ConstAttribute") is not null;
-
-    // The parameter with the number of elements or of bytes, as the metadata names it, or null.
-    private static (int Parameter, bool IsBytes)? CountOf(MetadataReader reader, Parameter parameter)
-    {
-        foreach (var (attribute, name) in new[] { ("NativeArrayInfoAttribute", "CountParamIndex"), ("MemorySizeAttribute", "BytesParamIndex") })
-        {
-            if (AttributeValue(reader, parameter.GetCustomAttributes(), Annotations, attribute) is not { } value)
-                continue;
-            for (int count = value.ReadUInt16(); count > 0; count--)
-            {
-                value.ReadByte();
-                SerializationTypeCode type = value.ReadSerializationTypeCode();
-                bool isWanted = value.ReadSerializedString() == name;
-                if (type is SerializationTypeCode.String)
-                    value.ReadSerializedString();
-                else if (type is not (SerializationTypeCode.Int16 or SerializationTypeCode.Int32))
-                    return null;
-                else if ((type is SerializationTypeCode.Int16 ? value.ReadInt16() : value.ReadInt32()) is var number && isWanted)
-                    return (number, name == "BytesParamIndex");
-            }
-        }
-
-        return null;
     }
 
     // A method of an object returns a struct through a pointer, and a number of the same size without one. Generated code does so
@@ -603,43 +439,6 @@ internal sealed partial class Win32PInvoke
         (not (AbiStruct or AbiUnknown), AbiStruct) when !isBuiltIn => new("failed", $"Generated code gets {managed.Name} through a pointer, because it is a struct. Windows returns {native.Name} without one."),
         _ => Compare(image, native, managed, pointerSize, isInput),
     };
-
-    private static ManagedParameter ParameterOf(IParameterSymbol parameter, Marshalling marshalling)
-    {
-        var attributes = parameter.GetAttributes();
-        Abi type = ManagedType(parameter.Type, attributes, marshalling);
-        bool isIn = InteropAttribute(attributes, "InAttribute") is not null, isOut = InteropAttribute(attributes, "OutAttribute") is not null;
-        (bool? IsRead, bool? IsWritten) direction = parameter.RefKind switch
-        {
-            RefKind.Ref => (isIn || !isOut, isOut || !isIn),
-            RefKind.Out => (false, true),
-            not RefKind.None => (true, false),
-            _ => parameter.Type switch
-            {
-                { SpecialType: SpecialType.System_String } => (true, false),
-                IArrayTypeSymbol => (isIn || !isOut, isOut),
-                { TypeKind: TypeKind.Class } when type is AbiText => (isIn || !isOut, isOut || !isIn),
-                _ => (null, null),
-            },
-        };
-        return new(parameter.RefKind is RefKind.None ? type : new AbiPointer(type), direction.IsRead, direction.IsWritten, parameter.Name)
-        {
-            HasUselessOut = isOut && parameter.RefKind is RefKind.None && type is AbiNumber,
-            IsReturned = parameter.RefKind is RefKind.Ref or RefKind.Out,
-            Length = type is AbiPointer { IsArray: true } ? LengthOf(parameter, attributes, marshalling.IsBuiltIn) : null,
-        };
-    }
-
-    // What the attributes of an array say about its length. The source generator does not accept an array from Windows without it.
-    private static (bool IsStated, int? Count)? LengthOf(IParameterSymbol parameter, IEnumerable<AttributeData> attributes, bool isBuiltIn)
-    {
-        AttributeData? marshalAs = InteropAttribute(attributes, "MarshalAsAttribute"), marshalUsing = isBuiltIn ? null : MarshalUsing(attributes, 0);
-        int? count = NumberOf(marshalAs, "SizeParamIndex");
-        if (marshalUsing?.NamedArguments.FirstOrDefault(argument => argument.Key == "CountElementName").Value.Value is string name)
-            count = ((IMethodSymbol)parameter.ContainingSymbol).Parameters.FirstOrDefault(other => other.Name == name)?.Ordinal;
-        bool isStated = count is not null || NumberOf(marshalAs, "SizeConst") is not null;
-        return isStated || isBuiltIn ? (isStated, count) : null;
-    }
 
     // An interface may leave out methods at the end. But Windows can call all of them if a class implements the interface.
     private static void CompareEnd(NativeInterface native, ManagedInterface managed, List<Property> properties)
@@ -656,10 +455,10 @@ internal sealed partial class Win32PInvoke
 
     /// <summary>
     /// Whether a method or a type that matches is called differently, so that a person can see whether it means the same.
-    /// Every method with PreserveSig has an int for its HRESULT, and DeviceState is C# for DEVICE_STATE.
+    /// Most code has an int for an HRESULT, and DeviceState is C# for DEVICE_STATE.
     /// </summary>
     internal static bool HasOtherName(Property property) => property is { Expected: { } expected, Actual: { } actual } &&
-        property.Name.StartsWith("slot[", StringComparison.Ordinal) && !property.Name.EndsWith(".layout", StringComparison.Ordinal) &&
+        new[] { "slot[", "signature." }.Any(start => property.Name.StartsWith(start, StringComparison.Ordinal)) && !property.Name.EndsWith(".layout", StringComparison.Ordinal) &&
         (expected, actual) is not ("HRESULT", "int") && !IsSameMethod(expected, actual);
 
     /// <summary>
