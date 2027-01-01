@@ -85,6 +85,7 @@ internal sealed partial class Win32PInvoke
         private LayoutReferences? references;
 
         internal string Path => path;
+        internal string Folder => path[..(path.LastIndexOf('/') + 1)];
         internal IEnumerable<string> Paths => sources.Keys;
         internal LayoutProject NewInstance() => new(path,
             sources.Select(item => (item.Key, item.Value.Text, item.Value.Usable)));

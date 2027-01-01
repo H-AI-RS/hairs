@@ -217,7 +217,7 @@ internal sealed partial class Win32PInvoke
         LayoutProject[] others = [.. typeNames.Interfaces[declaration.Identifier.ValueText].Where(other => other.Path != project.Path)];
         return classes.Select(type => (Type: type, IsNear: type.Project.Sees(project)))
             .Select(item => (item.IsNear, Called: CalledThrough(item.Type, names, (declaration.SyntaxTree.FilePath, declaration.SpanStart),
-                isOther: !item.IsNear && others.Any(item.Type.Project.Sees))))
+                isOther: !item.IsNear && others.Any(item.Type.Project.Sees), isShared: projects.Count(other => other.Folder == item.Type.Project.Folder) > 1)))
             .Where(item => item.Called is not null).OrderByDescending(item => item.Called!.IsCertain).ThenByDescending(item => item.IsNear)
             .ThenBy(item => item.Called!.Reason, StringComparer.Ordinal).FirstOrDefault().Called;
     }
@@ -266,13 +266,17 @@ internal sealed partial class Win32PInvoke
     /// <param name="names">The interface and everything that is derived from a type with its name.</param>
     /// <param name="place">Where the interface is declared.</param>
     /// <param name="isOther">Whether the class can only be about another interface with this name.</param>
-    private Called? CalledThrough(DerivedType found, IReadOnlySet<string> names, (string File, int Position) place, bool isOther)
+    /// <param name="isShared">Whether several projects are in one folder.</param>
+    private Called? CalledThrough(DerivedType found, IReadOnlySet<string> names, (string File, int Position) place, bool isOther, bool isShared)
     {
         var (project, file, type, name) = found;
         if (Compile(project, emits: false, out string? problem) is not { } layout)
             return Unknown(problem);
         if (project.TreeFor(file) is not { } tree)
-            return null;
+        {
+            // HAIRS reads every file as part of a single project. Another one in the same folder can compile it as well.
+            return isShared ? Unknown($"It reads the file as part of {project.Path}, which leaves it out.") : null;
+        }
 
         int position = type!.Identifier.SpanStart;
         if (LayoutProject.TypeAt(tree, position) is { } node && layout.Compilation.GetSemanticModel(tree).GetDeclaredSymbol(node) is { } symbol)

@@ -1003,6 +1003,24 @@ public sealed class Win32ComInterfaceTests
         AssertEnd(project, source, null, result, reason, AppProject);
     }
 
+    // HAIRS reads a file as part of a single project, but another one in the same folder can compile it.
+    [Theory(Timeout = 600000)]
+    [InlineData("Second.csproj", "incomplete", "HAIRS cannot tell whether Listener in Listener.cs implements the interface. It reads the file as part of Probe.csproj, which leaves it out.")]
+    [InlineData("App/App.csproj", "passed", null)]
+    public void Two_projects_in_a_folder_can_share_a_file(string second, string result, string? reason)
+    {
+        using var project = new TemporaryComponent();
+        project.Write("Listener.cs", "class Listener : Probe.IWidget " + Listens);
+        Verify(project, Interface("void Notify([MarshalAs(UnmanagedType.BStr)] string name, uint count);").Replace("GeneratedComInterface", Old), Entry(project), tier: 2);
+        project.Write("Probe.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Compile Remove=\"Listener.cs;App/**\" /></ItemGroup></Project>");
+        project.Write(second, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        project.Write("hairs.config.json", project.Read("hairs.config.json").Replace("[\"Probe.csproj\"]", $"[\"Probe.csproj\", \"{second}\"]"));
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains($"Probe.IWidget [win32-com-interface] {result}", output);
+        if (reason is not null)
+            Assert.Contains($"    lastSlot: {result} (expected 4, found 3). {reason}", output);
+    }
+
     // What HAIRS cannot tell about a class of the same project comes before what it cannot tell about any other one.
     [Fact(Timeout = 600000)]
     public void The_nearest_class_is_the_one_that_counts()
