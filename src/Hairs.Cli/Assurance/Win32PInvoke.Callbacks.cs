@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Reflection.Metadata;
 using Microsoft.CodeAnalysis;
 
@@ -46,13 +47,22 @@ internal sealed partial class Win32PInvoke
                 ManagedParameter other = found.Parameters[index];
                 string part = FormattableString.Invariant($"parameter[{index}]");
                 Keep(part, one.Type, other.Type, isInput: false);
+                // The metadata has both directions if nobody has stated one.
+                if (one.Direction is ParameterAttributes.In && other.IsRead == false)
+                    Worse(Undecided($"In the function, Windows hands over a value in its {part}, but C# does not get it."));
+                if (one.Direction is ParameterAttributes.Out && other.IsWritten == false)
+                    Worse(Undecided($"In the function, Windows expects a value in its {part}, but C# does not hand one back."));
                 if (CompareLength(one, other, wanted.Parameters, FromWindows) is { } length)
                     Worse(length, $"In the function, its {part} is an array.");
                 if (CompareName(wanted.Parameters, found.Parameters, index) is { } name)
                     Worse(name, $"In the function, its {part} has the name {other.Name}.");
             }
 
-            Keep("result", wanted.Result, found.Result, isInput: true);
+            // A number that nobody reads does no harm. But a float stays on the stack of the processor on x86.
+            if (wanted.Result is AbiNumber { Code: "void" } && found.Result is AbiNumber { Code: not ("void" or "r4" or "r8"), IsHandle: false })
+                Worse(Undecided($"In the function, the result is {found.Result.Name}, and Windows ignores it."));
+            else
+                Keep("result", wanted.Result, found.Result, isInput: true);
         }
         finally
         {
@@ -65,7 +75,7 @@ internal sealed partial class Win32PInvoke
             ? new("failed", "Windows calls the function, and there .NET cannot make or return an object for a handle.") : CompareField(image, one, other, pointerSize, isInput),
             $"In the function, its {part} is {other.Name}, and Windows has {one.Name}.", HintOf(other));
 
-        void Worse(Comparison comparison, string place, string? hint = null)
+        void Worse(Comparison comparison, string? place = null, string? hint = null)
         {
             if (Severity(comparison) > Severity(worst))
                 worst = new(comparison.Result, Sentences(place, comparison.Reason, hint));

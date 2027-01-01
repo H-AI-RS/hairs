@@ -19,12 +19,32 @@ internal sealed partial class Win32PInvoke
     // The structs behind pointers that are compared for one function. A struct can lead to itself, and several fields to the same one.
     private readonly Dictionary<(object Native, object Managed, bool? IsVariable, bool IsInCallback), Comparison> compared = [];
 
+    // Whether the function is for ANSI text, so that the metadata has the right struct for it.
+    private bool isAnsi;
+
     /// <param name="name">The name of the property for the layout. What the field at byte 8 leads to has this name with [8].</param>
-    private IEnumerable<Property> CompareStructs(MetadataImage image, string name, AbiStruct native, AbiStruct managed, int pointerSize, AbiPointer? pointer, bool isInput, string? hint) =>
-        CompareFields(image, native, managed, pointerSize, isInput)
-            .Select(field => new Property(FormattableString.Invariant($"{name}[{field.Offset}]"), field.Comparison.Result, field.Native.Name, field.Managed.Name,
-                Sentences(field.Comparison.Reason, HintOf(field.Managed))))
-            .Prepend(CompareLayouts(name, native, managed, pointerSize, pointer, hint));
+    private List<Property> CompareStructs(MetadataImage image, string name, AbiStruct native, AbiStruct managed, int pointerSize, AbiPointer? pointer, bool isInput, string? hint)
+    {
+        List<Property> found = Compare(native);
+        if (isAnsi || native.Wide?.Invoke() is not { } wide || Compare(wide) is not { } other || (Overall(found), Overall(other)) is var (one, two) && one == two)
+            return found;
+        bool isWide = one == "failed" || two == "passed";
+        found = isWide ? other : found;
+        return [found[0] with { Result = "incomplete", Reason = Sentences(DoubtAboutText(native, wide, isWide), found[0].Reason) }, .. found.Skip(1)];
+
+        List<Property> Compare(AbiStruct native) =>
+        [
+            CompareLayouts(name, native, managed, pointerSize, pointer, hint),
+            // A union can have several fields in one place.
+            .. CompareFields(image, native, managed, pointerSize, isInput).GroupBy(field => field.Offset).Select(fields => fields.MaxBy(field => Severity(field.Comparison)))
+                .Select(field => new Property(FormattableString.Invariant($"{name}[{field.Offset}]"), field.Comparison.Result, field.Native.Name, field.Managed.Name,
+                    Sentences(field.Comparison.Reason, HintOf(field.Managed)))),
+        ];
+    }
+
+    // The metadata does not say which of the two structs a function without a letter takes.
+    private static string DoubtAboutText(AbiStruct native, AbiStruct wide, bool isWide) =>
+        $"The metadata has {native.Name} here, and the code fits {(isWide ? wide.Name : "only that one")}. The metadata often names the struct for ANSI text, also where Windows takes {wide.Name}.";
 
     // The same for a field, a callback or another struct, where only the worst difference counts.
     private Comparison CompareField(MetadataImage image, Abi native, Abi managed, int pointerSize, bool isInput)
@@ -37,15 +57,27 @@ internal sealed partial class Win32PInvoke
             return known;
 
         compared[key] = Same;
-        Property layout = CompareLayouts("", one, other, pointerSize, comparison.Pointer, null);
-        Comparison worst = new(layout.Result, layout.Reason);
-        foreach (var (offset, wanted, found, difference) in CompareFields(image, one, other, pointerSize, isInput))
+        Comparison result = Worst(one);
+        if (!isAnsi && one.Wide?.Invoke() is { } wide && Worst(wide) is var better && better.Result != result.Result)
         {
-            if (Severity(difference) > Severity(worst))
-                worst = new(difference.Result, Sentences(FormattableString.Invariant($"At byte {offset}, Windows has {wanted.Name}, and the code has {found.Name}."), difference.Reason, HintOf(found)));
+            bool isWide = Severity(better) < Severity(result);
+            result = Undecided(Sentences(DoubtAboutText(one, wide, isWide), (isWide ? better : result).Reason)!);
         }
 
-        return compared[key] = worst;
+        return compared[key] = result;
+
+        Comparison Worst(AbiStruct native)
+        {
+            Property layout = CompareLayouts("", native, other, pointerSize, comparison.Pointer, null);
+            Comparison worst = new(layout.Result, layout.Reason);
+            foreach (var (offset, wanted, found, difference) in CompareFields(image, native, other, pointerSize, isInput))
+            {
+                if (Severity(difference) > Severity(worst))
+                    worst = new(difference.Result, Sentences(FormattableString.Invariant($"At byte {offset}, Windows has {wanted.Name}, and the code has {found.Name}."), difference.Reason, HintOf(found)));
+            }
+
+            return worst;
+        }
     }
 
     // What the fields lead to does not show in the layout: text, functions, objects and other structs. Returns only the differences.
@@ -90,19 +122,19 @@ internal sealed partial class Win32PInvoke
 
         // The two sizes of pointers can have different results.
         var results = PointerSizes(pointerSize).Select(size => (Size: size, Expected: native.Layout(size), Actual: managed.Layout(size)))
-            .Select(item => (item.Size, item.Expected, item.Actual, Comparison: CompareLayouts(native, managed, item.Expected, item.Actual, pointer))).ToArray();
+            .Select(item => (item.Size, item.Expected, item.Actual, Comparison: CompareLayouts(native, managed, item.Expected, item.Actual, item.Size, pointer))).ToArray();
         var (shown, expected, actual, comparison) = results.MaxBy(item => Severity(item.Comparison));
         return new(name, comparison.Result, expected?.Description, actual?.Description, Sentences(comparison.Reason,
             comparison.Reason is null || results.All(item => item.Comparison.Result == comparison.Result) ? null
                 : $"This is so for pointers of {(shown == 4 ? "four" : "eight")} bytes. If the code is not for them, select a platform with --platform."));
     }
 
-    private static Comparison CompareLayouts(AbiStruct native, AbiStruct managed, LayoutStorage? expected, LayoutStorage? actual, AbiPointer? pointer)
+    private static Comparison CompareLayouts(AbiStruct native, AbiStruct managed, LayoutStorage? expected, LayoutStorage? actual, int pointerSize, AbiPointer? pointer)
     {
         if (expected is null)
             return Undecided(native.Doubt ?? $"HAIRS cannot read the layout of {native.Name} in the metadata yet.");
         if (actual is null)
-            return OpenLayout(managed, "layout");
+            return OpenLayout(managed, pointerSize, "layout");
 
         // Windows ends some structs with a list of any length, and declares only its first element.
         bool isTarget = pointer is { IsArray: false };
@@ -138,14 +170,20 @@ internal sealed partial class Win32PInvoke
             : expected.Size != actual.Size ? FormattableString.Invariant($"The struct has {actual.Size} bytes in the code, and {expected.Size} in Windows.")
             : Difference(expected, actual));
 
-        // The first place where the two differ.
+        // The first place where the two contradict each other, or where they only differ.
         static string? Difference(LayoutStorage expected, LayoutStorage actual)
         {
-            long offset = actual.Fields.Except(expected.Fields).Concat(LeftOut(expected, actual)).Min(field => field.Offset);
-            return Sentences(FormattableString.Invariant($"At byte {offset}, Windows has {At(expected)}, and the code has {At(actual)}."),
+            LayoutField[] cuts = [.. Cuts(expected, actual)];
+            var (offset, native, managed) = (cuts.Length != 0 ? cuts : actual.Fields.Except(expected.Fields)).Select(field => (field.Offset, Native: At(expected, field.Offset), Managed: (LayoutField?)field))
+                .Concat(cuts.Length != 0 ? [] : LeftOut(expected, actual).Select(field => (field.Offset, Native: (LayoutField?)field, Managed: At(actual, field.Offset)))).MinBy(place => place.Offset);
+            string wanted = Name(native), found = Name(managed);
+            return Sentences(wanted == found ? FormattableString.Invariant($"At byte {offset}, the code has {found}, and Windows has one at byte {native?.Offset}.")
+                : FormattableString.Invariant($"At byte {offset}, Windows has {wanted}, and the code has {found}."),
                 actual.Types.Where(field => field.Offset == offset).Select(field => field.Type.Hint).FirstOrDefault());
 
-            string At(LayoutStorage layout) => layout.Fields.Where(field => field.Offset <= offset && offset < field.Offset + field.Size).Cast<LayoutField?>().FirstOrDefault() switch
+            static LayoutField? At(LayoutStorage layout, long offset) => layout.Fields.Where(field => field.Offset <= offset && offset < field.Offset + field.Size).Cast<LayoutField?>().FirstOrDefault();
+
+            static string Name(LayoutField? field) => field switch
             {
                 null => "no field",
                 { Kind: LayoutKind.Pointer } => "a pointer",
@@ -158,28 +196,68 @@ internal sealed partial class Win32PInvoke
     }
 
     // Why HAIRS cannot tell the layout of a C# struct. If the runtime refuses a field, the call never works.
-    private static Comparison OpenLayout(AbiStruct structure, string what) => structure.Doubt is { } doubt ? Undecided(doubt)
-        : structure.Problem?.Invoke() is not var (field, type) ? Undecided($"HAIRS cannot tell the {what} of {structure.Name}." +
+    private static Comparison OpenLayout(AbiStruct structure, int pointerSize, string what) => structure.Doubt is { } doubt ? Undecided(doubt)
+        : structure.Problem?.Invoke(pointerSize) is not var (field, type) ? Undecided($"HAIRS cannot tell the {what} of {structure.Name}." +
             (what == "layout" ? " It reads only structs of the project whose fields are numbers, pointers, text, arrays of a fixed length or such structs." : ""))
         : type.IsRefused ? new("failed", $".NET cannot hand over {structure.Name} because of its field {field}. {type.Reason}")
         : Undecided($"HAIRS cannot tell the {what} of {structure.Name} because of its field {field}. {type.Reason}");
 
     // The first field that leaves the layout of a struct open. It can be in a struct inside of this one.
-    private static (string Field, AbiUnknown Type)? ProblemOf(ITypeSymbol type, Marshalling marshalling)
+    private static (string Field, AbiUnknown Type)? ProblemOf(ITypeSymbol type, int pointerSize, Marshalling marshalling)
     {
         if (marshalling.Depth >= DeepestLayout || type.DeclaringSyntaxReferences.Length == 0)
             return null;
+        if (MisplacedObject(type, pointerSize) is var (misplaced, reason))
+            return ($"{type.Name}.{misplaced.Name}", new(type.Name, reason) { IsRefused = true });
         foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsStatic))
         {
             Abi read = FieldOf(type, field, marshalling);
             string name = $"{type.Name}.{(field.AssociatedSymbol ?? field).Name}";
             if ((read is AbiArray { Element: var element } ? element : read) is var single && single is AbiUnknown unknown)
                 return (name, unknown);
-            if (single is AbiStruct inner && inner.Layout(8) is null)
-                return inner.Doubt is { } doubt ? (name, new(inner.Name, doubt)) : inner.Problem?.Invoke() ?? (name, new(inner.Name, $"HAIRS cannot tell the layout of {inner.Name}."));
+            if (single is AbiStruct inner && inner.Layout(pointerSize) is null)
+                return inner.Doubt is { } doubt ? (name, new(inner.Name, doubt)) : inner.Problem?.Invoke(pointerSize) ?? (name, new(inner.Name, $"HAIRS cannot tell the layout of {inner.Name}."));
         }
 
         return null;
+    }
+
+    // An object needs a place of its own, where a pointer can be. Otherwise, .NET does not even load the type.
+    private static (IFieldSymbol Field, string Reason)? MisplacedObject(ITypeSymbol type, int pointerSize)
+    {
+        var places = PlacesOf(type, pointerSize, isInner: false).ToArray();
+        foreach (var (field, offset, size, _) in places.Where(place => place.IsObject))
+        {
+            if (offset % pointerSize != 0)
+                return (field, FormattableString.Invariant($"An object cannot be at byte {offset}, because that is no multiple of {pointerSize}."));
+            if (places.FirstOrDefault(other => !other.IsObject && other.Offset < offset + size && offset < other.Offset + other.Size).Field is { } other)
+                return (field, $"An object cannot share its place with a number, as it does with {other.Name}.");
+        }
+
+        return null;
+    }
+
+    // Where a type has objects and numbers in the memory of .NET. Without offsets, the objects come first there, and structs with
+    // objects last. A type that HAIRS does not find can be anything.
+    private static IEnumerable<(IFieldSymbol Field, long Offset, long Size, bool IsObject)> PlacesOf(ITypeSymbol type, int pointerSize, bool isInner)
+    {
+        long next = 0;
+        foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsStatic).OrderByDescending(field => field.Type.IsReferenceType))
+        {
+            if (field.Type is { TypeKind: TypeKind.Error } or INamedTypeSymbol { TypeArguments: [{ TypeKind: TypeKind.Error }] })
+                continue;
+            int? stated = InteropAttribute(field.GetAttributes(), "FieldOffsetAttribute")?.ConstructorArguments is [var position] ? NumberOf(position) : null;
+            if (field.Type is { IsReferenceType: false, IsUnmanagedType: false })
+            {
+                foreach (var (_, offset, room, isObject) in isInner || stated is null ? [] : PlacesOf(field.Type, pointerSize, isInner: true))
+                    yield return (field, stated!.Value + offset, room, isObject);
+                continue;
+            }
+
+            long size = field.Type.IsReferenceType ? pointerSize : StorageOf(FieldOf(type, field, Untouched), pointerSize)?.Size ?? 0;
+            yield return (field, stated ?? next, size, field.Type.IsReferenceType);
+            next += size;
+        }
     }
 
     private static AttributeData? LayoutOf(ITypeSymbol type) => InteropAttribute(type.GetAttributes(), "StructLayoutAttribute");
@@ -231,6 +309,8 @@ internal sealed partial class Win32PInvoke
             fields.Add((offset, storage));
         }
 
+        if (kind == explicitly && MisplacedObject(type, pointerSize) is not null)
+            return null;
         if (inline is not null)
             return fields is [var (_, item)] && inline.ConstructorArguments is [var length] && NumberOf(length) is { } count ? Repeat(item, count) : null;
         return Layout(kind == explicitly, NumberOf(layout, "Pack") ?? 0, NumberOf(layout, "Size") ?? 0, fields, pointerSize);

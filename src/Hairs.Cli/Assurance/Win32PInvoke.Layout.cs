@@ -465,20 +465,26 @@ internal sealed partial class Win32PInvoke
     {
         if (expected is null || actual is null)
             return "incomplete";
-        HashSet<LayoutField> wanted = [.. expected.Fields];
-        HashSet<long> native = BytesOf(expected.Fields), managed = BytesOf(actual.Fields);
-        // A field contradicts Windows if it covers only a part of a number, or more than that.
-        if (expected.Size != actual.Size || actual.Fields.Except(wanted).Any(IsCut))
+        if (expected.Size != actual.Size || Cuts(expected, actual).Any())
             return "failed";
-        return actual.Fields.All(wanted.Contains) && !LeftOut(expected, actual).Any() ? "passed" : "incomplete";
+        // The code can name the parts of a number as well, as long as it has all numbers as a whole.
+        LayoutField[] others = [.. actual.Fields.Except(expected.Fields)];
+        return others.Length == 0 ? LeftOut(expected, actual).Any() ? "incomplete" : "passed"
+            : !expected.Fields.Except(actual.Fields).Any() && others.All(part => expected.Fields.Any(field => field.Contains(part))) ? "passed" : "incomplete";
+    }
 
-        bool IsCut(LayoutField field)
+    // The fields that contradict Windows, because they cover only a part of a number, or more than that.
+    private static IEnumerable<LayoutField> Cuts(LayoutStorage expected, LayoutStorage actual)
+    {
+        HashSet<long> native = BytesOf(expected.Fields), managed = BytesOf(actual.Fields);
+        return actual.Fields.Except(expected.Fields).Where(field =>
         {
             LayoutField[] covered = [.. expected.Fields.Where(field.Overlaps)];
-            // In a union, nobody says which alternative a field is for.
+            // In a union, nobody says which alternative a field is for. But it cannot begin in one number and end in another.
             bool isUnion = covered.Where((one, index) => covered[(index + 1)..].Any(one.Overlaps)).Any();
-            return covered.Length != 0 && (!native.IsSupersetOf(BytesOf([field])) || !isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))));
-        }
+            return covered.Length != 0 && (!native.IsSupersetOf(BytesOf([field])) || covered.All(other => !field.Contains(other) && !other.Contains(field)) ||
+                !isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))));
+        });
     }
 
     // The fields of Windows that have no place in the C# struct. In a union, it needs only one of the alternatives. And a struct may
@@ -606,6 +612,8 @@ internal sealed partial class Win32PInvoke
     private readonly record struct LayoutField(long Offset, int Size, LayoutKind Kind)
     {
         internal bool Overlaps(LayoutField other) => Offset < other.Offset + other.Size && other.Offset < Offset + Size;
+
+        internal bool Contains(LayoutField other) => Offset <= other.Offset && other.Offset + other.Size <= Offset + Size;
     }
 
     private const int DeepestLayout = 16;

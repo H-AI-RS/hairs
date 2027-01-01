@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using Hairs.Cli.Assurance;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -60,6 +61,8 @@ public sealed class Win32ImportTests
         public struct WithWindows { public int Size; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2)] public Window[] Data; }
         public struct WithPairs { public int Size; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2)] public Pair[] Data; }
         public struct Around { public WithBuilder Inner; }
+        [StructLayout(LayoutKind.Explicit)] public struct WithForeign { [FieldOffset(0)] public Foreign Data; [FieldOffset(0)] public IntPtr Raw; }
+        [StructLayout(LayoutKind.Explicit)] public struct WithForeignOrNone { [FieldOffset(0)] public Foreign? Data; [FieldOffset(0)] public string Text; }
         public struct Class { public uint Style; public Handler Procedure; [MarshalAs(UnmanagedType.LPWStr)] public string Name; }
         public struct WideClass { public uint Style; public WideHandler Procedure; [MarshalAs(UnmanagedType.LPWStr)] public string Name; }
         public struct AnsiClass { public uint Style; public Handler Procedure; public string Name; }
@@ -81,6 +84,20 @@ public sealed class Win32ImportTests
         [StructLayout(LayoutKind.Sequential)] public class Half1 { public int X; }
         [StructLayout(LayoutKind.Sequential)] public class FlagsClass { public bool First; [MarshalAs(UnmanagedType.U1)] public bool Second; [MarshalAs(UnmanagedType.VariantBool)] public bool Third; public IntPtr Name; }
         public struct Text { public string Value; }
+        public struct RecordA { public IntPtr Next; [MarshalAs(UnmanagedType.LPStr)] public string Name; }
+        public unsafe struct RecordW { public RecordW* Next; public char* Name; }
+        public struct RawRecord { public IntPtr Next; public IntPtr Name; }
+        public unsafe struct Records { public RecordW* First; }
+        [StructLayout(LayoutKind.Explicit)] public struct Bytes { [FieldOffset(0)] public uint All; [FieldOffset(0)] public byte First; [FieldOffset(3)] public byte Last; [FieldOffset(1)] public ushort Middle; }
+        public struct Viewed { public Bytes Length; public IntPtr Descriptor; public Bytes Inherit; }
+        [StructLayout(LayoutKind.Explicit)] public struct Words { [FieldOffset(0)] public ushort Low; [FieldOffset(2)] public ushort High; }
+        public struct PartlyViewed { public Words Length; public IntPtr Descriptor; public Bytes Inherit; }
+        [StructLayout(LayoutKind.Explicit)] public struct Misplaced { [FieldOffset(0)] public uint Length; [FieldOffset(4)] public uint Inherit; [FieldOffset(8)] public IntPtr Descriptor; [FieldOffset(16)] public uint Other; }
+        public struct Parts { public uint Low; public uint High; public short A; public short B; public short C; }
+        [StructLayout(LayoutKind.Explicit)] public struct Union { [FieldOffset(0)] public Mouse Mouse; [FieldOffset(0)] public KeyPress Key; }
+        public struct KeyPress { public ushort Code; public ushort Scan; public uint Flags; public uint Time; public IntPtr Extra; }
+        public struct AnyInput { public uint Type; public Union Content; }
+        [StructLayout(LayoutKind.Explicit)] public struct ShiftedInput { [FieldOffset(0)] public uint Type; [FieldOffset(4)] public Mouse Mouse; [FieldOffset(4)] public KeyPress Key; }
         public struct Texts { [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2, ArraySubType = UnmanagedType.LPWStr)] public string[] Values; }
         public partial class Half { public int Value; }
         public partial class Parted(IntPtr handle) : SafeHandle(handle, true) { public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; }
@@ -102,6 +119,13 @@ public sealed class Win32ImportTests
         public delegate Window OpenedWindow(IntPtr file, int access);
         public delegate int OfHeld(in Held held);
         public delegate int OfRawHeld(ref IntPtr held);
+        public delegate void Fill(in Point place, out uint value, out uint state);
+        public delegate void FillBoth(ref Point place, ref uint value, in uint state);
+        public delegate void FillRaw(IntPtr place, IntPtr value, ref uint state);
+        public delegate void FillNothing(in Point place, in uint value, ref uint state);
+        public delegate void FillAll(out Point place, out uint value, ref uint state);
+        public delegate int FillNumber(in Point place, out uint value, ref uint state);
+        public delegate double FillDouble(in Point place, out uint value, ref uint state);
         [GeneratedComInterface, Guid("00000005-0000-0000-0000-000000000000")] public partial interface IOther { void Nothing(); }
         [ComImport, Guid("00000005-0000-0000-0000-000000000000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IOtherOld { void Nothing(); }
         [ComImport, Guid("00000007-0000-0000-0000-000000000000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IStrangerOld { void Else(); }
@@ -331,6 +355,11 @@ public sealed class Win32ImportTests
     [InlineData("BOOL M()", Old, "[return: MarshalAs(UnmanagedType.Bool)] bool M()", "passed")]
     [InlineData("BOOL M()", Old, "bool M()", "passed")]
     [InlineData("BOOL M()", Generated, "[return: MarshalAs(UnmanagedType.U1)] bool M()", "failed", "BOOL", "BOOLEAN", "Windows has 4 bytes here, and the code has a single byte.", "return")]
+    [InlineData("void M([In] double a)", Old, "void M(DateTime a)", "passed")]
+    [InlineData("void M([Out] double* a)", Old, "void M(out DateTime a)", "passed")]
+    [InlineData("void M([In] long a)", Old, "void M(DateTime a)", "failed", "long", "DATE", ".NET makes a DATE of a DateTime, which is a double.")]
+    [InlineData("void M([In] DECIMAL* a)", Old, "void M(in decimal a)", "passed")]
+    [InlineData("void M([In] DECIMAL* a)", Old, "void M([MarshalAs(UnmanagedType.LPStruct)] decimal a)", "passed")]
     // .NET converts nothing behind a pointer.
     [InlineData("void M([Out] BOOL* a)", Old, "void M(bool* a)", "failed", "BOOL*", "bool*", "Behind the pointer, Windows has 4 bytes, and the code has a single byte.")]
     [InlineData("void M([Out] BOOLEAN* a)", Old, "void M(bool* a)", "passed")]
@@ -442,6 +471,8 @@ public sealed class Win32ImportTests
     [InlineData("int M([In] int a)", "void M(int a)", "incomplete", "return", "int", "HRESULT", "Without PreserveSig, .NET takes the result for an HRESULT, but Windows returns int.")]
     [InlineData("[CanReturnMultipleSuccessValues] HRESULT M([In] int a)", "void M(int a)", "incomplete", "return", "HRESULT", "HRESULT",
         "Windows has several codes for success here. Without PreserveSig, the code does not see which one it was.")]
+    // The runtime makes a number of a DateTime.
+    [InlineData("HRESULT M([Out] double* a)", "DateTime M()", "passed")]
     [InlineData("HRESULT M([Out] Guid* a)", "Guid M()", "failed", "parameter[0]", "Guid*", "Guid*", "Without PreserveSig, the runtime cannot return a struct. Without PreserveSig, .NET adds what the C# method returns as a last parameter.")]
     public void DllImport_can_check_an_HRESULT(string native, string managed, string result, string? property = null, string? expected = null, string? actual = null, string? reason = null) =>
         Compare(native, Import("DllImport(\"user32.dll\", PreserveSig = false)", managed), result, property, expected, actual, reason);
@@ -467,6 +498,11 @@ public sealed class Win32ImportTests
     [InlineData("TIGHT", Generated, "in Loose", "failed", "The struct has 8 bytes in the code, and 5 in Windows.")]
     [InlineData("POINT", Generated, "in Point", "passed")]
     [InlineData("POINT", Generated, "in Cut", "failed", "At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
+    // The code can name the parts of a number as well.
+    [InlineData("SECURITY", Generated, "in Viewed", "passed")]
+    [InlineData("SECURITY", Generated, "in PartlyViewed", "incomplete", "At byte 0, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
+    [InlineData("SECURITY", Generated, "in Misplaced", "incomplete", "At byte 4, Windows has no field, and the code has a number of 4 bytes.", "x64")]
+    [InlineData("TWO", Generated, "in Parts", "failed", "At byte 12, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("POINT", Generated, "in Halves", "incomplete", "At byte 0, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("POINT", Generated, "in Triple", "incomplete", "The struct begins like the one in Windows, but has 12 bytes instead of 8. Some methods take a longer struct as well.")]
     // A struct with a field for its size can be one of an earlier version.
@@ -486,6 +522,9 @@ public sealed class Win32ImportTests
     // In a union, one of the alternatives is enough.
     [InlineData("INPUT", Old, "in Input", "passed")]
     [InlineData("INPUT", Old, "in Input", "passed", null, "x64")]
+    [InlineData("INPUT", Old, "in AnyInput", "passed", null, "x64")]
+    [InlineData("INPUT", Old, "in ShiftedInput", "failed", "At byte 28, the code has a pointer, and Windows has one at byte 24.", "x64")]
+    [InlineData("INPUT", Old, "in ShiftedInput", "passed", null, "x86")]
     [InlineData("INPUT", Old, "in ShortInput", "failed", "The struct has 16 bytes in the code, and 40 in Windows.", "x64")]
     [InlineData("CELL", Old, "in WideCell", "passed")]
     // The framework has some structs of Windows as well.
@@ -519,6 +558,67 @@ public sealed class Win32ImportTests
     public void The_fields_of_a_struct_lead_to_something(string native, string import, string managed, string result, int? place = null, string? expected = null, string? actual = null, string? reason = null) =>
         AssertProperty(Check($"void M([In] {native}* a)", Import(import, $"void M({managed} a)"), platform: "x64"), place is null ? null : $"parameter[0].layout[{place}]", expected, actual, reason, result);
 
+    // The metadata often has only the struct for ANSI text, also for a function that takes the other one. A letter or another text says more.
+    [Theory(Timeout = 600000)]
+    [InlineData("void M([In] RECORDA* a)", "void M(in RecordA a)", "incomplete", "layout", "The metadata has RECORDA here, and the code fits only that one. " + OftenAnsi)]
+    [InlineData("void M([In] RECORDA* a)", "void M(in RecordW a)", "incomplete", "layout", "The metadata has RECORDA here, and the code fits RECORDW. " + OftenAnsi)]
+    [InlineData("void M([In] RECORDA* a)", "void M(in RawRecord a)", "passed")]
+    [InlineData("void M([In] RECORDA* a)", "void M(in Parts a)", "failed", "layout", "At byte 8, Windows has a pointer, and the code has a number of 2 bytes.")]
+    [InlineData("void M([In] RECORDA* a)", "void M(in Count a)", "failed", "layout", "The struct has 4 bytes in the code, and 16 in Windows.")]
+    [InlineData("void M([In] RECORDS* a)", "void M(in Records a)", "incomplete", "layout[0]", "The metadata has RECORDA here, and the code fits RECORDW. " + OftenAnsi)]
+    [InlineData("void M([In] RECORDW* a)", "void M(in RecordW a)", "passed")]
+    [InlineData("void M([In] RECORDW* a)", "void M(in RecordA a)", "failed", "layout[8]")]
+    [InlineData("void MA([In] RECORDA* a)", "void MA(in RecordA a)", "passed")]
+    [InlineData("void MA([In] RECORDA* a)", "void MA(in RecordW a)", "failed", "layout[8]")]
+    [InlineData("void M([In] RECORDA* a, [In] PSTR b)", "void M(in RecordA a, byte* b)", "passed")]
+    [InlineData("void M([In] RECORDA* a, [In] PSTR b)", "void M(in RecordW a, byte* b)", "failed", "layout[8]")]
+    [InlineData("void M([In] RECORDA* a, [In] PSTR b, [In] PWSTR c)", "void M(in RecordA a, byte* b, char* c)", "incomplete", "layout", "The metadata has RECORDA here, and the code fits only that one. " + OftenAnsi)]
+    public void The_metadata_can_name_the_wrong_one_of_two_structs(string native, string managed, string result, string? property = null, string? reason = null) =>
+        AssertProperty(Check(native, Import("DllImport(\"user32.dll\", ExactSpelling = true)", managed), platform: "x64", entryPoint: native.Contains("MA(", StringComparison.Ordinal) ? "MA" : "M"),
+            property is null ? null : "parameter[0]." + property, null, null, reason, result);
+
+    private const string OftenAnsi = "The metadata often names the struct for ANSI text, also where Windows takes RECORDW.";
+
+    // .NET loads a struct only if every object has a place of its own in its memory. In an inner struct, the objects come first there.
+    [Theory(Timeout = 600000)]
+    [InlineData("uint:0 string:8")]
+    [InlineData("uint:0 string:4", 1, "An object cannot be at byte 4, because that is no multiple of 8.")]
+    [InlineData("string:0 IntPtr:0", 0, "An object cannot share its place with a number, as it does with F1.")]
+    [InlineData("string:0 string:0")]
+    [InlineData("string:0 byte:7", 0, "An object cannot share its place with a number, as it does with F1.")]
+    [InlineData("string:0 byte:8")]
+    [InlineData("Guid:0 string:8", 1, "An object cannot share its place with a number, as it does with F0.")]
+    [InlineData("Guid:0 string:16")]
+    [InlineData("bool:7 string:8")]
+    [InlineData("Inner:0 int:0", 0, "An object cannot share its place with a number, as it does with F1.")]
+    [InlineData("Inner:0 int:8")]
+    [InlineData("Inner:4", 0, "An object cannot be at byte 4, because that is no multiple of 8.")]
+    [InlineData("Inner:0 string:0")]
+    [InlineData("Inner:0 string:0 string:8", 2, "An object cannot share its place with a number, as it does with F0.")]
+    [InlineData("Inner:0 Inner:0")]
+    public void The_runtime_refuses_a_struct_like_HAIRS(string fields, int? refused = null, string? reason = null)
+    {
+        var places = fields.Split(' ').Select(field => field.Split(':')).ToArray();
+        ModuleBuilder module = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Places"), AssemblyBuilderAccess.RunAndCollect).DefineDynamicModule("Places");
+        TypeBuilder inner = Define("Inner", TypeAttributes.SequentialLayout), outer = Define("Mine", TypeAttributes.ExplicitLayout);
+        inner.DefineField("Number", typeof(int), FieldAttributes.Public);
+        inner.DefineField("Text", typeof(string), FieldAttributes.Public);
+        var types = new Dictionary<string, Type>
+        {
+            ["uint"] = typeof(uint), ["int"] = typeof(int), ["byte"] = typeof(byte), ["bool"] = typeof(bool), ["Guid"] = typeof(Guid), ["IntPtr"] = typeof(IntPtr), ["string"] = typeof(string), ["Inner"] = inner.CreateType(),
+        };
+        foreach (string[] place in places)
+            outer.DefineField("F" + outer.Name + place[1] + place[0], types[place[0]], FieldAttributes.Public).SetOffset(int.Parse(place[1], CultureInfo.InvariantCulture));
+        Exception? exception = Record.Exception(() => Activator.CreateInstance(outer.CreateType()));
+        Assert.Equal(reason is null ? null : typeof(TypeLoadException), exception?.GetType());
+
+        string declared = string.Join(" ", places.Select((place, index) => $"[FieldOffset({place[1]})] public {place[0]} F{index};"));
+        AssertProperty(Check("void M([In] void* a)", $"{Import(Old, "void M(ref Mine a)")} [StructLayout(LayoutKind.Explicit)] public struct Mine {{ {declared} }} public struct Inner {{ public int Number; public string Text; }}", platform: "x64"),
+            reason is null ? null : "parameter[0]", null, null, $".NET cannot hand over Mine because of its field Mine.F{refused}. {reason}", reason is null ? "passed" : "failed");
+
+        TypeBuilder Define(string name, TypeAttributes layout) => module.DefineType(name, TypeAttributes.Public | TypeAttributes.Sealed | layout, typeof(ValueType));
+    }
+
     // Some fields leave the layout open, and with some of them, no call works.
     [Theory(Timeout = 600000)]
     [InlineData("WithBuilder", "failed", ".NET cannot hand over WithBuilder because of its field WithBuilder.Data. The runtime does not accept a StringBuilder in a struct.")]
@@ -528,6 +628,9 @@ public sealed class Win32ImportTests
     [InlineData("WithMarkedGuid", "failed", ".NET cannot hand over WithMarkedGuid because of its field WithMarkedGuid.Data. .NET does not accept UnmanagedType.LPStruct for Guid.")]
     [InlineData("WithWindows", "failed", ".NET cannot hand over WithWindows because of its field WithWindows.Data. The runtime cannot hand over an array of Window.")]
     [InlineData("WithPairs", "incomplete", "HAIRS cannot tell the layout of WithPairs because of its field WithPairs.Data. HAIRS cannot tell yet what Windows gets for a Pair in an array.")]
+    // A type that HAIRS does not find can be an object or a number.
+    [InlineData("WithForeign", "incomplete", "HAIRS cannot tell the layout of WithForeign because of its field WithForeign.Data. HAIRS does not find the type Foreign. It reads the source files of the project, but no packages and no generated code.")]
+    [InlineData("WithForeignOrNone", "incomplete", "HAIRS cannot tell the layout of WithForeignOrNone because of its field WithForeignOrNone.Data. HAIRS does not find the type Foreign. It reads the source files of the project, but no packages and no generated code.")]
     public void A_field_can_leave_the_layout_open(string type, string result, string reason) =>
         AssertProperty(Check("void M([In] BLOB* a)", Import(Old, $"void M(in {type} a)")), "parameter[0].layout", null, null, reason, result);
 
@@ -595,6 +698,16 @@ public sealed class Win32ImportTests
     [InlineData("OPENPROC", Old, "OpenedWindow", "failed", "In the function, its result is Window, and Windows has HANDLE. " + NoHandles)]
     [InlineData("HELDPROC", Old, "OfRawHeld", "passed")]
     [InlineData("HELDPROC", Old, "OfHeld", "failed", "In the function, its parameter[0] is Held*, and Windows has HELD*. " + NoHandles)]
+    // What Windows hands over has to arrive, and what it expects has to come back. Often, the metadata does not know the direction.
+    [InlineData("FILLPROC", Old, "Fill", "passed")]
+    [InlineData("FILLPROC", Old, "FillBoth", "passed")]
+    [InlineData("FILLPROC", Old, "FillRaw", "passed")]
+    [InlineData("FILLPROC", Generated, "delegate* unmanaged<Point*, uint*, uint*, void>", "passed")]
+    [InlineData("FILLPROC", Old, "FillAll", "incomplete", "In the function, Windows hands over a value in its parameter[0], but C# does not get it.")]
+    [InlineData("FILLPROC", Old, "FillNothing", "incomplete", "In the function, Windows expects a value in its parameter[1], but C# does not hand one back.")]
+    // Nobody reads a number that the function returns without need. A double would stay on the stack of an x86 processor.
+    [InlineData("FILLPROC", Old, "FillNumber", "incomplete", "In the function, the result is int, and Windows ignores it.")]
+    [InlineData("FILLPROC", Old, "FillDouble", "failed", "In the function, its result is double, and Windows has void.")]
     // An array from Windows needs its length.
     [InlineData("DATAPROC", Old, "SizedData", "passed")]
     [InlineData("DATAPROC", Old, "Data", "incomplete", "In the function, its parameter[0] is an array. MarshalAs does not say how many elements there are, so C# gets only the first one.")]

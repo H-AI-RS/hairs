@@ -79,6 +79,7 @@ public sealed class Win32ComInterfaceTests
             [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate int DATAPROC([NativeArrayInfo(CountParamIndex = 1)] byte* data, uint size, uint other);
             [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate HANDLE OPENPROC(HANDLE file, int access);
             [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate int HELDPROC(HELD* held);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate void FILLPROC([System.Runtime.InteropServices.In] POINT* place, [System.Runtime.InteropServices.Out] uint* value, [System.Runtime.InteropServices.In, System.Runtime.InteropServices.Out] uint* state);
             [NativeTypedef] public unsafe struct HANDLE { public void* Value; }
             [NativeTypedef] public struct CHAR { public byte Value; }
             public struct HELD { public HANDLE handle; }
@@ -87,6 +88,10 @@ public sealed class Win32ComInterfaceTests
             public unsafe struct NODE { public NODE* next; public POINT* place; public IDENTITY* id; }
             public struct IDENTITY { public Guid id; }
             public struct TEXTS { public PWSTR first; public PSTR second; }
+            public unsafe struct RECORDA { public RECORDA* next; public PSTR name; }
+            public unsafe struct RECORDW { public RECORDW* next; public PWSTR name; }
+            public unsafe struct RECORDS { public RECORDA* first; }
+            public unsafe struct DECIMAL { public ushort reserved; public byte scale; public byte sign; public uint high; public ulong low; }
             public struct OWNER { public Windows.Win32.Com.IOther other; }
             public struct CELL { public LETTER letter; public ushort attributes; }
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct LETTER { [System.Runtime.InteropServices.FieldOffset(0)] public char wide; [System.Runtime.InteropServices.FieldOffset(0)] public CHAR narrow; }
@@ -580,6 +585,8 @@ public sealed class Win32ComInterfaceTests
         ".NET cannot hand over WithBuilder because of its field WithBuilder.Data. The runtime does not accept a StringBuilder in a struct.")]
     // A COM object hands out text that the caller has to release, and .NET does so.
     [InlineData("HRESULT M([Out] CLASS* a)", "[PreserveSig] int M(out Class a)", "passed")]
+    [InlineData("HRESULT M([In] RECORDS* a)", "[PreserveSig] int M(in Records a)", "incomplete", "parameter[0].layout[0]", "RECORDA*", "Record*",
+        "The metadata has RECORDA here, and the code fits RECORDW. The metadata often names the struct for ANSI text, also where Windows takes RECORDW.")]
     [InlineData("HRESULT M([Out] HELD* a)", "[PreserveSig] int M(out Held a)", "failed", "parameter[0]", "HELD*", "Held*", "The runtime cannot make an object for the handle that Windows puts into Held.")]
     [InlineData("HRESULT M([Out] HANDLE* a)", "[PreserveSig] int M(out SafeHandle a)", "failed", "parameter[0]", "HANDLE*", "SafeHandle*", "SafeHandle is abstract, so the runtime cannot make one of a handle that it gets.")]
     public void The_fields_of_a_struct_count_as_well(string native, string managed, string result, string? property = null, string? expected = null, string? actual = null, string? reason = null) =>
@@ -588,6 +595,7 @@ public sealed class Win32ComInterfaceTests
             public struct Class { public uint Style; public Procedure Function; [MarshalAs(UnmanagedType.LPWStr)] public string Name; } public struct WrongClass { public uint Style; public WrongProcedure Function; public IntPtr Name; }
             public struct AnsiClass { public uint Style; public IntPtr Function; public string Name; } public struct Blob { public uint Size; public byte[] Data; } public struct WithBuilder { public uint Size; public System.Text.StringBuilder Data; }
             public class Window : SafeHandle { public Window() : base(default, true) { } public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; } public struct Held { public Window Handle; }
+            public unsafe struct Record { public Record* Next; public char* Name; } public unsafe struct Records { public Record* First; }
             """);
 
     // The compiler knows the fields of a struct, whatever else the project lacks.

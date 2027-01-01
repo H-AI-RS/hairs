@@ -75,8 +75,11 @@ internal sealed partial class Win32PInvoke
         /// <summary>Why the layout can be open, if there is more to say about it.</summary>
         internal string? Doubt { get; init; }
 
-        /// <summary>The first field in C# whose type is open, and why. Null if there is none.</summary>
-        internal Func<(string Field, AbiUnknown Type)?>? Problem { get; init; }
+        /// <summary>The first field in C# whose type is open, and why, for a size of pointers. Null if there is none.</summary>
+        internal Func<int, (string Field, AbiUnknown Type)?>? Problem { get; init; }
+
+        /// <summary>Finds the struct for UTF-16 if the metadata has the one for ANSI text, such as DEVMODEW for DEVMODEA.</summary>
+        internal Func<AbiStruct?>? Wide { get; init; }
 
         /// <summary>The type itself, because two of them can have the same name.</summary>
         internal object? Origin { get; init; }
@@ -184,7 +187,12 @@ internal sealed partial class Win32PInvoke
                 };
             }
 
-            return new AbiStruct(name, size => Layout(image, type, size, processors, depth)) { SizeField = SizeFieldOf(reader, type), Origin = type };
+            return new AbiStruct(name, size => Layout(image, type, size, processors, depth))
+            {
+                SizeField = SizeFieldOf(reader, type), Origin = type,
+                Wide = !name.EndsWith('A') ? null : () => image.TypesNamed(FullName(reader, type)[..^1] + "W").Where(wide => (ProcessorsOf(reader, wide.GetCustomAttributes()) & processors) != 0).ToArray() is [var only]
+                    ? Read(only) as AbiStruct : null,
+            };
         }
 
         private static AbiUnknown Unknown(string name) => new(name, $"HAIRS cannot read the type {name} of the metadata.");
@@ -329,6 +337,8 @@ internal sealed partial class Win32PInvoke
                         null when rules is Rules.Field => new AbiObject("object", null),
                         _ => Open(),
                     };
+                case { SpecialType: SpecialType.System_DateTime } when isBuiltIn && form is null:
+                    return new AbiNumber("DATE", "r8") { Hint = ".NET makes a DATE of a DateTime, which is a double." };
                 case { SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr }:
                     return form is null or Form.SysInt or Form.SysUInt ? new AbiNumber(name, "intptr") : Open();
                 case INamedTypeSymbol { EnumUnderlyingType.SpecialType: var underlying } when Storage(underlying) is { } code:
@@ -367,18 +377,20 @@ internal sealed partial class Win32PInvoke
                     return new AbiObject(name, IdOf(type));
                 case { TypeKind: TypeKind.Struct } when KnownFields(type) is not null:
                     var known = new AbiStruct(name, size => StorageOf(KnownFields(type)!, size));
-                    return form is null or Form.Struct ? known : form is Form.LPStruct && isBuiltIn && rules is not Rules.Field && type.ToDisplayString() == GuidName ? new AbiPointer(known) : Open();
+                    return form is null or Form.Struct ? known : form is Form.LPStruct && isBuiltIn && rules is not Rules.Field && type.ToDisplayString() is GuidName or "decimal" ? new AbiPointer(known) : Open();
                 case { TypeKind: TypeKind.Struct } when form is null or Form.Struct && (IsFromComTypes(type) || type.ToDisplayString() == InteropName + "Marshalling.ComVariant"):
                     return new AbiStruct(name, static _ => null) { IsBuiltIn = true };
                 case { TypeKind: TypeKind.Struct } when form is null && isBuiltIn && IsHandleRef(type):
                     return rules is Rules.Field ? Refused($"The runtime does not accept a {name} in a struct.") : new AbiNumber(name, "intptr") { IsHandle = true };
+                case { TypeKind: TypeKind.Struct } when rules is Rules.None && IsHandleRef(type):
+                    return Open();
                 // This is how generated code gets an HRESULT that is a struct in C#.
                 case { TypeKind: TypeKind.Struct } when form is Form.Error && isGenerated && Layout(type, 8, Untouched) is { Size: 4 }:
                     return new AbiNumber(name, "i4");
                 case { TypeKind: TypeKind.Struct } when form is null or Form.Struct:
                     return new AbiStruct(name, size => Layout(type, size, marshalling))
                     {
-                        Problem = () => ProblemOf(type, marshalling), Origin = (type, rules),
+                        Problem = size => ProblemOf(type, size, marshalling), Origin = (type, rules),
                         Doubt = IsPartial(type) && !type.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic)
                             ? $"HAIRS finds no fields in {name}. They may be in generated code, which HAIRS does not read." : null,
                     };
@@ -395,7 +407,7 @@ internal sealed partial class Win32PInvoke
                     };
                 // The runtime hands over a class with a layout as a pointer to its fields, and puts it into another struct as it is.
                 case { TypeKind: TypeKind.Class } when isBuiltIn && (form ?? Form.LPStruct) is Form.LPStruct or Form.Struct && InteropAttribute(type.GetAttributes(), "StructLayoutAttribute") is not null:
-                    var fields = new AbiStruct(name, size => Layout(type, size, marshalling)) { Problem = () => ProblemOf(type, marshalling), Origin = (type, rules) };
+                    var fields = new AbiStruct(name, size => Layout(type, size, marshalling)) { Problem = size => ProblemOf(type, size, marshalling), Origin = (type, rules) };
                     return rules is Rules.Field ? fields : form is Form.Struct ? Refused($".NET does not accept UnmanagedType.{form} for {name}.") : new AbiPointer(fields) { IsVariable = true };
                 default:
                     return Open();
@@ -444,6 +456,7 @@ internal sealed partial class Win32PInvoke
     {
         GuidName => ["u4", "u2", "u2", .. Enumerable.Repeat("u1", 8)],
         "System.Threading.NativeOverlapped" => ["intptr", "intptr", "u4", "u4", "intptr"],
+        "decimal" => ["u2", "u1", "u1", "u4", "u8"],
         "System.Drawing.Point" or "System.Drawing.Size" => ["i4", "i4"],
         "System.Drawing.PointF" or "System.Drawing.SizeF" => ["r4", "r4"],
         InteropName + "ComTypes.FILETIME" => ["i4", "i4"],
@@ -553,6 +566,11 @@ internal sealed partial class Win32PInvoke
         if (managed is AbiNumber { Code: "void" } && native is not AbiNumber { Code: "void" })
             return isInput ? new("failed", "Windows reads what the function returns, and the code returns nothing.") : Undecided("The C# method leaves out what Windows returns.");
 
+        // The same is true for a struct that .NET does not take, whatever Windows expects behind the pointer.
+        if (native is not AbiPointer { Target: AbiStruct } && managed is AbiPointer { Target: AbiStruct structure } &&
+            PointerSizes(pointerSize).Where(size => structure.Layout(size) is null).Select(size => OpenLayout(structure, size, "layout")).FirstOrDefault(open => open.Result == "failed") is { } refused)
+            return refused;
+
         string bytes = CompareStorage(CodeOf(native), CodeOf(managed), pointerSize);
         if (bytes != "passed")
         {
@@ -659,7 +677,7 @@ internal sealed partial class Win32PInvoke
         if (sizes.Any(size => size.Native is null || size.Managed is null))
         {
             Abi unknown = sizes.Any(size => size.Managed is null) ? managed : native;
-            return unknown is AbiStruct structure ? OpenLayout(structure, "size") : Undecided($"HAIRS cannot tell the size of {unknown.Name}.");
+            return unknown is AbiStruct structure ? OpenLayout(structure, PointerSizes(pointerSize)[^1], "size") : Undecided($"HAIRS cannot tell the size of {unknown.Name}.");
         }
 
         // A pointer cannot stand for several fields, even if they have the same size.

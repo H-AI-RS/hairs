@@ -48,6 +48,9 @@ internal sealed partial class Win32PInvoke
         int pointerSize = platform.PointerSize;
         MetadataReader reader = image.Reader;
         MethodSignature<Abi> signature = native.DecodeSignature(new NativeTypes(image, platform.Processors), null);
+        // An interface has the letter in its own name, such as IShellLinkA. Without a letter, the other parameters can say it.
+        isAnsi = reader.GetString(native.Name).EndsWith('A') || reader.GetString(reader.GetTypeDefinition(native.GetDeclaringType()).Name).EndsWith('A') ||
+            signature.ParameterTypes.Any(type => type.Name == "PSTR") && signature.ParameterTypes.All(type => type.Name != "PWSTR");
         List<NativeParameter> wanted = ParametersOf(reader, native, signature);
         Abi result = signature.ReturnType;
 
