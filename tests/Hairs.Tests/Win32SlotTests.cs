@@ -254,6 +254,7 @@ public sealed class Win32SlotTests
     [InlineData("static class FolderVtbl { const int GetCount = 4; }", "?IDXGIFolder.GetCount, IDirect3DFolder9.GetCount")]
     [InlineData("static class FolderVtbl { const int Close = 4; }", "IDXGIFolder.Close")]
     [InlineData("static class FolderVtbl { const int Close = 5; }", "!IDXGIFolder.Close has the name, but slot 4. Add an entry if it is meant.")]
+    [InlineData("static class PanelVtbl { const int SetOwner = 99; }", "!IPanel.putref_Owner has the name, but slot 5. Add an entry if it is meant.")]
     // Windows has a constant called CLEAR, but it is not in such a table.
     [InlineData("static class WidgetVtbl { const int Clear = 4; }", "IWidget.Clear")]
     [InlineData("static class WidgetVtbl { const int Clear = 10; }", "?IWidget.Clear, IWidget2.Clear")]
@@ -331,6 +332,7 @@ public sealed class Win32SlotTests
     [InlineData("enum FolderVtbl { Open = 3, Close = 4, Close = 4 }", "IDXGIFolder")]
     [InlineData("enum IDXGIFolderVtbl { Open, Close }", "IDXGIFolder")]
     [InlineData("enum IUnknownVtbl { QueryInterface, AddRef, Release }", "IUnknown")]
+    [InlineData("enum WidgetVtbl { QueryInterface, AddRef, Release, Paint }", null)]
     [InlineData("enum ShapeFunctionOrdinals { QueryInterface = 0, AddRef = 1, Release = 2, Fill = 3 }", "IShapeFunction")]
     [InlineData("enum ShapeMenuVtbl { Track = 3 }", "ShapeMenu")]
     [InlineData("enum ShapeMenuVtbl { Query = 3, Track = 4 }", "IShapeMenu")]
@@ -389,16 +391,18 @@ public sealed class Win32SlotTests
     {
         using var project = new TemporaryComponent();
         project.WriteBytes("Windows.Win32.winmd", Win32ComInterfaceTests.MetadataWith(Native));
-        Verify(project, "namespace Probe;\n\npublic static class Constants\n{\n    /// <summary>IWidget::Draw.</summary>\n    public const int VtblDraw = 3;\n    public const int VtblGetCount = 4; // IWidget::GetCount\n}\n\n" +
+        Verify(project, "namespace Probe;\n\npublic static class Constants\n{\n    /// <summary>IWidget::Draw.</summary>\n    public const int VtblDraw = 3;\n    public const int VtblGetCount = 4; // IWidget::GetCount\n\n    // IThingNotify\n    public const int VtblHidden = 3;\n    public const int VtblOpenDocument = 4;\n}\n\n" +
             "public enum WidgetVtbl { Draw = 3, Clear = 4 }\n", new JsonObject { ["file"] = "Constants.cs", ["assembly"] = "Probe", ["subject"] = "Probe.Constants.Missing", ["scope"] = "literal-constant-declaration", ["locator"] = "x", ["declaration"] = "public const int Missing = 1;" });
         var draft = project.Run("draft-catalog", "--root", project.Root, "--catalog", "windows.json", "--metadata", "Windows.Win32.winmd", "--metadata-version", "1");
         Assert.Equal(0, draft.Exit);
         Assert.Equal(["Probe.Constants.VtblDraw win32-constant Windows.Win32.Com.IWidget.Draw {\"metadataType\":\"Windows.Win32.Com.IWidget\",\"member\":\"Draw\"}",
             "Probe.Constants.VtblGetCount win32-constant Windows.Win32.Com.IWidget.GetCount {\"metadataType\":\"Windows.Win32.Com.IWidget\",\"member\":\"GetCount\"}",
+            "Probe.Constants.VtblHidden win32-constant Windows.Win32.Com.IThingNotify.Hidden {\"metadataType\":\"Windows.Win32.Com.IThingNotify\",\"member\":\"Hidden\"}",
+            "Probe.Constants.VtblOpenDocument win32-constant Windows.Win32.Com.IThingNotify.OpenDocument {\"metadataType\":\"Windows.Win32.Com.IThingNotify\",\"member\":\"OpenDocument\"}",
             "Probe.WidgetVtbl win32-constant Windows.Win32.Com.IWidget {\"metadataType\":\"Windows.Win32.Com.IWidget\"}"],
             JsonNode.Parse(project.Read("windows.json"))!["entries"]!.AsArray().Select(entry => $"{entry!["subject"]} {entry["scope"]} {entry["locator"]} {entry["win32"]!.ToJsonString()}").Order(StringComparer.Ordinal));
         Assert.Contains("    value: failed (expected 5, found 4). Slot 4 of IWidget is Clear.", draft.Output);
-        Assert.Contains("Results of the new entries: 2 passed, 1 failed, 0 incomplete, 0 ambiguous", draft.Output);
+        Assert.Contains("Results of the new entries: 4 passed, 1 failed, 0 incomplete, 0 ambiguous", draft.Output);
     }
 
     // The same check on the real metadata, with constants from Broiler.Native and an enum from Direct3DHook.

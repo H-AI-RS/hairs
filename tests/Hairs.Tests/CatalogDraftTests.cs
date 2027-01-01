@@ -143,6 +143,8 @@ public sealed class CatalogDraftTests
     [InlineData("public static readonly Guid IidMMDeviceEnumerator = Guid.Empty;", "!Windows.Win32.UI.MMDeviceEnumerator is of another kind.")]
     // Enums. The members that the check does not find by itself are named, if only one constant can be meant.
     [InlineData("public enum ToggleState { Off, On }", "ToggleState")]
+    // This does not compile. But it must not stop the draft either.
+    [InlineData("public enum ToggleState { Off, On, On }", "ToggleState")]
     [InlineData("public enum DeviceState { Active = 1, All = 15 }", "DEVICE_STATE")]
     [InlineData("public enum EDataFlow { Render = 7, Capture = 7 }", "EDataFlow {Capture=eCapture, Render=eRender}")]
     [InlineData("public enum RegisterSet { Rax, Rbx, Cs, Tsc }", "REGISTER_SET {Cs=X64RegisterCs, Rax=X64RegisterRax, Rbx=X64RegisterRbx, Tsc=X64RegisterTsc}")]
