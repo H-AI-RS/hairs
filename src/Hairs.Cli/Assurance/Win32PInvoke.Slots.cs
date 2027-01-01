@@ -177,15 +177,16 @@ internal sealed partial class Win32PInvoke
     /// they are slots. Null if nothing is found.
     /// </summary>
     /// <param name="comment">What is written above the declaration, and behind it.</param>
-    /// <param name="isSure">Whether only what can mean nothing else counts: a word such as Vtbl in the names, or the method in the
-    /// comment.</param>
+    /// <param name="isSure">Whether only what can mean nothing else counts: a word such as Vtbl, the name of an interface, or the
+    /// method in the comment.</param>
     private NamedPlace? FindSlot(MetadataImage image, Snapshot metadata, NamedValue value, string comment, bool isSure)
     {
-        bool isForTable = IsForTable(value);
+        // An enum called IDXGISwapChain can only be for its methods.
+        bool isForTable = IsForTable(value) || TypesCalled(image, value.Holds == "enum" ? value.Name : value.Enclosing ?? "", null).Any();
         if (!isForTable && !value.Names.Append(value.Enclosing ?? "").Any(name => HasSlot.IsMatch(name)) && !SlotInText.IsMatch(comment))
             return null;
         if (value.Holds == "enum")
-            return isSure && !isForTable || value.Members is not { } members ? null : FindTable(image, metadata, value, [.. members.Select(member => member.Name)], comment);
+            return isSure && !isForTable || value.Members is not { } members ? null : FindTable(image, metadata, value, [.. members.Select(member => member.Name)], comment, isForTable);
         return value.Holds is not ("int" or "uint" or "short" or "ushort" or "byte" or "sbyte" or "long" or "ulong" or "nint" or "nuint" or "IntPtr" or "UIntPtr") ? null
             : value.Names.Select(name => FindMethod(image, metadata, value, name, comment, isSure && !isForTable)).FirstOrDefault(place => place is not null);
     }
@@ -234,7 +235,7 @@ internal sealed partial class Win32PInvoke
     }
 
     // The interface that has most members of an enum as methods.
-    private NamedPlace? FindTable(MetadataImage image, Snapshot metadata, NamedValue value, string[] members, string comment)
+    private NamedPlace? FindTable(MetadataImage image, Snapshot metadata, NamedValue value, string[] members, string comment, bool isForTable)
     {
         string shared = SharedWords(members);
         string[] named = [.. WordsOf(comment).SelectMany(word => TypesCalled(image, word, null)), .. InterfacesLike(image, value.Name)];
@@ -243,7 +244,7 @@ internal sealed partial class Win32PInvoke
             .Select(type => (type.Type, Found: members.Count(member => MethodOf(member, shared, type.Methods) is not null))).ToArray();
         int most = types.Length == 0 ? 0 : types.Max(type => type.Found);
         // A few names can be the same by accident, above all single words such as Open and Close.
-        if (most < 2 || most * 2 <= members.Length || !IsForTable(value) && members.Count(member => !IsWord(member)) < 2)
+        if (most < 2 || most * 2 <= members.Length || !isForTable && members.Count(member => !IsWord(member)) < 2)
             return null;
         string[] best = [.. types.Where(type => type.Found == most).Select(type => type.Type)];
         if (best.Intersect(named).Any())

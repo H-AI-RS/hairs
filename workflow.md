@@ -991,7 +991,8 @@ For a [slot number](#slot-numbers), HAIRS also needs the interface. It reads the
 the constant or behind it, such as `ID2D1RenderTarget::SetTransform`, then the name itself and
 that of the class around it. For an enum, it takes the interface that has most of the members. If
 only the method is clear and several interfaces have it, you choose. A number counts as a slot
-only if its name, the class or the comment has a word such as `Vtbl`, `VTable`, `Slot` or `Index`.
+only if its name, the class or the comment has a word such as `Vtbl`, `VTable`, `Slot` or `Index`,
+or if the class or the enum is called like an interface.
 
 The output starts with what needs a decision:
 
