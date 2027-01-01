@@ -971,6 +971,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("interface IWidget { } class Listener : IWidget " + Listens, null, null)]
     [InlineData("class Listener : Probe.IWidget " + Listens, null, "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. It does not find the type IWidget there.", "<ProjectReference Include=\"../Probe.csproj\" />", "")]
     [InlineData("interface IWidget { }\n#if DEBUG\nclass Listener : Missing.IWidget " + Listens + "\n#endif\n", null, null, "<ProjectReference Include=\"../Probe.csproj\" />", "")]
+    [InlineData("interface IWidget { } class Listener : Missing.IWidget " + Listens, null, null, "<ProjectReference Include=\"../Probe.csproj\" />", "")]
     [InlineData("interface IWidget { }\n#if DEBUG\nclass Listener : Probe.IWidget " + Listens + "\n#endif\n", null, "The code depends on the configuration. Select one with --configuration.")]
     // HAIRS has to understand the project file, but not what an item says about a file.
     [InlineData("class Listener : Probe.IWidget " + Listens, null, "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. In project 'App/App.csproj', 'App/App.csproj' could not be evaluated: Compile Include (uncaptured source) = Missing.cs.",
@@ -1000,6 +1001,17 @@ public sealed class Win32ComInterfaceTests
         project.Write("Friends.cs", "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App\")]");
         Verify(project, Interface("void Notify([MarshalAs(UnmanagedType.BStr)] string name, uint count);").Replace("public partial", access + " partial"), Entry(project), tier: 2);
         AssertEnd(project, source, null, result, reason, AppProject);
+    }
+
+    // What HAIRS cannot tell about a class of the same project comes before what it cannot tell about any other one.
+    [Fact(Timeout = 600000)]
+    public void The_nearest_class_is_the_one_that_counts()
+    {
+        using var project = new TemporaryComponent();
+        project.Write("Inner.cs", "namespace Probe;\n#if DEBUG\nclass Inner : IWidget " + Listens + "\n#endif\n");
+        Verify(project, Interface("void Notify([MarshalAs(UnmanagedType.BStr)] string name, uint count);").Replace("GeneratedComInterface", Old), Entry(project), tier: 2);
+        AssertEnd(project, "class Listener : Probe.IWidget " + Listens, null, "incomplete", "The code depends on the configuration. Select one with --configuration.",
+            AppProject.Replace("<ProjectReference Include=\"../Probe.csproj\" />", ""));
     }
 
     private static void AssertEnd(TemporaryComponent project, string source, string? configuration, string result, string? reason, string app)
