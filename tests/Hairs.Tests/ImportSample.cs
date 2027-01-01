@@ -69,6 +69,11 @@ public static class ImportLayouts
     [StructLayout(LayoutKind.Explicit)]
     public struct Union { [FieldOffset(0)] public int A; [FieldOffset(0)] public long B; [FieldOffset(12)] public short C; [FieldOffset(16)] public ImportPoint D; }
 
+    [InlineArray(3)]
+    public struct Row { private ImportPoint first; }
+
+    public struct Inline { public byte A; public Row B; public short C; public string D; }
+
     public struct Nested { public byte A; public Truth B; public short C; public Wide D; public Union E; public byte F; }
 
     [StructLayout(LayoutKind.Sequential)]

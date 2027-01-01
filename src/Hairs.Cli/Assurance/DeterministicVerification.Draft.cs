@@ -59,6 +59,7 @@ internal sealed partial class DeterministicVerification
             var unfit = new List<(Unreferenced, string)>();
             var unknown = new List<Unreferenced>();
             using var win32 = new Win32PInvoke(root);
+            ProjectSet projects = ProjectsOf(root, plan, sources, build);
             foreach (var (file, declaration, unit, kind) in NamedDeclarations(plan, symbols))
             {
                 var found = new Unreferenced(file.Source.RelativePath, file.Source.Assembly, unit.Name, kind, unit.DeclarationLine + 1);
@@ -70,7 +71,7 @@ internal sealed partial class DeterministicVerification
                     continue;
                 }
 
-                var (scope, place, problem) = Find(declaration);
+                var (scope, place, problem) = Find(declaration, found.File);
                 if (place.Reference is { } reference)
                 {
                     added.Add(new(found.File, found.Assembly, found.Subject, scope,
@@ -98,13 +99,13 @@ internal sealed partial class DeterministicVerification
                 throw new AssuranceInputException(unusable);
 
             var comparison = new DeterministicVerification(path);
-            comparison.Compare(root, plan, sources, [(path, result with { Entries = [.. added] })], build, win32);
+            comparison.Compare(plan, [(path, result with { Entries = [.. added] })], projects, win32);
             return new(content, kept, added.Count, comparison, choices, unfit, unknown, leftOut, before);
 
-            (string Scope, Win32PInvoke.NamedPlace Place, string? Problem) Find(MemberDeclarationSyntax declaration)
+            (string Scope, Win32PInvoke.NamedPlace Place, string? Problem) Find(MemberDeclarationSyntax declaration, string file)
             {
                 if (declaration is MethodDeclarationSyntax method)
-                    return (Win32, win32.FindFunction(source, method), null);
+                    return (Win32, win32.FindFunction(source, method, projects.ByFile.GetValueOrDefault(file), file), null);
                 if (declaration is InterfaceDeclarationSyntax type)
                     return (Win32Interface, win32.FindInterface(source, type), null);
                 NamedValue value = NamedValue.Read(declaration);

@@ -44,23 +44,26 @@ internal sealed partial class Win32PInvoke
     private void CompareTypes(MetadataImage image, string name, MethodDefinition native, IMethodSymbol method, Marshalling marshalling, Called? called,
         Platform platform, List<Property> properties)
     {
+        compared.Clear();
         int pointerSize = platform.PointerSize;
         MetadataReader reader = image.Reader;
         MethodSignature<Abi> signature = native.DecodeSignature(new NativeTypes(image, platform.Processors), null);
-        var declared = native.GetParameters().Select(reader.GetParameter).ToDictionary(parameter => parameter.SequenceNumber);
-        List<NativeParameter> wanted = [.. signature.ParameterTypes.Select((type, index) => !declared.TryGetValue(index + 1, out Parameter parameter)
-            ? new NativeParameter(type, default, null, false, null)
-            : new(type, parameter.Attributes, reader.GetString(parameter.Name) is var text && Numbered.IsMatch(text) ? null : text, IsKept(reader, parameter), CountOf(reader, parameter)))];
+        List<NativeParameter> wanted = ParametersOf(reader, native, signature);
         Abi result = signature.ReturnType;
 
         bool isFunction = method.IsStatic;
-        Abi returned = method.ReturnsByRef || method.ReturnsByRefReadonly ? new AbiUnknown("ref", "HAIRS does not know how .NET gets a reference from Windows.")
-            : ManagedType(method.ReturnType, method.GetReturnTypeAttributes(), marshalling);
         var parameters = method.Parameters.Select(parameter => ParameterOf(parameter, marshalling, called is not null)).ToList();
-        if (isFunction && marshalling == Untouched && method.Parameters.FirstOrDefault(parameter => parameter.RefKind is not RefKind.None) is { } reference)
+        if (isFunction && marshalling == Disabled && method.Parameters.FirstOrDefault(parameter => parameter.RefKind is not RefKind.None) is { } reference)
             parameters[reference.Ordinal] = new(new AbiUnknown("ref", $"{WithoutMarshalling} cannot hand over a reference.") { IsRefused = true }, null, null);
         // Only DllImport has an option for it. LibraryImport always returns what Windows does.
         bool isPreserved = isFunction && method.GetDllImportData() is null || method.MethodImplementationFlags.HasFlag(MethodImplAttributes.PreserveSig);
+        Abi returned = ResultOf(method, marshalling, isPreserved);
+        if (isFunction && !isPreserved && marshalling == Disabled)
+        {
+            properties.Add(new(name + ".return", "failed", result.Name, returned.Name, $"{WithoutMarshalling} refuses PreserveSig = false."));
+            return;
+        }
+
         bool returnsValue = returned is not AbiNumber { Code: "void" };
         if (!isPreserved)
         {
@@ -87,7 +90,8 @@ internal sealed partial class Win32PInvoke
             isInput => isFunction ? Compare(image, result, returned, pointerSize, isInput) : CompareResult(image, result, returned, pointerSize, marshalling.IsBuiltIn, isInput),
             !isPreserved && AttributeValue(reader, native.GetCustomAttributes(), Annotations, "CanReturnMultipleSuccessValuesAttribute") is not null
                 ? "Windows has several codes for success here. Without PreserveSig, the code does not see which one it was."
-            : returned is not AbiText ? null : isFunction ? ReleasesText : declared.TryGetValue(0, out Parameter value) && IsKept(reader, value) ? StaysInWindows : null);
+            : returned is not AbiText ? null : isFunction ? ReleasesText
+                : native.GetParameters().Select(reader.GetParameter).Any(parameter => parameter.SequenceNumber == 0 && IsKept(reader, parameter)) ? StaysInWindows : null);
         bool isOpen = signature.Header.CallingConvention is SignatureCallingConvention.VarArgs && parameters.Count > wanted.Count;
         if (wanted.Count != parameters.Count)
         {
@@ -106,14 +110,9 @@ internal sealed partial class Win32PInvoke
             ManagedParameter actual = parameters[index];
             bool reads = expected.Direction.HasFlag(ParameterAttributes.In), writes = expected.Direction.HasFlag(ParameterAttributes.Out);
             Add(part, expected.Type, actual.Type, !writes && actual.IsWritten != true, isInput => Compare(image, expected.Type, actual.Type, pointerSize, isInput),
-                expected.IsKept && writes && actual.Type is AbiPointer { Target: AbiText } ? StaysInWindows : null);
-
-            // Only the names can tell two parameters of the same type apart. Two that are exchanged are no coincidence.
-            if (actual.Name is { } own && !IsNamed(expected, own) && wanted.FindIndex(other => IsNamed(other, own)) is >= 0 and var place)
-            {
-                bool isExchanged = parameters[place].Name is { } there && IsNamed(expected, there);
-                properties.Add(new(part + ".name", isExchanged ? "failed" : "incomplete", expected.Name, own, FormattableString.Invariant($"Windows has {own} as parameter[{place}].")));
-            }
+                expected.IsKept && writes && actual.Type is AbiPointer { Target: AbiText } ? StaysInWindows : isFunction && writes && actual.IsWritten != false ? DoubtAboutWritten(actual.Type) : null);
+            if (CompareName(wanted, parameters, index) is { } exchanged)
+                properties.Add(new(part + ".name", exchanged.Result, expected.Name, actual.Name, exchanged.Reason));
 
             string? direction = writes && actual.IsWritten == false ? actual.IsCopied ? "Windows writes here. Without [Out], .NET may not copy that back." : "Windows writes here, but C# does not take over what it writes."
                 : reads && actual.IsRead == false ? actual.IsCopied ? "Windows reads here. With [Out] alone, .NET may not hand over what is there." : "Windows reads here, but C# does not hand over a value."
@@ -129,18 +128,68 @@ internal sealed partial class Win32PInvoke
         void Add(string part, Abi expected, Abi actual, bool isInput, Func<bool, Comparison> compare, string? doubt)
         {
             Comparison comparison = compare(isInput);
-            if (called is not null && compare(!isInput) is var other && Severity(other) > Severity(comparison))
+            if (called is not null && (marshalling.IsBuiltIn && HasHandle(actual) ? new("failed", "Windows calls the method, and there .NET cannot make or return an object for a handle.") : compare(!isInput)) is var other &&
+                Severity(other) > Severity(comparison))
                 comparison = other with { Result = called.IsCertain ? other.Result : "incomplete", Reason = Sentences(other.Reason, called.Reason) };
             properties.Add(comparison.Result != "passed" ? new(part, comparison.Result, expected.Name, actual.Name, Sentences(comparison.Reason, HintOf(actual)))
                 : new(part, doubt is null ? "passed" : "incomplete", expected.Name, actual.Name, doubt));
             if (comparison.Structs is var (one, another))
-                properties.Add(CompareLayouts(part + ".layout", one, another, pointerSize, comparison.Pointer, HintOf(actual)));
+                properties.AddRange(CompareStructs(image, part + ".layout", one, another, pointerSize, comparison.Pointer, isInput, HintOf(actual)));
         }
 
         static string Direction(bool reads, bool writes) => reads && writes ? "in and out" : writes ? "out" : "in";
         static string? ParameterAt(int? index) => index is null ? null : FormattableString.Invariant($"parameter[{index}]");
+    }
+
+    private static List<NativeParameter> ParametersOf(MetadataReader reader, MethodDefinition method, MethodSignature<Abi> signature)
+    {
+        var declared = method.GetParameters().Select(reader.GetParameter).ToDictionary(parameter => parameter.SequenceNumber);
+        return [.. signature.ParameterTypes.Select((type, index) => !declared.TryGetValue(index + 1, out Parameter parameter)
+            ? new NativeParameter(type, default, null, false, null)
+            : new(type, parameter.Attributes, reader.GetString(parameter.Name) is var text && Numbered.IsMatch(text) ? null : text, IsKept(reader, parameter), CountOf(reader, parameter)))];
+    }
+
+    // Only the names can tell two parameters of the same type apart. Two that are exchanged are no coincidence.
+    private static Comparison? CompareName(IReadOnlyList<NativeParameter> native, IReadOnlyList<ManagedParameter> managed, int index)
+    {
+        if (managed[index].Name is not { } own || IsNamed(native[index], own) ||
+            Enumerable.Range(0, native.Count).Where(other => IsNamed(native[other], own)).Cast<int?>().FirstOrDefault() is not { } place)
+            return null;
+        bool isExchanged = managed[place].Name is { } there && IsNamed(native[index], there);
+        return new(isExchanged ? "failed" : "incomplete", FormattableString.Invariant($"Windows has {own} as parameter[{place}]."));
+
         static bool IsNamed(NativeParameter parameter, string name) => parameter.Name is { } other && Plain(other) == Plain(name);
     }
+
+    // .NET reads a struct again that Windows has changed, and not everything in it can come back.
+    private static string? DoubtAboutWritten(Abi type)
+    {
+        if (type is not AbiPointer { Target: AbiStruct { IsBuiltIn: false, Layout: var layout } } || layout(8) is not { Types: var types })
+            return null;
+        return types.Any(field => field.Type is AbiText)
+            ? "Windows writes here. After the call, .NET releases the text in the struct, as if it came from CoTaskMemAlloc. That is fine only if Windows leaves these pointers alone. An IntPtr avoids it."
+            : types.Any(field => field.Type is AbiNumber { IsHandle: true }) ? "Windows writes here. If it changes the handle in the struct, .NET throws an exception, because it cannot make an object for it there." : null;
+    }
+
+    /// <param name="method">An import, a method of an interface, or the one of a delegate.</param>
+    private static Abi ResultOf(IMethodSymbol method, Marshalling marshalling, bool isPreserved)
+    {
+        if (method.ReturnsByRef || method.ReturnsByRefReadonly)
+            return new AbiUnknown("ref", "HAIRS does not know how .NET gets a reference from Windows.");
+        Abi result = ManagedType(method.ReturnType, method.GetReturnTypeAttributes(), marshalling);
+        string? refused = marshalling.Rules is not Rules.Function ? null
+            : method.ReturnType is IArrayTypeSymbol ? "The runtime cannot return an array."
+            : result is AbiNumber { IsHandle: true } && !marshalling.IsDelegate ? CannotMake(method.ReturnType)
+            : result is AbiStruct && !isPreserved ? "Without PreserveSig, the runtime cannot return a struct." : null;
+        return refused is null ? result : new AbiUnknown(result.Name, refused) { IsRefused = true };
+    }
+
+    // Why the runtime cannot make an object of this class for a handle that it gets, or null.
+    private static string? CannotMake(ITypeSymbol type) => IsHandleRef(type) ? $"The runtime cannot make a {type.Name} of a handle that it gets."
+        : type.IsAbstract ? $"{type.Name} is abstract, so the runtime cannot make one of a handle that it gets."
+        // The reference assemblies of .NET leave out some constructors.
+        : type is INamedTypeSymbol { DeclaringSyntaxReferences.Length: not 0, InstanceConstructors: var constructors } && constructors.All(constructor => constructor.Parameters.Length != 0)
+            ? $"{type.Name} has no constructor without parameters, so the runtime cannot make one of a handle that it gets." : null;
 
     // The array of a caller is as long as it is. Only for one from Windows, .NET needs the length. But whoever needs it, two
     // parameters cannot both have it.
@@ -206,6 +255,14 @@ internal sealed partial class Win32PInvoke
     {
         var attributes = parameter.GetAttributes();
         Abi type = ManagedType(parameter.Type, attributes, marshalling);
+        if (parameter.RefKind is not RefKind.None && marshalling.Rules is Rules.Function or Rules.Com)
+        {
+            string? refused = type is AbiNumber { IsHandle: true } ? CannotMake(parameter.Type)
+                : parameter.RefKind is RefKind.Out && type is AbiStruct { IsBuiltIn: false } && HasHandle(type) ? $"The runtime cannot make an object for the handle that Windows puts into {type.Name}." : null;
+            if (refused is not null)
+                type = new AbiUnknown(type.Name, refused) { IsRefused = true };
+        }
+
         bool isIn = InteropAttribute(attributes, "InAttribute") is not null, isOut = InteropAttribute(attributes, "OutAttribute") is not null;
         (bool? IsRead, bool? IsWritten) direction = parameter.RefKind switch
         {
@@ -223,7 +280,7 @@ internal sealed partial class Win32PInvoke
                 _ => (null, null),
             },
         };
-        return new(parameter.RefKind is RefKind.None ? type : new AbiPointer(type) { IsVariable = true, IsOut = parameter.RefKind is RefKind.Out }, direction.IsRead, direction.IsWritten, parameter.Name)
+        return new(parameter.RefKind is RefKind.None ? type : new AbiPointer(type) { IsVariable = true, IsOut = parameter.RefKind is RefKind.Out }, direction.IsRead, direction.IsWritten, parameter.Name is { Length: > 0 } name ? name : null)
         {
             HasUselessOut = isOut && parameter.RefKind is RefKind.None && type is AbiNumber,
             IsReturned = parameter.RefKind is RefKind.Ref or RefKind.Out,
@@ -238,7 +295,7 @@ internal sealed partial class Win32PInvoke
             AbiNumber number => !number.IsConverted && number.Name != SingleByte,
             AbiStruct => !marshalling.IsBuiltIn,
             AbiPointer { Target: AbiStruct } when item.TypeKind is TypeKind.Class =>
-                Layout(item, 8, marshalling) is { Texts.Count: 0 } converted && converted.Description == Layout(item, 8, Untouched)?.Description,
+                Layout(item, 8, marshalling)?.Description is { } converted && converted == Layout(item, 8, Untouched)?.Description,
             AbiPointer => true,
             _ => false,
         };
@@ -264,14 +321,16 @@ internal sealed partial class Win32PInvoke
     }
 
     // Why another build can see other types in the signatures than the selected one, or null.
-    private static string? DoubtAbout(LayoutProject project, IEnumerable<IMethodSymbol> methods, IEnumerable<INamedTypeSymbol> others)
+    private static string? DoubtAbout(LayoutProject project, IReadOnlyCollection<IMethodSymbol> methods, IEnumerable<INamedTypeSymbol> others)
     {
         var types = new HashSet<INamedTypeSymbol>(others, SymbolEqualityComparer.Default);
         foreach (IMethodSymbol method in methods)
             VisitMethod(method);
         return types.Where(type => type.TypeKind is not TypeKind.Struct).Select(project.DoubtAbout).FirstOrDefault(doubt => doubt is not null) ??
             // The framework is the same for every build.
-            (types.Any(type => type.TypeKind is TypeKind.Struct && type.DeclaringSyntaxReferences.Length != 0) ? project.LayoutDoubt : null);
+            (types.Any(type => type.TypeKind is TypeKind.Struct && type.DeclaringSyntaxReferences.Length != 0) ? project.LayoutDoubt : null) ??
+            methods.Concat<ISymbol>(types.Where(type => type.TypeKind is TypeKind.Delegate)).SelectMany(symbol => symbol.DeclaringSyntaxReferences)
+                .Select(place => project.DoubtAboutNames(place.SyntaxTree, place.GetSyntax())).FirstOrDefault(doubt => doubt is not null);
 
         void VisitMethod(IMethodSymbol method)
         {
@@ -297,6 +356,13 @@ internal sealed partial class Win32PInvoke
                         Visit(argument);
                     if (named.DelegateInvokeMethod is { } invoke)
                         VisitMethod(invoke);
+                    // A field can have a function or an object, which has a declaration of its own.
+                    else if (named.DeclaringSyntaxReferences.Length != 0 && named.TypeKind is TypeKind.Struct or TypeKind.Class)
+                    {
+                        foreach (IFieldSymbol field in named.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsStatic))
+                            Visit(field.Type);
+                    }
+
                     break;
             }
         }

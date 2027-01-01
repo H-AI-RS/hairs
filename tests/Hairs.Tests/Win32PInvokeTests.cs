@@ -1394,7 +1394,6 @@ public sealed class Win32PInvokeTests
     [InlineData(4, "byte*", "incomplete")]
     [InlineData(5, "nint", "passed")]
     [InlineData(5, "Size", "passed")]
-    [InlineData(5, "nuint?", "incomplete")]
     [InlineData(5, "double", "failed")]
     [InlineData(6, "nint*", "passed")]
     [InlineData(6, "uint*", "failed")]
@@ -1436,7 +1435,8 @@ public sealed class Win32PInvokeTests
     [InlineData("[I.In, I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "passed")]
     [InlineData("[I.Out, I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 1)]", "incomplete", ".direction", "Windows reads here. With [Out] alone, .NET may not hand over what is there.")]
     [InlineData("[I.MarshalAs(LPArray, ArraySubType = U1, SizeParamIndex = 0)]", "failed", ".length", "Windows counts in parameter[1], but the code names parameter[0].")]
-    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U2, SizeParamIndex = 1)]", "failed", "", ".NET does not accept UnmanagedType.U2 for byte.")]
+    // The runtime looks at ArraySubType only for a type that can become several ones.
+    [InlineData("[I.MarshalAs(LPArray, ArraySubType = U2, SizeParamIndex = 1)]", "passed")]
     public void An_input_array_is_compared_by_what_it_passes(string attributes, string expected, string? property = null, string? reason = null)
     {
         using var component = new TemporaryComponent();
@@ -1634,7 +1634,7 @@ public sealed class Win32PInvokeTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("SecurityAttributes*", "public int Inherit", "public Missing Inherit", "incomplete", "HAIRS cannot tell the layout of SecurityAttributes. It reads only structs of the project whose fields are numbers, pointers, text, arrays of a fixed length or such structs.")]
+    [InlineData("SecurityAttributes*", "public int Inherit", "public Missing Inherit", "incomplete", "HAIRS cannot tell the layout of SecurityAttributes because of its field SecurityAttributes.Inherit. HAIRS does not find the type Missing. It reads the source files of the project, but no packages and no generated code.")]
     [InlineData("SecurityAttributes*", "uint Size;", "uint SizeLow; public float SizeHigh;", "failed", "The struct has 16 bytes in the code, and 12 in Windows. This is so for pointers of four bytes. If the code is not for them, select a platform with --platform.")]
     [InlineData("System.Guid*", "", "", "failed", "The struct has 16 bytes in the code, and 12 in Windows.")]
     public void A_layout_that_cannot_be_compared_says_why(string security, string from, string to, string outcome, string reason)

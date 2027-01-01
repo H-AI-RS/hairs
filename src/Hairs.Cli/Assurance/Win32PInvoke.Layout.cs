@@ -171,6 +171,39 @@ internal sealed partial class Win32PInvoke
              where unit.Declaration == (reference.GetSyntax() is VariableDeclaratorSyntax one ? one.FirstAncestorOrSelf<BaseFieldDeclarationSyntax>() : reference.GetSyntax())
              select project.DoubtAbout(reference.SyntaxTree.FilePath, unit.Unit.Name)).FirstOrDefault(doubt => doubt is not null);
 
+        /// <summary>Why a name in a declaration can be an alias for another type in another build, or null.</summary>
+        /// <param name="tree">A file of this project or of one that it uses.</param>
+        internal string? DoubtAboutNames(SyntaxTree tree, SyntaxNode declaration) => WithReferences().FirstOrDefault(project => project.TreeFor(tree.FilePath) == tree) is not { } owner ? null
+            : declaration.DescendantNodes().OfType<IdentifierNameSyntax>().Select(name => name.Identifier.ValueText).Distinct(StringComparer.Ordinal)
+                .Select(name => owner.AliasDoubts(tree.FilePath).GetValueOrDefault(name) ?? owner.AliasDoubts(null).GetValueOrDefault(name)).FirstOrDefault(doubt => doubt is not null);
+
+        // The aliases of a file that depend on the build, with the reason, or the global ones of all files. Without the alias, its
+        // name means something else.
+        private Dictionary<string, string> AliasDoubts(string? file)
+        {
+            if (aliasDoubts.TryGetValue(file ?? "", out var doubts))
+                return doubts;
+
+            aliasDoubts.Add(file ?? "", doubts = new(StringComparer.Ordinal));
+            foreach (string path in file is null ? SelectedPaths : [file])
+            {
+                if (sources[path].Text is not { } text || !Conditional.IsMatch(text) || EveryBranch(path) is not { } all)
+                    continue;
+                foreach (string name in AliasesOf(all).Select(directive => directive.Alias!.Name.Identifier.ValueText).Distinct(StringComparer.Ordinal))
+                {
+                    if (Differs(path, tree => string.Join('\n', AliasesOf(tree).Where(directive => directive.Alias!.Name.Identifier.ValueText == name).Select(directive => Text(directive)))) is { } doubt)
+                        doubts.TryAdd(name, doubt);
+                }
+            }
+
+            return doubts;
+
+            IEnumerable<UsingDirectiveSyntax> AliasesOf(SyntaxTree tree) => tree.GetRoot().DescendantNodes(node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+                .OfType<UsingDirectiveSyntax>().Where(directive => directive.Alias is not null && (file is not null || directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword)));
+        }
+
+        private readonly Dictionary<string, Dictionary<string, string>> aliasDoubts = new(StringComparer.Ordinal);
+
         /// <summary>Whether the code of this project can use the types of another one, or both are the same.</summary>
         internal bool Sees(LayoutProject other) => WithReferences().Any(reference => reference.Path == other.Path);
 
@@ -437,9 +470,7 @@ internal sealed partial class Win32PInvoke
         // A field contradicts Windows if it covers only a part of a number, or more than that.
         if (expected.Size != actual.Size || actual.Fields.Except(wanted).Any(IsCut))
             return "failed";
-        // A structure may leave a field out where it states its size or its offsets. Otherwise, somebody may have forgotten it.
-        return actual.Fields.All(wanted.Contains) && native.Except(managed).All(place => actual.Stated.Any(part => part.Offset <= place && place < part.Offset + part.Size))
-            ? "passed" : "incomplete";
+        return actual.Fields.All(wanted.Contains) && !LeftOut(expected, actual).Any() ? "passed" : "incomplete";
 
         bool IsCut(LayoutField field)
         {
@@ -448,6 +479,16 @@ internal sealed partial class Win32PInvoke
             bool isUnion = covered.Where((one, index) => covered[(index + 1)..].Any(one.Overlaps)).Any();
             return covered.Length != 0 && (!native.IsSupersetOf(BytesOf([field])) || !isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))));
         }
+    }
+
+    // The fields of Windows that have no place in the C# struct. In a union, it needs only one of the alternatives. And a struct may
+    // leave a field out where it states its size or its offsets. Otherwise, somebody may have forgotten it.
+    private static IEnumerable<LayoutField> LeftOut(LayoutStorage expected, LayoutStorage actual)
+    {
+        HashSet<long> managed = BytesOf(actual.Fields);
+        LayoutField[] covered = [.. expected.Fields.Where(field => managed.IsSupersetOf(BytesOf([field])))];
+        return expected.Fields.Except(covered).Where(field => !covered.Any(field.Overlaps) &&
+            !BytesOf([field]).Except(managed).All(place => actual.Stated.Any(part => part.Offset <= place && place < part.Offset + part.Size)));
     }
 
     private static HashSet<long> BytesOf(IEnumerable<LayoutField> fields) => [.. fields.SelectMany(field => Enumerable.Range(0, field.Size).Select(index => field.Offset + index))];
@@ -553,8 +594,8 @@ internal sealed partial class Win32PInvoke
         /// <summary>The parts that state their size or their offsets, so that nobody expects them to name every field.</summary>
         internal IReadOnlyList<(long Offset, long Size)> Stated { get; init; } = [];
 
-        /// <summary>Where there is a pointer to text, and of which kind: BSTR, PWSTR or PSTR.</summary>
-        internal IReadOnlyList<(long Offset, string Name)> Texts { get; init; } = [];
+        /// <summary>What the pointers and the handles in it are for, and the characters, because their places do not show that.</summary>
+        internal IReadOnlyList<(long Offset, Abi Type)> Types { get; init; } = [];
 
         /// <summary>Where a list of any length begins, and what each of its elements takes up. It can only be at the end.</summary>
         internal (long Offset, LayoutStorage Element)? List { get; init; }
@@ -604,7 +645,7 @@ internal sealed partial class Win32PInvoke
         var descriptions = new List<string>();
         var storages = new List<LayoutField>();
         var stated = new List<(long Offset, long Size)>();
-        var texts = new List<(long Offset, string Name)>();
+        var types = new List<(long Offset, Abi Type)>();
         (long Offset, LayoutStorage Element)? list = null;
         long extent = 0;
         int alignment = 1;
@@ -619,7 +660,7 @@ internal sealed partial class Win32PInvoke
             extent = Math.Max(extent, offset + storage.Size);
             storages.AddRange(storage.Fields.Select(inner => inner with { Offset = offset + inner.Offset }));
             stated.AddRange(storage.Stated.Select(inner => (offset + inner.Offset, inner.Size)));
-            texts.AddRange(storage.Texts.Select(inner => (offset + inner.Offset, inner.Name)));
+            types.AddRange(storage.Types.Select(inner => (offset + inner.Offset, inner.Type)));
             list = storage.List is var (start, element) ? (offset + start, element) : null;
             descriptions.Add(isExplicit || pointerSize != 0
                 ? FormattableString.Invariant($"{offset}:{storage.Description}") : storage.Description);
@@ -633,7 +674,7 @@ internal sealed partial class Win32PInvoke
         string dimensions = pointerSize == 0 ? "" : FormattableString.Invariant($", bytes={size}, align={alignment}");
         string description = FormattableString.Invariant(
             $"{layoutName}(pack={pack}, size={declaredSize}{dimensions})[{string.Join(", ", descriptions)}]");
-        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Texts = texts, List = isExplicit ? null : list };
+        return new LayoutStorage(description, size, alignment, storages) { Stated = isExplicit || declaredSize != 0 ? [(0, size)] : stated, Types = types, List = isExplicit ? null : list };
     }
 
     private static long Align(long offset, int alignment) => (offset + alignment - 1) / alignment * alignment;

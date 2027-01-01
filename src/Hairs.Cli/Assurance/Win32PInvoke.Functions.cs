@@ -19,9 +19,11 @@ namespace Hairs.Cli.Assurance;
 /// </summary>
 internal sealed partial class Win32PInvoke
 {
+    /// <param name="Name">The name in the code.</param>
     /// <param name="Names">The names under which .NET looks for the function, in this order.</param>
+    /// <param name="IsUnicode">Whether the letter of a function with UTF-16 would fit better than the other one.</param>
     /// <param name="Convention">The calling convention, or null if HAIRS does not know it.</param>
-    private sealed record ManagedFunction(string Library, IReadOnlyList<string> Names, string? Convention, bool SavesError, Marshalling Marshalling);
+    private sealed record ManagedFunction(string Library, string Name, IReadOnlyList<string> Names, bool IsUnicode, string? Convention, bool SavesError, Marshalling Marshalling);
 
     /// <param name="missing">Why there is no <paramref name="method"/>, if there is none.</param>
     internal Evidence Check(MethodDeclarationSyntax? method, Reference reference, LayoutProject? project, string missing)
@@ -55,7 +57,7 @@ internal sealed partial class Win32PInvoke
             if (compiled?.Compilation.GetSemanticModel(method.SyntaxTree).GetDeclaredSymbol(method) is not { } symbol)
                 return Incomplete(problem ?? missing);
             if (ReadFunction(symbol, out problem) is not { } managed)
-                return Incomplete(problem!);
+                return Incomplete(Sentences(problem, compiled.Missing)!);
             string? doubt = DoubtAbout(project, [symbol], []) ?? ConstantsIn(method, compiled.Compilation).Select(project.DoubtAbout).FirstOrDefault(doubt => doubt is not null) ?? project.RulesDoubt;
             if (doubt is not null)
                 return Incomplete(doubt);
@@ -80,8 +82,7 @@ internal sealed partial class Win32PInvoke
             CompareTypes(image, "signature", native, symbol, managed.Marshalling, null, platform, properties);
             if (reference.Documentation?.ReleaseMethod is { } release)
                 CompareRelease(reader, native, symbol, release, project, compiled.Compilation, properties);
-            string result = Overall(properties);
-            return new Evidence(result, reference, properties, result == "incomplete" ? compiled.Missing : null, inputs);
+            return new Evidence(Overall(properties), reference, properties, MissingFor(compiled, properties), inputs);
         }
         catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or ArgumentException or BadImageFormatException)
         {
@@ -116,7 +117,7 @@ internal sealed partial class Win32PInvoke
             if (generated.ConstructorArguments is not [{ Value: string library }] || name is null)
                 return Unsupported("HAIRS cannot read the name of the library or of the function.", out problem);
             problem = null;
-            return new(library, [name], stated, generated.NamedArguments.Any(argument => argument is { Key: "SetLastError", Value.Value: true }), GeneratedRules(generated, method.ContainingAssembly));
+            return new(library, name, [name], IsUnicode: true, stated, generated.NamedArguments.Any(argument => argument is { Key: "SetLastError", Value.Value: true }), GeneratedRules(generated, method.ContainingAssembly));
         }
 
         // The compiler gives this only for a static extern method whose attribute it can read.
@@ -125,7 +126,7 @@ internal sealed partial class Win32PInvoke
         string function = import.EntryPointName ?? method.Name;
         bool isUnicode = IsUnicode((int)import.CharacterSet);
         problem = null;
-        return new(module, import.ExactSpelling || function.StartsWith('#') ? [function] : isUnicode ? [function + "W", function] : [function, function + "A"],
+        return new(module, function, import.ExactSpelling ? [function] : isUnicode ? [function + "W", function] : [function, function + "A"], isUnicode,
             import.CallingConvention is CallingConvention.Winapi ? stated : ConventionOf((int)import.CallingConvention), import.SetLastError, FunctionRules(method.ContainingAssembly, (int)import.CharacterSet));
 
         static ManagedFunction? Unsupported(string reason, out string? problem)
@@ -189,7 +190,7 @@ internal sealed partial class Win32PInvoke
     private static Property CompareLastError(MetadataReader reader, MethodDefinition native, Documentation? documentation, ManagedFunction managed)
     {
         bool isSet = native.GetImport().Attributes.HasFlag(MethodImportAttributes.SetLastError), isSaved = managed.SavesError;
-        if (isSaved && managed.Marshalling == Untouched)
+        if (isSaved && managed.Marshalling == Disabled)
             return new("setLastError", "failed", BooleanText(documentation?.SetLastError ?? isSet), BooleanText(isSaved), $"{WithoutMarshalling} refuses SetLastError.");
         if (documentation?.SetLastError is { } documented)
         {
@@ -222,26 +223,21 @@ internal sealed partial class Win32PInvoke
     /// <summary>
     /// Finds the function that an import is named after, so that a wrong library or a missing letter at the end contradicts it.
     /// </summary>
-    internal NamedPlace FindFunction(Snapshot metadata, MethodDeclarationSyntax method)
+    /// <param name="project">The project that compiles the file, or null if there is none.</param>
+    internal NamedPlace FindFunction(Snapshot metadata, MethodDeclarationSyntax method, LayoutProject? project, string file)
     {
         MetadataImage image = Open(metadata);
-        // An alias can hide the name of the attribute. Then only the name of the method counts.
-        AttributeSyntax? attribute = method.AttributeLists.SelectMany(list => list.Attributes).FirstOrDefault(attribute => DeclarationFacts.AttributeName(attribute) is "LibraryImport" or "DllImport");
-        var arguments = (attribute?.ArgumentList?.Arguments ?? default).ToLookup(argument => argument.NameEquals?.Name.Identifier.ValueText ?? "");
-        string? name = arguments["EntryPoint"].FirstOrDefault() is { } entry ? TextOf(entry.Expression) : method.Identifier.ValueText;
-        if (name is null)
+        if (ReadName(method, project, file) is not var (library, name, isUnicode, isLetterFirst))
             return new(null, [], "HAIRS cannot read the name of the function.");
 
         // The name can lack the letter for the kind of text. Then .NET finds the function only with DllImport, and not always.
-        bool isImport = method.Modifiers.Any(SyntaxKind.ExternKeyword), isUnicode = !isImport || arguments["CharSet"].FirstOrDefault()?.Expression.ToString().Split('.')[^1] is "Unicode" or "Auto";
-        string[] names = isUnicode ? [name + "W", name + "A"] : [name + "A", name + "W"];
-        names = isImport && isUnicode && !arguments["ExactSpelling"].Any(argument => argument.Expression.IsKind(SyntaxKind.TrueLiteralExpression)) ? [names[0], name, names[1]] : [name, .. names];
+        string letter = isUnicode ? "W" : "A", other = isUnicode ? "A" : "W";
+        string[] names = isLetterFirst ? [name + letter, name, name + other] : [name, name + letter, name + other];
         var all = names.Select(candidate => image.FunctionsByName[candidate].ToArray()).FirstOrDefault(functions => functions.Length != 0) ?? [];
-        string? library = arguments[""].FirstOrDefault()?.Expression is { } stated ? TextOf(stated) : null;
         var here = library is null ? all : [.. all.Where(function => IsLibrary(ModuleOf(function.Function), library) || IsApiSet(ModuleOf(function.Function)) || IsApiSet(library))];
         // A function of another system can have the same name, as connect has in libc.
         if (here.Length == 0 && all.Length != 0 && !library!.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && !image.Libraries.Contains(WithExtension(library)))
-            return new(null, [], $"Windows has {names[0]} in {ModuleOf(all[0].Function)}, and the code names {library}.");
+            return new(null, [], $"Windows has {image.Reader.GetString(all[0].Function.GetImport().Name)} in {ModuleOf(all[0].Function)}, and the code names {library}.");
         string[] types = [.. (here.Length == 0 ? all : here).Select(function => function.Type).Distinct().Order(StringComparer.Ordinal)];
         return types switch
         {
@@ -251,6 +247,25 @@ internal sealed partial class Win32PInvoke
         };
 
         string ModuleOf(MethodDefinition function) => image.Reader.GetString(image.Reader.GetModuleReference(function.GetImport().Module).Name);
+    }
+
+    // What the code calls, as the compiler reads it. Where it cannot, for example without the attribute, the text has to do. The
+    // library is null if only the compiler could tell it.
+    private (string? Library, string Name, bool IsUnicode, bool IsLetterFirst)? ReadName(MethodDeclarationSyntax method, LayoutProject? project, string file)
+    {
+        if (project?.TreeFor(file)?.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().FirstOrDefault(one => one.Identifier.SpanStart == method.Identifier.SpanStart) is { } declared &&
+            Compile(project, out _)?.Compilation.GetSemanticModel(declared.SyntaxTree).GetDeclaredSymbol(declared) is { } symbol && ReadFunction(symbol, out _) is { } managed)
+            return (managed.Library, managed.Name, managed.IsUnicode, managed.Names[0] != managed.Name);
+
+        // An alias can hide the name of the attribute. Then only the name of the method counts.
+        AttributeSyntax? attribute = method.AttributeLists.SelectMany(list => list.Attributes).FirstOrDefault(attribute => DeclarationFacts.AttributeName(attribute) is "LibraryImport" or "DllImport");
+        var arguments = (attribute?.ArgumentList?.Arguments ?? default).ToLookup(argument => argument.NameEquals?.Name.Identifier.ValueText ?? "");
+        string? name = arguments["EntryPoint"].FirstOrDefault() is { } entry ? TextOf(entry.Expression) : method.Identifier.ValueText;
+        string? library = arguments[""].FirstOrDefault()?.Expression is { } stated ? TextOf(stated) : null;
+        bool isImport = method.Modifiers.Any(SyntaxKind.ExternKeyword), isUnicode = !isImport || arguments["CharSet"].FirstOrDefault()?.Expression.ToString().Split('.')[^1] is "Unicode" or "Auto";
+        bool isExact = arguments["ExactSpelling"].Any(argument => argument.Expression.IsKind(SyntaxKind.TrueLiteralExpression));
+        return name is null ? null : (library, name, isUnicode, isImport && isUnicode && !isExact);
+
         static string? TextOf(ExpressionSyntax value) => value is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression) ? literal.Token.ValueText : null;
     }
 

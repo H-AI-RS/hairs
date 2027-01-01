@@ -76,7 +76,24 @@ public sealed class Win32ComInterfaceTests
             [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)] public delegate void CPROC(int message);
             [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate int FARPROC();
             [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate void GETPROC(WNDPROC other);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate int DATAPROC([NativeArrayInfo(CountParamIndex = 1)] byte* data, uint size, uint other);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public delegate HANDLE OPENPROC(HANDLE file, int access);
+            [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)] public unsafe delegate int HELDPROC(HELD* held);
             [NativeTypedef] public unsafe struct HANDLE { public void* Value; }
+            [NativeTypedef] public struct CHAR { public byte Value; }
+            public struct HELD { public HANDLE handle; }
+            public unsafe struct BLOB { public uint size; public byte* data; }
+            public unsafe struct CLASS { public uint style; public WNDPROC procedure; public PWSTR name; }
+            public unsafe struct NODE { public NODE* next; public POINT* place; public IDENTITY* id; }
+            public struct IDENTITY { public Guid id; }
+            public struct OWNER { public Windows.Win32.Com.IOther other; }
+            public struct CELL { public LETTER letter; public ushort attributes; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct LETTER { [System.Runtime.InteropServices.FieldOffset(0)] public char wide; [System.Runtime.InteropServices.FieldOffset(0)] public CHAR narrow; }
+            public struct INPUT { public uint type; public EVENT content; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct EVENT { [System.Runtime.InteropServices.FieldOffset(0)] public MOUSE mouse; [System.Runtime.InteropServices.FieldOffset(0)] public KEY key; }
+            public struct MOUSE { public int x; public int y; public uint data; public uint flags; public uint time; public nuint extra; }
+            public struct KEY { public ushort code; public ushort scan; public uint flags; public uint time; public nuint extra; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct EITHER { [System.Runtime.InteropServices.FieldOffset(0)] public PWSTR text; [System.Runtime.InteropServices.FieldOffset(0)] public WNDPROC procedure; }
             [NativeTypedef] public struct COLORREF { public uint Value; }
             public unsafe struct SECURITY { public uint nLength; public void* descriptor; public BOOL inherit; }
             public unsafe struct VERSIONED { public uint cbSize; public uint first; public void* second; public uint third; public uint fourth; public long fifth; }
@@ -343,8 +360,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("HRESULT M([Out] void** a)", "[PreserveSig] int M([MarshalAs(UnmanagedType.IUnknown)] out object a)", Old, "passed")]
     [InlineData("HRESULT M([Out] void** a)", "[PreserveSig] int M(out object a)", Old, "failed", "void**", "VARIANT*", "With ComImport, object becomes VARIANT unless MarshalAs says otherwise.")]
     [InlineData("HRESULT M([In] IOther a)", "[PreserveSig] int M(object a)", Old, "failed", "IOther*", "VARIANT", "With ComImport, object becomes VARIANT unless MarshalAs says otherwise.")]
-    [InlineData("HRESULT M([In] byte* a)", "[PreserveSig] int M(int[] a)", Old, "incomplete", "byte*", "SAFEARRAY*",
-        "One pointer leads to bytes, and those can be anything, also SAFEARRAY. With ComImport, int[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
+    [InlineData("HRESULT M([In] byte* a)", "[PreserveSig] int M(int[] a)", Old, "failed", "byte*", "SAFEARRAY*", "With ComImport, int[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
     [InlineData("HRESULT M([In] POINT* a)", "[PreserveSig] int M(int[] a)", Old, "failed", "POINT", "SAFEARRAY", "With ComImport, int[] becomes SAFEARRAY* unless MarshalAs says otherwise.", "parameter[0].layout")]
     [InlineData("HRESULT M([In] PROPVARIANT a)", "[PreserveSig] int M(object a)", Old, "incomplete", "PROPVARIANT", "VARIANT",
         "A PROPVARIANT can have a type that .NET does not convert, such as VT_LPWSTR. Then the call throws an exception.", "parameter[0].layout")]

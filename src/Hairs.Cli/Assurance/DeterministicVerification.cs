@@ -122,7 +122,7 @@ internal sealed partial class DeterministicVerification
             if (report.Problem is null)
             {
                 using var win32 = new Win32PInvoke(root);
-                report.Compare(root, plan, sources, catalogs, build, win32);
+                report.Compare(plan, catalogs, ProjectsOf(root, plan, sources, build), win32);
                 report.ListWithoutReference(plan, symbols, catalogs.SelectMany(item => item.Catalog.Entries!));
             }
         }
@@ -177,9 +177,6 @@ internal sealed partial class DeterministicVerification
         };
 
     private static bool IsLayout(Win32PInvoke.Property property) => property.Name.EndsWith(".layout", StringComparison.Ordinal);
-
-    /// <summary>Whether a property compares a type or a structure.</summary>
-    internal static bool IsStorage(Win32PInvoke.Property property) => property.Name.StartsWith("signature.", StringComparison.Ordinal) || IsLayout(property);
 
     private static string Difference(Win32PInvoke.Property property)
     {
@@ -259,10 +256,12 @@ internal sealed partial class DeterministicVerification
         return changed.Count == 0 ? null : string.Join(' ', changed) + " A person has to review the change and approve it there.";
     }
 
-    private void Compare(string root, AssurancePlan plan, ComponentSourceSet sources,
-        IReadOnlyList<(string File, Catalog Catalog)> catalogs, Win32PInvoke.BuildSelection build, Win32PInvoke win32)
+    /// <param name="All">The projects of the component, as the selected build sees them.</param>
+    /// <param name="ByFile">The project that HAIRS reads a file with.</param>
+    private sealed record ProjectSet(IReadOnlyList<Win32PInvoke.LayoutProject> All, IReadOnlyDictionary<string, Win32PInvoke.LayoutProject> ByFile);
+
+    private static ProjectSet ProjectsOf(string root, AssurancePlan plan, ComponentSourceSet sources, Win32PInvoke.BuildSelection build)
     {
-        var credits = new List<(int Result, AssuranceCorpusUnit Unit)>();
         var files = plan.Files.ToDictionary(file => (file.Source.RelativePath, file.Source.Assembly));
         var sourcesByProject = sources.Files.ToLookup(source => source.Project.RelativePath, StringComparer.Ordinal);
         var projects = sources.Projects.DistinctBy(project => project.RelativePath)
@@ -274,14 +273,20 @@ internal sealed partial class DeterministicVerification
             })), OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var graph = new Win32PInvoke.LayoutProjectGraph(root, projects);
         Win32PInvoke.LayoutProject[] selectedProjects = [.. projects.Keys.Select(path => graph.Resolve(path, build)!)];
-        var projectsByFile = selectedProjects.SelectMany(project => project.Paths.Select(path => (path, project)))
-            .ToDictionary(item => item.path, item => item.project, StringComparer.Ordinal);
+        return new(selectedProjects, selectedProjects.SelectMany(project => project.Paths.Select(path => (path, project)))
+            .ToDictionary(item => item.path, item => item.project, StringComparer.Ordinal));
+    }
+
+    private void Compare(AssurancePlan plan, IReadOnlyList<(string File, Catalog Catalog)> catalogs, ProjectSet projects, Win32PInvoke win32)
+    {
+        var credits = new List<(int Result, AssuranceCorpusUnit Unit)>();
+        var files = plan.Files.ToDictionary(file => (file.Source.RelativePath, file.Source.Assembly));
         foreach (var group in catalogs.SelectMany(item => item.Catalog.Entries!
             .GroupBy(entry => (entry.File!, entry.Assembly!)).Select(entries => (item.File, Entries: entries))))
         {
             var (catalog, entries) = group;
             files.TryGetValue(entries.Key, out AssurancePlannedFile? file);
-            projectsByFile.TryGetValue(entries.Key.Item1, out Win32PInvoke.LayoutProject? project);
+            projects.ByFile.TryGetValue(entries.Key.Item1, out Win32PInvoke.LayoutProject? project);
             SyntaxTree? tree = file is { Indexable: true } && entries.Any(entry => entry.Scope != Win32)
                 ? CSharpSyntaxTree.ParseText(file.Source.Text) : null;
             var units = file?.Before.ToLookup(unit => unit.Name, StringComparer.Ordinal);
@@ -345,7 +350,7 @@ internal sealed partial class DeterministicVerification
                         NamedValue? value = entry.Scope != Win32Constant ? null : declaration is null ? NamedValue.Missing(missing) : NamedValue.Read(declaration);
                         Win32PInvoke.Evidence? details = several is not null ? null
                             : value is not null ? win32.CheckConstant(value, entry.Win32!, project)
-                            : entry.Scope == Win32Interface ? win32.CheckInterface(declaration as InterfaceDeclarationSyntax, entry.Win32!, project, missing, selectedProjects)
+                            : entry.Scope == Win32Interface ? win32.CheckInterface(declaration as InterfaceDeclarationSyntax, entry.Win32!, project, missing, projects.All)
                             : win32.Check(declaration as MethodDeclarationSyntax, entry.Win32!, project, missing);
                         // With another type, a person has to see whether the value still means the same where it is used.
                         bool counts = !usesBuild && value is { IsUnmistakable: true } && details is { Result: "passed", IsExact: true } && CanCount(unit);

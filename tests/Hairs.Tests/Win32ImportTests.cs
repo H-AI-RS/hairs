@@ -47,6 +47,39 @@ public sealed class Win32ImportTests
         public struct Loose { public byte First; public uint Second; }
         [StructLayout(LayoutKind.Sequential)] public class Pair { public int X; public int Y; }
         public class Window : SafeHandle { public Window() : base(default, true) { } public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; }
+        public abstract class AnyWindow : SafeHandle { protected AnyWindow() : base(default, true) { } }
+        public class Known(IntPtr handle) : SafeHandle(handle, true) { public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; }
+        public struct Held { public Window Handle; }
+        public struct Blob { public int Size; public byte[] Data; }
+        public unsafe struct RawBlob { public int Size; public byte* Data; }
+        public struct WithBuilder { public int Size; public StringBuilder Data; }
+        public struct WithReference { public int Size; public HandleRef Data; }
+        public struct WithGeneric { public int Size; public Action<int> Data; }
+        public struct WithMarkedGuid { public int Size; [MarshalAs(UnmanagedType.LPStruct)] public Guid Data; }
+        public struct WithWindows { public int Size; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2)] public Window[] Data; }
+        public struct WithPairs { public int Size; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2)] public Pair[] Data; }
+        public struct Around { public WithBuilder Inner; }
+        public struct Class { public uint Style; public Handler Procedure; [MarshalAs(UnmanagedType.LPWStr)] public string Name; }
+        public struct WideClass { public uint Style; public WideHandler Procedure; [MarshalAs(UnmanagedType.LPWStr)] public string Name; }
+        public struct AnsiClass { public uint Style; public Handler Procedure; public string Name; }
+        public struct RawClass { public uint Style; public IntPtr Procedure; public IntPtr Name; }
+        public unsafe struct FastClass { public uint Style; public delegate* unmanaged<int, int> Procedure; public char* Name; }
+        public unsafe struct SlowClass { public uint Style; public delegate* unmanaged[Cdecl]<int, int> Procedure; public char* Name; }
+        public unsafe struct Node { public Node* Next; public Point* Place; public Guid* Id; }
+        public unsafe struct CutNode { public CutNode* Next; public Cut* Place; public IntPtr Id; }
+        public struct Owner { [MarshalAs(UnmanagedType.Interface)] public IOtherOld Other; }
+        public struct Stranger { [MarshalAs(UnmanagedType.Interface)] public IStrangerOld Other; }
+        public struct Cell { public char Letter; public ushort Attributes; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct WideCell { public char Letter; public ushort Attributes; }
+        public struct Mouse { public int X; public int Y; public uint Data; public uint Flags; public uint Time; public IntPtr Extra; }
+        public struct Input { public uint Type; public Mouse Content; }
+        public struct ShortInput { public uint Type; public int X; public int Y; public uint Data; }
+        public struct Either { public Handler Procedure; }
+        public struct EitherText { [MarshalAs(UnmanagedType.LPWStr)] public string Text; }
+        public struct EitherWrong { public WideHandler Procedure; }
+        [StructLayout(LayoutKind.Sequential)] public class Half1 { public int X; }
+        [StructLayout(LayoutKind.Sequential)] public class FlagsClass { public bool First; [MarshalAs(UnmanagedType.U1)] public bool Second; [MarshalAs(UnmanagedType.VariantBool)] public bool Third; public IntPtr Name; }
+        public struct Text { public string Value; }
         public partial class Half { public int Value; }
         public partial struct Empty { }
         public class Lost : SafeLostHandle { }
@@ -55,8 +88,20 @@ public sealed class Win32ImportTests
         public delegate bool Enumerate(IntPtr window, string text, ref Point place);
         [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)] public delegate bool UnicodeEnumerate(IntPtr window, string text, ref Point place);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void Plain(int message);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate bool MarkedEnumerate(IntPtr window, string text, ref Point place);
+        public delegate int Data(byte[] data, uint size, uint other);
+        public delegate int SizedData([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] byte[] data, uint size, uint other);
+        public delegate int MissizedData([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] data, uint size, uint other);
+        public delegate int SwappedData(IntPtr data, uint other, uint size);
+        public delegate IntPtr Open(IntPtr file, int access);
+        public delegate IntPtr OpenWindow(Window file, int access);
+        public delegate IntPtr OpenReference(HandleRef file, int access);
+        public delegate Window OpenedWindow(IntPtr file, int access);
+        public delegate int OfHeld(in Held held);
+        public delegate int OfRawHeld(ref IntPtr held);
         [GeneratedComInterface, Guid("00000005-0000-0000-0000-000000000000")] public partial interface IOther { void Nothing(); }
         [ComImport, Guid("00000005-0000-0000-0000-000000000000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IOtherOld { void Nothing(); }
+        [ComImport, Guid("00000007-0000-0000-0000-000000000000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IStrangerOld { void Else(); }
         """;
 
     [Theory(Timeout = 600000)]
@@ -239,6 +284,7 @@ public sealed class Win32ImportTests
     [InlineData("void M([Out] PWSTR a)", Unicode, "void M(StringBuilder a)", "passed")]
     [InlineData("void M([Out] PWSTR a)", Old, "void M(StringBuilder a)", "failed", "PWSTR", "PSTR", "With DllImport, StringBuilder becomes PSTR unless CharSet or MarshalAs says otherwise.")]
     [InlineData("void M([Out] PWSTR a)", Old, "void M([MarshalAs(UnmanagedType.LPWStr)] StringBuilder a)", "passed")]
+    [InlineData("void M([Out] PWSTR a)", Old, "void M([MarshalAs(UnmanagedType.LPTStr)] StringBuilder a)", "passed")]
     [InlineData("void M([Out] PWSTR a)", Unicode, "void M([In] StringBuilder a)", "incomplete", "out", "in", "Windows writes here. Without [Out], .NET may not copy that back.", "parameter[0].direction")]
     [InlineData("void M([In] PWSTR a)", Unicode, "void M([Out] StringBuilder a)", "incomplete", "in", "out", "Windows reads here. With [Out] alone, .NET may not hand over what is there.", "parameter[0].direction")]
     [InlineData("void M([Out] PWSTR a)", Utf16, "void M(string a)", "incomplete", "out", "in", "Windows writes here, but C# does not take over what it writes.", "parameter[0].direction")]
@@ -290,6 +336,34 @@ public sealed class Win32ImportTests
     // .NET refuses what does not fit, and the call throws an exception.
     [InlineData("void M([In] uint a)", Old, "void M([MarshalAs(UnmanagedType.U2)] uint a)", "failed", "uint", "uint", ".NET does not accept UnmanagedType.U2 for uint.")]
     [InlineData("void M([In] uint a)", Old, "void M([MarshalAs(UnmanagedType.I4)] uint a)", "passed")]
+    [InlineData("void M([In] POINT* a)", Old, "void M([MarshalAs(UnmanagedType.Struct)] Pair a)", "failed", "POINT*", "Pair", ".NET does not accept UnmanagedType.Struct for Pair.")]
+    [InlineData("void M([In] POINT* a)", Old, "void M([MarshalAs(UnmanagedType.LPStruct)] Point a)", "failed", "POINT*", "Point", ".NET does not accept UnmanagedType.LPStruct for Point.")]
+    [InlineData("void M([In] HWND* a)", Old, "void M(Window[] a)", "failed", "HWND*", "Window[]", "The runtime cannot hand over an array of Window.")]
+    [InlineData("void M([In] HWND* a)", Old, "void M(HandleRef[] a)", "failed", "HWND*", "HandleRef[]", "The runtime cannot hand over an array of HandleRef.")]
+    [InlineData("void M([In] HWND* a)", Old, "void M(Handler[] a)", "incomplete", "HWND*", "Handler*", "HAIRS cannot tell yet what Windows gets for a Handler in an array.")]
+    // For an array of numbers, the runtime ignores what MarshalAs says about the elements.
+    [InlineData("void M([In] HWND* a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.I8)] IntPtr[] a)", "passed")]
+    [InlineData("void M([In] uint* a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U1)] Kind[] a)", "passed")]
+    [InlineData("void M([In] BOOL* a)", Old, "void M([MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.I8)] bool[] a)", "incomplete", "BOOL*", "bool*", "HAIRS cannot tell yet what Windows gets for this bool.")]
+    // .NET makes a class for a handle only of what an import returns, and only if it can make one at all.
+    [InlineData("HWND M()", Old, "Window M()", "passed")]
+    [InlineData("HWND M()", Old, "AnyWindow M()", "failed", "HWND", "AnyWindow", "AnyWindow is abstract, so the runtime cannot make one of a handle that it gets.", "return")]
+    [InlineData("HWND M()", Old, "Known M()", "failed", "HWND", "Known", "Known has no constructor without parameters, so the runtime cannot make one of a handle that it gets.", "return")]
+    [InlineData("HWND M()", Old, "HandleRef M()", "failed", "HWND", "HandleRef", "The runtime cannot make a HandleRef of a handle that it gets.", "return")]
+    [InlineData("HWND M()", Old, "Microsoft.Win32.SafeHandles.SafeWaitHandle M()", "passed")]
+    [InlineData("HWND M()", Old, "Microsoft.Win32.SafeHandles.SafeHandleZeroOrMinusOneIsInvalid M()", "failed", "HWND", "SafeHandleZeroOrMinusOneIsInvalid",
+        "SafeHandleZeroOrMinusOneIsInvalid is abstract, so the runtime cannot make one of a handle that it gets.", "return")]
+    [InlineData("void M([In] HWND a)", Old, "void M(AnyWindow a)", "passed")]
+    [InlineData("void M([In] HWND a)", Old, "void M(Known a)", "passed")]
+    [InlineData("void M([Out] HWND* a)", Old, "void M(out Window a)", "passed")]
+    [InlineData("void M([Out] HWND* a)", Old, "void M(out Known a)", "failed", "HWND*", "Known*", "Known has no constructor without parameters, so the runtime cannot make one of a handle that it gets.")]
+    [InlineData("void M([In, Out] HWND* a)", Old, "void M(ref SafeHandle a)", "failed", "HWND*", "SafeHandle*", "SafeHandle is abstract, so the runtime cannot make one of a handle that it gets.")]
+    [InlineData("void M([In] HWND* a)", Old, "void M(in HandleRef a)", "failed", "HWND*", "HandleRef*", "The runtime cannot make a HandleRef of a handle that it gets.")]
+    [InlineData("int* M()", Old, "int[] M()", "failed", "int*", "int*", "The runtime cannot return an array.", "return")]
+    [InlineData("void M([In] int* a)", Old, "void M(Span<int> a)", "failed", "int*", "Span<int>", "The runtime cannot hand over Span<int>.")]
+    [InlineData("void M([In] int* a)", Old, "void M(ReadOnlySpan<int> a)", "failed", "int*", "ReadOnlySpan<int>", "The runtime cannot hand over ReadOnlySpan<int>.")]
+    [InlineData("void M([In] uint a)", Old, "void M(uint? a)", "failed", "uint", "uint?", "The runtime cannot hand over uint?.")]
+    [InlineData("void M([In] int** a)", Old, "void M(int[][] a)", "failed", "int**", "int[][]", "The runtime cannot hand over int[][].")]
     // Each way has types of its own.
     [InlineData("void M([In] HWND a)", Old, "void M(HandleRef a)", "passed")]
     [InlineData("void M([In] HWND a)", Generated, "void M(HandleRef a)", "incomplete", "HWND", "HandleRef", "HAIRS cannot tell the size of HandleRef.")]
@@ -332,6 +406,9 @@ public sealed class Win32ImportTests
     [InlineData("void M([Out] POINT* a)", Generated, "void M(ReadOnlySpan<Point> a)", "incomplete", "parameter[0].direction", "out", "in", "Windows writes here, but C# does not take over what it writes.")]
     [InlineData("void M([Out] BOOL* a)", Old, "void M(bool[] a)", "incomplete", "parameter[0].direction", "out", "in", "Windows writes here. Without [Out], .NET may not copy that back.")]
     [InlineData("void M([Out] POINT* a)", Old, "void M(Pair a)", "passed")]
+    [InlineData("void M([Out] FLAGS* a)", Old, "void M(FlagsClass a)", "incomplete", "parameter[0].direction", "out", "in", "Windows writes here. Without [Out], .NET may not copy that back.")]
+    [InlineData("void M([Out] FLAGS* a)", Old, "void M([Out] FlagsClass a)", "passed")]
+    [InlineData("void M([In] POINT* a)", Old, "void M(Half1 a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:i4, 4:i4]", "i4", "The struct has 4 bytes in the code, and 8 in Windows.")]
     [InlineData("void M([In] POINT* a)", Old, "void M([Out] Pair a)", "incomplete", "parameter[0].direction", "in", "out", "Windows reads here. With [Out] alone, .NET may not hand over what is there.")]
     // The metadata knows which parameter has the length.
     [InlineData("void M([In, NativeArrayInfo(CountParamIndex = 1)] int* a, [In] int count, [In] int other)", Old, "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] int[] a, int count, int other)", "passed")]
@@ -354,6 +431,7 @@ public sealed class Win32ImportTests
     [InlineData("int M([In] int a)", "void M(int a)", "incomplete", "return", "int", "HRESULT", "Without PreserveSig, .NET takes the result for an HRESULT, but Windows returns int.")]
     [InlineData("[CanReturnMultipleSuccessValues] HRESULT M([In] int a)", "void M(int a)", "incomplete", "return", "HRESULT", "HRESULT",
         "Windows has several codes for success here. Without PreserveSig, the code does not see which one it was.")]
+    [InlineData("HRESULT M([Out] Guid* a)", "Guid M()", "failed", "parameter[0]", "Guid*", "Guid*", "Without PreserveSig, the runtime cannot return a struct. Without PreserveSig, .NET adds what the C# method returns as a last parameter.")]
     public void DllImport_can_check_an_HRESULT(string native, string managed, string result, string? property = null, string? expected = null, string? actual = null, string? reason = null) =>
         Compare(native, Import("DllImport(\"user32.dll\", PreserveSig = false)", managed), result, property, expected, actual, reason);
 
@@ -372,7 +450,7 @@ public sealed class Win32ImportTests
     [InlineData("NAMED", Generated, "in Fixed", "passed")]
     [InlineData("NAMED", Generated, "in Raw", "passed")]
     [InlineData("NAMED", Generated, "in Inline", "passed")]
-    [InlineData("NAMED", Generated, "in Named", "incomplete", "HAIRS cannot tell the layout of Named. It reads only structs of the project whose fields are numbers, pointers, text, arrays of a fixed length or such structs.")]
+    [InlineData("NAMED", Generated, "in Named", "incomplete", "HAIRS cannot tell the layout of Named because of its field Named.Name. HAIRS cannot tell yet what Windows gets for this string.")]
     [InlineData("TIGHT", Generated, "in Tight", "passed")]
     [InlineData("TIGHT", Generated, "in Loose", "failed", "The struct has 8 bytes in the code, and 5 in Windows.")]
     [InlineData("POINT", Generated, "in Point", "passed")]
@@ -393,6 +471,11 @@ public sealed class Win32ImportTests
     [InlineData("LISTED", Generated, "in Four", "passed")]
     [InlineData("LISTED", Generated, "in Count", "incomplete", "The struct leaves out the list at the end of LISTED. That is fine as long as Windows does not need it here.")]
     [InlineData("POINTS", Generated, "in Count", "incomplete", "The struct leaves out the list at the end of POINTS. That is fine as long as Windows does not need it here.")]
+    // In a union, one of the alternatives is enough.
+    [InlineData("INPUT", Old, "in Input", "passed")]
+    [InlineData("INPUT", Old, "in Input", "passed", null, "x64")]
+    [InlineData("INPUT", Old, "in ShortInput", "failed", "The struct has 16 bytes in the code, and 40 in Windows.", "x64")]
+    [InlineData("CELL", Old, "in WideCell", "passed")]
     // The framework has some structs of Windows as well.
     [InlineData("POINT", Generated, "in System.Drawing.Point", "passed")]
     [InlineData("FILETIME", Old, "in System.Runtime.InteropServices.ComTypes.FILETIME", "passed")]
@@ -401,6 +484,55 @@ public sealed class Win32ImportTests
         Win32PInvoke.Evidence evidence = Check($"void M([In] {native}* a)", Import(import, $"void M({managed} a)"), platform: platform);
         AssertProperty(evidence, result == "passed" ? null : "parameter[0].layout", null, null, reason, result);
     }
+
+    // What the fields are for does not show in the layout.
+    [Theory(Timeout = 600000)]
+    [InlineData("CLASS", Old, "in Class", "passed")]
+    [InlineData("CLASS", Old, "in RawClass", "passed")]
+    [InlineData("CLASS", Generated, "in FastClass", "passed")]
+    [InlineData("CLASS", Old, "in WideClass", "failed", 8, "WNDPROC", "WideHandler", "In the function, its parameter[0] is long, and Windows has int.")]
+    [InlineData("CLASS", Generated, "in SlowClass", "failed", 8, "WNDPROC", "delegate* unmanaged[Cdecl]<int, int>", "Windows calls the function with StdCall, and the code says Cdecl.")]
+    [InlineData("CLASS", Old, "in AnsiClass", "failed", 16, "PWSTR", "PSTR", "In a struct, string becomes PSTR unless CharSet or MarshalAs says otherwise.")]
+    [InlineData("BLOB", Generated, "in RawBlob", "passed")]
+    [InlineData("BLOB", Old, "in Blob", "failed", 8, "byte*", "SAFEARRAY*", "In a struct, byte[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
+    [InlineData("NODE", Generated, "in Node", "passed")]
+    [InlineData("NODE", Generated, "in CutNode", "failed", 0, "NODE*", "CutNode*", "At byte 8, Windows has POINT*, and the code has Cut*. At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
+    [InlineData("OWNER", Old, "in Owner", "passed")]
+    [InlineData("OWNER", Old, "in Stranger", "failed", 0, "IOther*", "IStrangerOld*", null)]
+    [InlineData("EITHER", Old, "in Either", "passed")]
+    [InlineData("EITHER", Old, "in EitherText", "passed")]
+    [InlineData("EITHER", Old, "in EitherWrong", "failed", 0, "WNDPROC", "WideHandler", "In the function, its parameter[0] is long, and Windows has int.")]
+    [InlineData("CELL", Old, "in Cell", "incomplete", 0, "wchar_t", "CHAR", "Windows has characters of two bytes and of a single byte in this place. In a struct, char becomes CHAR unless CharSet or MarshalAs says otherwise.")]
+    public void The_fields_of_a_struct_lead_to_something(string native, string import, string managed, string result, int? place = null, string? expected = null, string? actual = null, string? reason = null) =>
+        AssertProperty(Check($"void M([In] {native}* a)", Import(import, $"void M({managed} a)"), platform: "x64"), place is null ? null : $"parameter[0].layout[{place}]", expected, actual, reason, result);
+
+    // Some fields leave the layout open, and with some of them, no call works.
+    [Theory(Timeout = 600000)]
+    [InlineData("WithBuilder", "failed", ".NET cannot hand over WithBuilder because of its field WithBuilder.Data. The runtime does not accept a StringBuilder in a struct.")]
+    [InlineData("Around", "failed", ".NET cannot hand over Around because of its field WithBuilder.Data. The runtime does not accept a StringBuilder in a struct.")]
+    [InlineData("WithReference", "failed", ".NET cannot hand over WithReference because of its field WithReference.Data. The runtime does not accept a HandleRef in a struct.")]
+    [InlineData("WithGeneric", "failed", ".NET cannot hand over WithGeneric because of its field WithGeneric.Data. .NET makes no function of a generic delegate, and Action<int> is one.")]
+    [InlineData("WithMarkedGuid", "failed", ".NET cannot hand over WithMarkedGuid because of its field WithMarkedGuid.Data. .NET does not accept UnmanagedType.LPStruct for Guid.")]
+    [InlineData("WithWindows", "failed", ".NET cannot hand over WithWindows because of its field WithWindows.Data. The runtime cannot hand over an array of Window.")]
+    [InlineData("WithPairs", "incomplete", "HAIRS cannot tell the layout of WithPairs because of its field WithPairs.Data. HAIRS cannot tell yet what Windows gets for a Pair in an array.")]
+    public void A_field_can_leave_the_layout_open(string type, string result, string reason) =>
+        AssertProperty(Check("void M([In] BLOB* a)", Import(Old, $"void M(in {type} a)")), "parameter[0].layout", null, null, reason, result);
+
+    // After the call, .NET reads a struct again that Windows has changed. Not everything in it can come back.
+    [Theory(Timeout = 600000)]
+    [InlineData("void M([In] CLASS* a)", "void M(ref Class a)", "passed")]
+    [InlineData("void M([Out] CLASS* a)", "void M(out RawClass a)", "passed")]
+    [InlineData("void M([Out] CLASS* a)", "void M(out Class a)", "incomplete", ReleasesFields)]
+    [InlineData("void M([In, Out] CLASS* a)", "void M(ref Class a)", "incomplete", ReleasesFields)]
+    [InlineData("void M([Out] CLASS* a)", "void M([Out] Class[] a)", "incomplete", ReleasesFields)]
+    [InlineData("void M([In] HELD* a)", "void M(in Held a)", "passed")]
+    [InlineData("void M([Out] HELD* a)", "void M(out Held a)", "failed", "The runtime cannot make an object for the handle that Windows puts into Held.")]
+    [InlineData("void M([In, Out] HELD* a)", "void M(ref Held a)", "incomplete",
+        "Windows writes here. If it changes the handle in the struct, .NET throws an exception, because it cannot make an object for it there.")]
+    public void What_Windows_puts_into_a_struct_has_to_come_back(string native, string managed, string result, string? reason = null) =>
+        AssertProperty(Check(native, Import(Old, managed), platform: "x64"), result == "passed" ? null : "parameter[0]", null, null, reason, result);
+
+    private const string ReleasesFields = "Windows writes here. After the call, .NET releases the text in the struct, as if it came from CoTaskMemAlloc. That is fine only if Windows leaves these pointers alone. An IntPtr avoids it.";
 
     [Theory(Timeout = 600000)]
     [InlineData("void M([In] POINT a)", "void M(Point a)", "passed")]
@@ -443,9 +575,35 @@ public sealed class Win32ImportTests
     [InlineData("FARPROC", Generated, "delegate* unmanaged<long, void>", "passed")]
     [InlineData("GETPROC", Generated, "delegate* unmanaged<delegate* unmanaged<int, int>, void>", "incomplete",
         "In the function, its parameter[0] is delegate* unmanaged<int, int>, and Windows has WNDPROC. HAIRS does not compare a function that another function gets.")]
-    [InlineData("WNDPROC", Old, "Action<int>", "incomplete", "HAIRS cannot tell how .NET makes a function of Action.")]
-    public void A_function_that_Windows_calls_has_a_signature_as_well(string native, string import, string managed, string result, string? reason = null) =>
-        AssertProperty(Check($"void M([In] {native} a)", Import(import, $"void M({managed} a)")), result == "passed" ? null : "parameter[0]", null, null, reason, result);
+    // What the class of a handle can do in an import, it cannot do here.
+    [InlineData("OPENPROC", Old, "Open", "passed")]
+    [InlineData("OPENPROC", Old, "OpenWindow", "failed", "In the function, its parameter[0] is Window, and Windows has HANDLE. " + NoHandles)]
+    [InlineData("OPENPROC", Old, "OpenReference", "failed", "In the function, its parameter[0] is HandleRef, and Windows has HANDLE. " + NoHandles)]
+    [InlineData("OPENPROC", Old, "OpenedWindow", "failed", "In the function, its result is Window, and Windows has HANDLE. " + NoHandles)]
+    [InlineData("HELDPROC", Old, "OfRawHeld", "passed")]
+    [InlineData("HELDPROC", Old, "OfHeld", "failed", "In the function, its parameter[0] is Held*, and Windows has HELD*. " + NoHandles)]
+    // An array from Windows needs its length.
+    [InlineData("DATAPROC", Old, "SizedData", "passed")]
+    [InlineData("DATAPROC", Old, "Data", "incomplete", "In the function, its parameter[0] is an array. MarshalAs does not say how many elements there are, so C# gets only the first one.")]
+    [InlineData("DATAPROC", Old, "MissizedData", "failed", "In the function, its parameter[0] is an array. Windows counts in parameter[1], but the code names parameter[2].")]
+    [InlineData("DATAPROC", Old, "SwappedData", "failed", "In the function, its parameter[1] has the name other. Windows has other as parameter[2].")]
+    [InlineData("WNDPROC", Old, "Action<int>", "failed", ".NET makes no function of a generic delegate, and Action<int> is one.")]
+    [InlineData("WNDPROC", Generated, "Action<int>", "failed", ".NET makes no function of a generic delegate, and Action<int> is one.")]
+    [InlineData("ENUMPROC", Old, "Enumerate", "failed", Ansi, "[module: DefaultCharSet(CharSet.Unicode)]")]
+    [InlineData("ENUMPROC", Old, "MarkedEnumerate", "failed", Ansi, "[module: DefaultCharSet(CharSet.Unicode)]")]
+    public void A_function_that_Windows_calls_has_a_signature_as_well(string native, string import, string managed, string result, string? reason = null, string assembly = "") =>
+        AssertProperty(Check($"void M([In] {native} a)", Import(import, $"void M({managed} a)"), assembly: assembly), result == "passed" ? null : "parameter[0]", null, null, reason, result);
+
+    private const string NoHandles = "Windows calls the function, and there .NET cannot make or return an object for a handle.";
+    private const string Ansi = "In the function, its parameter[1] is PSTR, and Windows has PWSTR. In a delegate, string becomes PSTR unless CharSet or MarshalAs says otherwise.";
+
+    // The module decides about text in structs and imports, but not in delegates.
+    [Theory(Timeout = 600000)]
+    [InlineData("", "failed")]
+    [InlineData("[module: DefaultCharSet(CharSet.Unicode)]", "passed")]
+    public void A_struct_has_the_default_of_its_module(string assembly, string result) =>
+        AssertProperty(Check("void M([In] EITHER* a)", Import(Old, "void M(in Text a)"), assembly: assembly), result == "passed" ? null : "parameter[0].layout[0]", "PWSTR", "PSTR",
+            "In a struct, string becomes PSTR unless CharSet or MarshalAs says otherwise.", result);
 
     [Theory(Timeout = 600000)]
     // Some functions and some structs are not there on every processor, or are different there.
@@ -490,6 +648,10 @@ public sealed class Win32ImportTests
     [InlineData("void M([Out] int* a)", Old, "void M(out int a)", "failed", "parameter[0]", "The project uses DisableRuntimeMarshalling, so .NET cannot hand over a reference.")]
     [InlineData("void M([Out] int* a)", Old, "void M(int* a)", "passed")]
     [InlineData("void M([In] SECURITY* a)", Old, "void M(RawSecurity* a)", "passed")]
+    [InlineData("void M([In] HWND a)", Old, "void M(Window a)", "failed", "parameter[0]", "The project uses DisableRuntimeMarshalling, so .NET cannot hand over this Window.")]
+    [InlineData("void M([In] IOther a)", Old, "void M(IOther a)", "failed", "parameter[0]", "The project uses DisableRuntimeMarshalling, so .NET cannot hand over this IOther.")]
+    [InlineData("HRESULT M()", "DllImport(\"user32.dll\", PreserveSig = false)", "void M()", "failed", "return", "The project uses DisableRuntimeMarshalling, so .NET refuses PreserveSig = false.")]
+    [InlineData("void M([In] HWND a)", Generated, "void M(Window a)", "passed")]
     [InlineData("void M([In] int a)", "DllImport(\"user32.dll\", SetLastError = true)", "void M(int a)", "failed", "setLastError", "The project uses DisableRuntimeMarshalling, so .NET refuses SetLastError.")]
     // Generated code converts by itself, and needs this for a char.
     [InlineData("void M([In] PWSTR a)", Utf16, "void M(string a)", "passed")]
@@ -539,6 +701,7 @@ public sealed class Win32ImportTests
     [InlineData(typeof(ImportLayouts.Packed))]
     [InlineData(typeof(ImportLayouts.Sized))]
     [InlineData(typeof(ImportLayouts.Union))]
+    [InlineData(typeof(ImportLayouts.Inline))]
     [InlineData(typeof(ImportLayouts.Nested))]
     [InlineData(typeof(ImportLayouts.Reference))]
     public void The_runtime_lays_out_a_struct_like_HAIRS(Type type)
@@ -600,6 +763,23 @@ public sealed class Win32ImportTests
         Assert.Equal(isOpen, output.Contains("    The code depends on the configuration. Select one with --configuration."));
     }
 
+    // An alias can hide that another build has another type.
+    [Theory(Timeout = 600000)]
+    [InlineData("#if DEBUG\nglobal using Number = System.Int64;\n#else\nglobal using Number = System.Int32;\n#endif\n", "Number", null, "incomplete")]
+    [InlineData("#if DEBUG\nglobal using Number = System.Int64;\n#else\nglobal using Number = System.Int32;\n#endif\n", "Number", "Release", "passed")]
+    [InlineData("#if DEBUG\nglobal using Number = System.Int64;\n#else\nglobal using Number = System.Int32;\n#endif\n", "Number", "Debug", "failed")]
+    [InlineData("#if DEBUG\nglobal using Number = System.Int64;\n#else\nglobal using Number = System.Int32;\n#endif\n", "int", null, "passed")]
+    [InlineData("global using Number = System.Int32;\n", "Number", null, "passed")]
+    [InlineData("#if DEBUG\nglobal using Number = System.Int32;\n#endif\nnamespace Probe { public enum Number : byte { } }\n", "Number", null, "incomplete")]
+    public void An_alias_can_depend_on_the_build(string usings, string type, string? configuration, string result)
+    {
+        using var project = new TemporaryComponent();
+        project.Write("Usings.cs", usings);
+        string output = Report(project, $"[LibraryImport(\"user32.dll\")] public static partial void M({type} a);", configuration);
+        Assert.Contains($"Probe.Native.M({type}) [win32-pinvoke] {result}", output);
+        Assert.Equal(result == "incomplete", output.Contains("    The code depends on the configuration. Select one with --configuration."));
+    }
+
     [Theory(Timeout = 600000)]
     [InlineData("#if DEBUG\n[module: System.Runtime.InteropServices.DefaultCharSet(System.Runtime.InteropServices.CharSet.Unicode)]\n#endif\n", "[DllImport(\"user32.dll\")] public static extern void M([MarshalAs(UnmanagedType.I4)] int a);", null, "incomplete")]
     [InlineData("#if DEBUG\n[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]\n#endif\n", "[DllImport(\"user32.dll\")] public static extern void M(int a);", null, "incomplete")]
@@ -622,6 +802,37 @@ public sealed class Win32ImportTests
         using var project = new TemporaryComponent();
         project.Write("Other.cs", "namespace Probe;\n" + other);
         Assert.Contains($"Probe.Native.M(int) [win32-pinvoke] {result}", Report(project, "[LibraryImport(\"user32.dll\")] public static partial void M(int a);"));
+    }
+
+    // HAIRS reads only UTF-8. Another file leaves open what it declares.
+    [Theory(Timeout = 600000)]
+    [InlineData("int", "passed")]
+    [InlineData("Latin", "incomplete")]
+    public void A_file_that_HAIRS_cannot_read_leaves_only_its_own_types_open(string type, string result)
+    {
+        using var project = new TemporaryComponent();
+        Report(project, $"[LibraryImport(\"user32.dll\")] public static partial void M({type} a);");
+        project.WriteBytes("Latin.cs", System.Text.Encoding.Latin1.GetBytes("namespace Probe; /* é */ public enum Latin { }"));
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains($"Probe.Native.M({type}) [win32-pinvoke] {result}", output);
+        Assert.Equal(result == "incomplete", output.Contains("HAIRS cannot read Latin.cs."));
+    }
+
+    // A project that is not covered is reported only where something from it is missing.
+    [Theory(Timeout = 600000)]
+    [InlineData("[LibraryImport(\"user32.dll\")] public static partial void M(int a);", "passed", false)]
+    [InlineData("[LibraryImport(\"user32.dll\", SetLastError = true)] public static partial void M(int a);", "incomplete", false)]
+    [InlineData("[LibraryImport(\"user32.dll\")] public static partial void M(Foreign a);", "incomplete", true)]
+    [InlineData("[LibraryImport(Foreign.Library)] public static partial void M(int a);", "incomplete", true)]
+    public void A_project_that_is_not_covered_leaves_only_its_own_types_open(string method, string result, bool isReported)
+    {
+        using var project = new TemporaryComponent();
+        Report(project, method);
+        project.Write("Other/Other.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        project.Write("Probe.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"Other/Other.csproj\" /></ItemGroup></Project>");
+        string output = project.Run("check", "--root", project.Root).Output;
+        Assert.Contains($"[win32-pinvoke] {result}", output);
+        Assert.True(isReported == output.Contains("Other/Other.csproj"), output);
     }
 
     [Theory(Timeout = 600000)]
@@ -674,17 +885,44 @@ public sealed class Win32ImportTests
     [InlineData("[LibraryImport(\"gdi32.dll\")] static partial void Plain();", "Plain")]
     [InlineData("[LibraryImport(\"libprobe\")] static partial void Plain();", null, "Windows has Plain in USER32.dll, and the code names libprobe.")]
     [InlineData("[LibraryImport(\"libprobe\")] static partial void Unknown();", null)]
-    [InlineData("[LibraryImport(\"user32.dll\", EntryPoint = Names.Plain)] static partial void Plain();", null, "HAIRS cannot read the name of the function.")]
-    public void A_draft_finds_the_function_as_NET_does(string method, string? function, string? reason = null)
+    [InlineData("[LibraryImport(\"user32.dll\", EntryPoint = Names.Missing)] static partial void Plain();", null, "HAIRS cannot read the name of the function.")]
+    // Only the compiler can read these.
+    [InlineData("[LibraryImport(\"user32.dll\", EntryPoint = Names.Plain)] static partial void Renamed();", "Plain", null, false)]
+    [InlineData("[LibraryImport(Names.Other)] static partial void Plain();", null, "Windows has Plain in USER32.dll, and the code names libprobe.", false)]
+    [InlineData("[DllImport(\"user32\", CharSet = Names.Wide)] static extern void Probe();", "ProbeW", null, false)]
+    [InlineData("[DllImport(\"user32\", CharSet = (CharSet)3)] static extern void Probe();", "ProbeW", null, false)]
+    [InlineData("[Import(\"user32\", CharSet = CharSet.Unicode)] static extern void Probe();", "ProbeW", null, false)]
+    public void A_draft_finds_the_function_as_NET_does(string method, string? function, string? reason = null, bool isText = true)
     {
         const string other = "; [DllImport(\"USER32.dll\", ExactSpelling = true)] public static extern void ";
         byte[] metadata = Metadata("void " + string.Join(other, "ProbeA()", "ProbeW()", "Plain()", "PlainW()", "OnlyW()"));
         using var component = new TemporaryComponent();
         component.WriteBytes("Windows.Win32.winmd", metadata);
         using var verifier = new Win32PInvoke(component.Root);
-        var place = verifier.FindFunction(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata)), Parsed(method));
-        Assert.Equal((function is null ? null : "Windows.Win32.Com.Apis", function, reason), (place.Reference?.MetadataType, place.Reference?.EntryPoint, place.Unfit));
-        Assert.Empty(place.Choices);
+        string source = "using System.Runtime.InteropServices; using Import = System.Runtime.InteropServices.DllImportAttribute; static partial class Native { " + method +
+            " } static class Names { public const string User = \"user32.dll\", Other = \"libprobe\", Plain = \"Plain\"; public const CharSet Wide = CharSet.Unicode; }";
+        var project = new Win32PInvoke.LayoutProject("Probe.csproj", [("Native.cs", source, true)]);
+        foreach (Win32PInvoke.LayoutProject? known in isText ? new[] { project, null } : [project])
+        {
+            var place = verifier.FindFunction(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata)),
+                project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First(), known, "Native.cs");
+            Assert.Equal((function is null ? null : "Windows.Win32.Com.Apis", function, reason), (place.Reference?.MetadataType, place.Reference?.EntryPoint, place.Unfit));
+            Assert.Empty(place.Choices);
+        }
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("", "ProbeA")]
+    [InlineData("[module: DefaultCharSet(CharSet.Unicode)]", "ProbeW")]
+    public void A_draft_knows_the_default_of_the_module(string module, string function)
+    {
+        byte[] metadata = Metadata("void ProbeA(); [DllImport(\"USER32.dll\", ExactSpelling = true)] public static extern void ProbeW()");
+        using var component = new TemporaryComponent();
+        component.WriteBytes("Windows.Win32.winmd", metadata);
+        var project = new Win32PInvoke.LayoutProject("Probe.csproj", [("Native.cs", $"using System.Runtime.InteropServices; {module} static class Native {{ [DllImport(\"user32\")] static extern void Probe(); }}", true)]);
+        using var verifier = new Win32PInvoke(component.Root);
+        Assert.Equal(function, verifier.FindFunction(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata)),
+            project.TreeFor("Native.cs")!.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(), project, "Native.cs").Reference?.EntryPoint);
     }
 
     // The same check on the real metadata.

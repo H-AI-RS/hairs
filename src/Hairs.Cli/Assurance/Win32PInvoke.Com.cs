@@ -36,7 +36,8 @@ internal sealed partial class Win32PInvoke
 
     /// <param name="IsCertain">Whether the code makes a class for Windows. Any other one can also be for C# only, or HAIRS cannot
     /// tell whether it has the interface.</param>
-    private sealed record Called(bool IsCertain, string Reason);
+    /// <param name="Reason">How HAIRS knows it, or null if there is nothing to add.</param>
+    private sealed record Called(bool IsCertain, string? Reason);
 
     /// <summary>The slot of a method in the table of its interface.</summary>
     /// <param name="Subject">The name under which HAIRS reviews the method.</param>
@@ -99,12 +100,11 @@ internal sealed partial class Win32PInvoke
 
             if (ReadInterface(symbol, declaration, CalledBy(declaration, project, projects), out problem) is not { } managed)
                 return Incomplete(problem!);
-            if (DoubtAbout(project, managed.Methods.Select(method => method.Method), symbol.AllInterfaces) is { } doubt)
+            if (DoubtAbout(project, [.. managed.Methods.Select(method => method.Method)], symbol.AllInterfaces) is { } doubt)
                 return Incomplete(doubt);
             CompareMethods(image, native, managed, reference, PlatformOf(project), properties);
             CompareEnd(native, managed, properties);
-            string result = Overall(properties);
-            return new Evidence(result, reference, properties, result == "incomplete" ? compiled.Missing : null, inputs)
+            return new Evidence(Overall(properties), reference, properties, MissingFor(compiled, properties), inputs)
             {
                 Slots = [.. from method in managed.Methods
                     let member = DeclarationOf(method.Method)!.AncestorsAndSelf().OfType<MemberDeclarationSyntax>().First()
@@ -159,6 +159,12 @@ internal sealed partial class Win32PInvoke
             : symbol.IsComImport ? "With ComImport, a base only says that the object has this interface as well, and the metadata does not say so." : null;
         return new("base", isBase ? "passed" : open is null ? "failed" : "incomplete", native.Bases.FirstOrDefault()?.Name, parent.Name, open);
     }
+
+    // A part of the code that is not there can only leave a type open.
+    private static string? MissingFor(ManagedLayout compiled, List<Property> properties) => Overall(properties) == "incomplete" &&
+        properties.Any(property => property.Result == "incomplete" && OfType.IsMatch(property.Name)) ? compiled.Missing : null;
+
+    private static readonly Regex OfType = new(@"(?:^base|\.return|\.parameter\[[0-9]+\]|\.layout)$", RegexOptions.CultureInvariant);
 
     private const string OnlySources = "It reads the source files of the project, but no packages and no generated code.";
 
@@ -449,10 +455,10 @@ internal sealed partial class Win32PInvoke
 
     /// <summary>
     /// Whether a method or a type that matches is called differently, so that a person can see whether it means the same.
-    /// Every method with PreserveSig has an int for its HRESULT, and DeviceState is C# for DEVICE_STATE.
+    /// Most code has an int for an HRESULT, and DeviceState is C# for DEVICE_STATE.
     /// </summary>
     internal static bool HasOtherName(Property property) => property is { Expected: { } expected, Actual: { } actual } &&
-        property.Name.StartsWith("slot[", StringComparison.Ordinal) && !property.Name.EndsWith(".layout", StringComparison.Ordinal) &&
+        new[] { "slot[", "signature." }.Any(start => property.Name.StartsWith(start, StringComparison.Ordinal)) && !property.Name.EndsWith(".layout", StringComparison.Ordinal) &&
         (expected, actual) is not ("HRESULT", "int") && !IsSameMethod(expected, actual);
 
     /// <summary>
