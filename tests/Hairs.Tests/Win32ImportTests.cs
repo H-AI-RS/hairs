@@ -33,6 +33,7 @@ public sealed class Win32ImportTests
         public struct Later { public int Size; public uint First; public IntPtr Second; public uint Third; public uint Fourth; public long Fifth; public long Sixth; }
         public struct Wrong { public int Size; public IntPtr First; }
         public struct Flags { public bool First; [MarshalAs(UnmanagedType.U1)] public bool Second; [MarshalAs(UnmanagedType.VariantBool)] public bool Third; [MarshalAs(UnmanagedType.LPWStr)] public string Name; }
+        public struct PlainFlags { public bool First; public bool Second; public IntPtr Name; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Named { public uint Kind; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; }
         public struct AnsiNamed { public uint Kind; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Letters { public uint Kind; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public char[] Name; }
@@ -80,6 +81,7 @@ public sealed class Win32ImportTests
         [StructLayout(LayoutKind.Sequential)] public class Half1 { public int X; }
         [StructLayout(LayoutKind.Sequential)] public class FlagsClass { public bool First; [MarshalAs(UnmanagedType.U1)] public bool Second; [MarshalAs(UnmanagedType.VariantBool)] public bool Third; public IntPtr Name; }
         public struct Text { public string Value; }
+        public struct Texts { [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2, ArraySubType = UnmanagedType.LPWStr)] public string[] Values; }
         public partial class Half { public int Value; }
         public partial class Parted(IntPtr handle) : SafeHandle(handle, true) { public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; }
         public partial struct Empty { }
@@ -362,6 +364,7 @@ public sealed class Win32ImportTests
     [InlineData("void M([In] HWND a)", Old, "void M(Known a)", "passed")]
     [InlineData("void M([Out] HWND* a)", Old, "void M(out Window a)", "passed")]
     [InlineData("void M([Out] HWND* a)", Old, "void M(out Known a)", "failed", "HWND*", "Known*", "Known has no constructor without parameters, so the runtime cannot make one of a handle that it gets.")]
+    [InlineData("void M([Out] void* a)", Old, "void M(out Known a)", "failed", "void*", "Known*", "Known has no constructor without parameters, so the runtime cannot make one of a handle that it gets.")]
     [InlineData("void M([In, Out] HWND* a)", Old, "void M(ref SafeHandle a)", "failed", "HWND*", "SafeHandle*", "SafeHandle is abstract, so the runtime cannot make one of a handle that it gets.")]
     [InlineData("void M([In] HWND* a)", Old, "void M(in HandleRef a)", "failed", "HWND*", "HandleRef*", "The runtime cannot make a HandleRef of a handle that it gets.")]
     [InlineData("int* M()", Old, "int[] M()", "failed", "int*", "int*", "The runtime cannot return an array.", "return")]
@@ -451,6 +454,7 @@ public sealed class Win32ImportTests
     [InlineData("SECURITY", Old, "RawSecurity*", "passed")]
     [InlineData("SECURITY", Old, "Security*", "failed", "At byte 8, Windows has a number of 4 bytes, and the code has a single byte.")]
     [InlineData("FLAGS", Old, "in Flags", "passed")]
+    [InlineData("FLAGS", Old, "in PlainFlags", "failed", "At byte 4, Windows has a single byte, and the code has a number of 4 bytes. In a struct, bool becomes BOOL unless MarshalAs says otherwise.", "x64")]
     [InlineData("NAMED", Old, "in Named", "passed")]
     [InlineData("NAMED", Old, "in AnsiNamed", "failed", "The struct has 36 bytes in the code, and 68 in Windows.")]
     [InlineData("NAMED", Old, "in Letters", "passed")]
@@ -507,6 +511,7 @@ public sealed class Win32ImportTests
     [InlineData("NODE", Generated, "in CutNode", "failed", 0, "NODE*", "CutNode*", "At byte 8, Windows has POINT*, and the code has Cut*. At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("OWNER", Old, "in Owner", "passed")]
     [InlineData("OWNER", Old, "in Stranger", "failed", 0, "IOther*", "IStrangerOld*", null)]
+    [InlineData("TEXTS", Old, "in Texts", "failed", 8, "PSTR", "PWSTR", null)]
     [InlineData("EITHER", Old, "in Either", "passed")]
     [InlineData("EITHER", Old, "in EitherText", "passed")]
     [InlineData("EITHER", Old, "in EitherWrong", "failed", 0, "WNDPROC", "WideHandler", "In the function, its parameter[0] is long, and Windows has int.")]
@@ -779,11 +784,15 @@ public sealed class Win32ImportTests
     [InlineData("#if DEBUG\nglobal using Number = System.Int64;\n#else\nglobal using Number = System.Int32;\n#endif\n", "int", null, "passed")]
     [InlineData("global using Number = System.Int32;\n", "Number", null, "passed")]
     [InlineData("#if DEBUG\nglobal using Number = System.Int32;\n#endif\nnamespace Probe { public enum Number : byte { } }\n", "Number", null, "incomplete")]
-    public void An_alias_can_depend_on_the_build(string usings, string type, string? configuration, string result)
+    // The alias of a file counts only there.
+    [InlineData("#if DEBUG\nusing Number = System.Int64;\n#endif\nnamespace Probe { public enum Number { } }\n", "Number", null, "passed")]
+    [InlineData("", "Number", null, "incomplete", "#if DEBUG\nusing Number = System.Int64;\n#else\nusing Number = System.Int32;\n#endif\n")]
+    [InlineData("", "Number", "Release", "passed", "#if DEBUG\nusing Number = System.Int64;\n#else\nusing Number = System.Int32;\n#endif\n")]
+    public void An_alias_can_depend_on_the_build(string usings, string type, string? configuration, string result, string own = "")
     {
         using var project = new TemporaryComponent();
         project.Write("Usings.cs", usings);
-        string output = Report(project, $"[LibraryImport(\"user32.dll\")] public static partial void M({type} a);", configuration);
+        string output = Report(project, $"[LibraryImport(\"user32.dll\")] public static partial void M({type} a);", configuration, usings: own);
         Assert.Contains($"Probe.Native.M({type}) [win32-pinvoke] {result}", output);
         Assert.Equal(result == "incomplete", output.Contains("    The code depends on the configuration. Select one with --configuration."));
     }
@@ -971,12 +980,12 @@ public sealed class Win32ImportTests
     private static MethodDeclarationSyntax Parsed(string method) =>
         Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText($"partial class Native {{ {method} }}").GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First();
 
-    private static string Report(TemporaryComponent project, string method, string? configuration = null, string native = "void M(int a)")
+    private static string Report(TemporaryComponent project, string method, string? configuration = null, string native = "void M(int a)", string usings = "")
     {
         byte[] metadata = Metadata(native);
         project.WriteBytes("Windows.Win32.winmd", metadata);
         string subject = $"Probe.Native.M({Parsed(method).ParameterList.Parameters[0].Type})";
-        DeterministicVerificationTests.Verify(project, $"using System.Runtime.InteropServices;\nnamespace Probe;\n    {DeterministicVerificationTests.Pending}\npublic static partial class Native\n{{\n    {DeterministicVerificationTests.Pending}\n    {method}\n}}\n", new
+        DeterministicVerificationTests.Verify(project, $"using System.Runtime.InteropServices;\n{usings}namespace Probe;\n    {DeterministicVerificationTests.Pending}\npublic static partial class Native\n{{\n    {DeterministicVerificationTests.Pending}\n    {method}\n}}\n", new
         {
             file = "Constants.cs", assembly = "Probe", subject, scope = "win32-pinvoke", locator = "M",
             win32 = new

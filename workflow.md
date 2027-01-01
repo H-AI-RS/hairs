@@ -880,10 +880,10 @@ Extract `Windows.Win32.winmd` from an exact version of the
 record its version and its SHA-256 hash in the entries. HAIRS reads the file as data and
 checks it against the hash. [Win32 metadata package and provenance](https://github.com/microsoft/win32metadata)
 
-A page of the documentation is only needed to [settle the last
-error](#settle-the-last-error) of an import. Save it in the same way, from a fixed
-revision. Use the exact HAIRS subject from `assurance list --all-units` in an entry, and
-the qualified type from the metadata.
+An entry uses the exact subject from `assurance list --all-units` and the qualified type
+from the metadata. [`draft-catalog`](#draft-the-entries) writes both. A page of the
+documentation is only needed to [settle the last error](#settle-the-last-error) of an
+import. Save it in the same way, from a fixed revision.
 
 ##### Types in other projects
 

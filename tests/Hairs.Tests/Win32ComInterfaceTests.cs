@@ -86,6 +86,7 @@ public sealed class Win32ComInterfaceTests
             public unsafe struct CLASS { public uint style; public WNDPROC procedure; public PWSTR name; }
             public unsafe struct NODE { public NODE* next; public POINT* place; public IDENTITY* id; }
             public struct IDENTITY { public Guid id; }
+            public struct TEXTS { public PWSTR first; public PSTR second; }
             public struct OWNER { public Windows.Win32.Com.IOther other; }
             public struct CELL { public LETTER letter; public ushort attributes; }
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)] public struct LETTER { [System.Runtime.InteropServices.FieldOffset(0)] public char wide; [System.Runtime.InteropServices.FieldOffset(0)] public CHAR narrow; }
@@ -569,6 +570,26 @@ public sealed class Win32ComInterfaceTests
         string? expected = null, string? actual = null, string? reason = null) =>
         Compare(native, managed, result, property, expected, actual, reason, types: "[StructLayout(LayoutKind.Explicit)] public struct Exact { [FieldOffset(0)] public long Number; } public struct Tagged { public ushort Type; public Exact Content; } public struct Items { public int Count; public Kind Kind; public ushort Letter; public byte Flag; public IntPtr Owner; public IntPtr Callback; }");
 
+    // What the fields are for does not show in the layout, and the runtime refuses some of them.
+    [Theory(Timeout = 600000)]
+    [InlineData("HRESULT M([In] CLASS* a)", "[PreserveSig] int M(in Class a)", "passed")]
+    [InlineData("HRESULT M([In] CLASS* a)", "[PreserveSig] int M(in WrongClass a)", "failed", "parameter[0].layout[8]", "WNDPROC", "WrongProcedure", "Windows calls the function with StdCall, and the code says Cdecl.")]
+    [InlineData("HRESULT M([In] CLASS* a)", "[PreserveSig] int M(in AnsiClass a)", "failed", "parameter[0].layout[16]", "PWSTR", "PSTR", "In a struct, string becomes PSTR unless CharSet or MarshalAs says otherwise.")]
+    [InlineData("HRESULT M([In] BLOB* a)", "[PreserveSig] int M(in Blob a)", "failed", "parameter[0].layout[8]", "byte*", "SAFEARRAY*", "In a struct, byte[] becomes SAFEARRAY* unless MarshalAs says otherwise.")]
+    [InlineData("HRESULT M([In] BLOB* a)", "[PreserveSig] int M(in WithBuilder a)", "failed", "parameter[0].layout", "sequential(pack=8, size=0, bytes=8, align=4)[0:u4, 4:pointer-sized]", null,
+        ".NET cannot hand over WithBuilder because of its field WithBuilder.Data. The runtime does not accept a StringBuilder in a struct.")]
+    // A COM object hands out text that the caller has to release, and .NET does so.
+    [InlineData("HRESULT M([Out] CLASS* a)", "[PreserveSig] int M(out Class a)", "passed")]
+    [InlineData("HRESULT M([Out] HELD* a)", "[PreserveSig] int M(out Held a)", "failed", "parameter[0]", "HELD*", "Held*", "The runtime cannot make an object for the handle that Windows puts into Held.")]
+    [InlineData("HRESULT M([Out] HANDLE* a)", "[PreserveSig] int M(out SafeHandle a)", "failed", "parameter[0]", "HANDLE*", "SafeHandle*", "SafeHandle is abstract, so the runtime cannot make one of a handle that it gets.")]
+    public void The_fields_of_a_struct_count_as_well(string native, string managed, string result, string? property = null, string? expected = null, string? actual = null, string? reason = null) =>
+        Compare(native, managed, result, property, expected, actual, reason, Old, """
+            public delegate int Procedure(int message); [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int WrongProcedure(int message);
+            public struct Class { public uint Style; public Procedure Function; [MarshalAs(UnmanagedType.LPWStr)] public string Name; } public struct WrongClass { public uint Style; public WrongProcedure Function; public IntPtr Name; }
+            public struct AnsiClass { public uint Style; public IntPtr Function; public string Name; } public struct Blob { public uint Size; public byte[] Data; } public struct WithBuilder { public uint Size; public System.Text.StringBuilder Data; }
+            public class Window : SafeHandle { public Window() : base(default, true) { } public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; } public struct Held { public Window Handle; }
+            """);
+
     // The compiler knows the fields of a struct, whatever else the project lacks.
     [Theory(Timeout = 600000)]
     [InlineData("struct Mine { public byte Kind; public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit)] public struct Part { [FieldOffset(0)] public long Number; [FieldOffset(0)] public int Half; }", "passed")]
@@ -815,6 +836,9 @@ public sealed class Win32ComInterfaceTests
     [InlineData(Old, "HRESULT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "POINT M([In, NativeArrayInfo(CountParamIndex = 1)] uint* a, [In] uint b)", "[PreserveSig] void M(out Point p, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] uint[] a, uint b)", "passed")]
     [InlineData(Old, "HRESULT M([In] uint* a, [In] uint b)", "void M([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] uint[] a, uint b)", "passed")]
+    // C# can hand over a SafeHandle, but not get one this way.
+    [InlineData(Old, "HRESULT M([In] HANDLE a)", "void M(Microsoft.Win32.SafeHandles.SafeWaitHandle a)", "incomplete", "parameter[0]", "HANDLE", "SafeWaitHandle",
+        "Windows calls the method, and there .NET cannot make or return an object for a handle. " + CanImplement)]
     public void Windows_calls_a_class_that_implements_the_interface(string form, string native, string managed, string result,
         string? property = null, string? expected = null, string? actual = null, string? reason = null)
     {

@@ -17,7 +17,7 @@ namespace Hairs.Cli.Assurance;
 internal sealed partial class Win32PInvoke
 {
     // The structs behind pointers that are compared for one function. A struct can lead to itself, and several fields to the same one.
-    private readonly Dictionary<(object, object, bool), Comparison> compared = [];
+    private readonly Dictionary<(object Native, object Managed, bool? IsVariable, bool IsInCallback), Comparison> compared = [];
 
     /// <param name="name">The name of the property for the layout. What the field at byte 8 leads to has this name with [8].</param>
     private IEnumerable<Property> CompareStructs(MetadataImage image, string name, AbiStruct native, AbiStruct managed, int pointerSize, AbiPointer? pointer, bool isInput, string? hint) =>
@@ -32,7 +32,7 @@ internal sealed partial class Win32PInvoke
         Comparison comparison = Compare(image, native, managed, pointerSize, isInput);
         if (comparison.Structs is not var (one, other))
             return comparison;
-        var key = (one.Origin ?? one, other.Origin ?? other, comparison.Pointer is null);
+        var key = (one.Origin ?? one, other.Origin ?? other, comparison.Pointer?.IsVariable, isInCallback);
         if (compared.TryGetValue(key, out Comparison? known))
             return known;
 
