@@ -630,13 +630,13 @@ Some differences are for a person, and the output says why:
   methods take such a struct, for example `WAVEFORMATEXTENSIBLE` instead of
   `WAVEFORMATEX`.
 
-**If a C# class implements the interface,** Windows can call its methods. Then no method
-may be missing, and HAIRS also compares the other direction: an object from Windows has
-to have the interface that C# expects, text has to be of the same kind, and an array
-needs its length. For a class with `GeneratedComClass`, a difference there is a
-contradiction. With `ComImport`, a class can also be for C# only, so the result is
-incomplete. Without any such class, an interface can leave out methods at the end, and
-the review wizard says where it ends.
+**If a C# class implements the interface,** Windows can call its methods. Then HAIRS
+also compares the other direction: no method may be missing, text has to be of the same
+kind, an object from Windows has to have the interface that C# expects, and an array
+needs its length. A class with `GeneratedComClass` is made for Windows, so a missing
+method is a contradiction there. With `ComImport`, a class can also be for C# only, so
+the result is incomplete. Without any such class, an interface can leave out methods at
+the end, and the review wizard says where it ends.
 
 HAIRS looks for the class in all covered projects. If it cannot tell whether a class has
 the interface, for example because it cannot read the project file, the result is
@@ -1148,7 +1148,8 @@ The layout compilation also evaluates top-level `Compile Include` and
 `Compile Remove` items from the project and its supported imports, in
 item order. It applies the selected build's conditions to item groups
 and individual items, and supports literal paths, semicolon-separated
-lists, globs, and `Exclude` on includes. SDK default compile items can
+lists, globs, and `Exclude` on includes. `Compile Update` and metadata such as
+`Link` change nothing for the compiler, so HAIRS skips them. SDK default compile items can
 be disabled with `EnableDefaultItems` or `EnableDefaultCompileItems`.
 Implicit includes exclude hidden directories and the project's base output
 and intermediate output directories. Explicit includes can still select
