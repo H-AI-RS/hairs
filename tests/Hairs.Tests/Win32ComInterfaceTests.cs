@@ -971,6 +971,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData("interface IWidget { } class Listener : IWidget " + Listens, null, null)]
     [InlineData("class Listener : Probe.IWidget " + Listens, null, "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. It does not find the type IWidget there.", "<ProjectReference Include=\"../Probe.csproj\" />", "")]
     [InlineData("interface IWidget { }\n#if DEBUG\nclass Listener : Missing.IWidget " + Listens + "\n#endif\n", null, null, "<ProjectReference Include=\"../Probe.csproj\" />", "")]
+    [InlineData("interface IWidget { }\n#if DEBUG\nclass Listener : Probe.IWidget " + Listens + "\n#endif\n", null, "The code depends on the configuration. Select one with --configuration.")]
     // HAIRS has to understand the project file, but not what an item says about a file.
     [InlineData("class Listener : Probe.IWidget " + Listens, null, "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. In project 'App/App.csproj', 'App/App.csproj' could not be evaluated: Compile Include (uncaptured source) = Missing.cs.",
         "</ItemGroup>", "<Compile Include=\"Missing.cs\" /></ItemGroup>")]
@@ -986,6 +987,8 @@ public sealed class Win32ComInterfaceTests
     // HAIRS does not see the internal types of another project, even if that allows it, and no attribute without its using.
     [Theory(Timeout = 600000)]
     [InlineData("using System.Runtime.InteropServices.Marshalling;\n[GeneratedComClass] partial class Listener : Probe.IWidget " + Listens, "public", "failed", "Listener implements the interface, so Windows can call every method.")]
+    [InlineData("using System.Runtime.InteropServices.Marshalling;\n[GeneratedComClass] partial class Listener : Probe.IWidget " + Listens + "\n#if DEBUG\nclass Another : Probe.IWidget " + Listens + "\n#endif\n", "public", "failed",
+        "Listener implements the interface, so Windows can call every method.")]
     [InlineData("using System.Runtime.InteropServices.Marshalling;\n[GeneratedComClass] partial class Listener : Probe.IWidget " + Listens, "internal", "incomplete",
         "HAIRS cannot tell whether Listener in App/Listener.cs implements the interface. It does not find the type IWidget there.")]
     [InlineData("[GeneratedComClass] partial class Listener : Probe.IWidget " + Listens, "public", "incomplete",

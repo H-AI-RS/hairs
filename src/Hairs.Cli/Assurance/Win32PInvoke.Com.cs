@@ -629,7 +629,7 @@ internal sealed partial class Win32PInvoke
     // What the attributes of an array say about its length. The source generator does not accept an array from Windows without it.
     private static (bool IsStated, int? Count)? LengthOf(IParameterSymbol parameter, IEnumerable<AttributeData> attributes, bool isBuiltIn)
     {
-        AttributeData? marshalAs = InteropAttribute(attributes, "MarshalAsAttribute"), marshalUsing = isBuiltIn ? null : MarshalUsing(attributes, depth: 0);
+        AttributeData? marshalAs = InteropAttribute(attributes, "MarshalAsAttribute"), marshalUsing = isBuiltIn ? null : MarshalUsing(attributes, 0);
         int? count = NumberOf(marshalAs, "SizeParamIndex");
         if (marshalUsing?.NamedArguments.FirstOrDefault(argument => argument.Key == "CountElementName").Value.Value is string name)
             count = ((IMethodSymbol)parameter.ContainingSymbol).Parameters.FirstOrDefault(other => other.Name == name)?.Ordinal;

@@ -166,7 +166,7 @@ internal sealed partial class Win32PInvoke
         Form? form = element ?? (marshalAs is null ? null : FormOf(marshalAs));
         if (marshalAs is not null && form is null)
             return Custom();
-        if (MarshalUsing(attributes, depth, isTyped: true) is { ConstructorArguments: [var marshaller] })
+        if (MarshalUsing(attributes, depth) is { ConstructorArguments: [var marshaller] })
             return !isBuiltIn && type.SpecialType is SpecialType.System_String && TextOf(marshaller.Value as ITypeSymbol) is { } encoded ? new AbiText(encoded) : Custom();
         if (!isBuiltIn && !marshalling.IsRaw && InteropAttribute(type.GetAttributes(), "Marshalling.NativeMarshallingAttribute") is not null)
             return Custom();
@@ -266,10 +266,9 @@ internal sealed partial class Win32PInvoke
             : $"HAIRS cannot tell yet what Windows gets for this {name}.");
     }
 
-    // The attribute for a parameter or, with the depth, for the elements of an array. Another one can say how long the array is.
-    private static AttributeData? MarshalUsing(IEnumerable<AttributeData> attributes, int depth, bool isTyped = false) => attributes.FirstOrDefault(attribute =>
-        attribute.AttributeClass?.ToDisplayString() == InteropName + "Marshalling.MarshalUsingAttribute" && (NumberOf(attribute, "ElementIndirectionDepth") ?? 0) == depth &&
-        attribute.ConstructorArguments.Length != 0 == isTyped);
+    // One of them can be for a parameter, and another one for the elements of the array in it.
+    private static AttributeData? MarshalUsing(IEnumerable<AttributeData> attributes, int depth) => attributes.FirstOrDefault(attribute =>
+        attribute.AttributeClass?.ToDisplayString() == InteropName + "Marshalling.MarshalUsingAttribute" && (NumberOf(attribute, "ElementIndirectionDepth") ?? 0) == depth);
 
     // What the marshallers of .NET for text make, or null for any other one.
     private static string? TextOf(ITypeSymbol? marshaller) => marshaller?.ToDisplayString() switch
