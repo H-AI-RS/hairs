@@ -749,6 +749,7 @@ public sealed class Win32ComInterfaceTests
     [InlineData(Old, "public struct Mine : IWidget { public void M(string a) { } }", "failed")]
     [InlineData(Old, "public interface IMore : IWidget { } public class Mine : IMore { public void M(string a) { } }", "failed")]
     [InlineData(Old, "[ComImport, Guid(\"00000099-0000-0000-0000-000000000000\")] public class Mine : IWidget { public virtual extern void M(string a); }", "incomplete")]
+    [InlineData(Old, "[ComImport, Guid(\"00000099-0000-0000-0000-000000000000\")] public class Theirs : IWidget { public virtual extern void M(string a); } public class Mine : Theirs { }", "incomplete")]
     [InlineData("GeneratedComInterface, Options", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", "failed")]
     [InlineData("GeneratedComInterface, Options", "public partial class Mine : IWidget { public void M(string a) { } }", "incomplete")]
     [InlineData("GeneratedComInterface, Options = ComInterfaceOptions.ManagedObjectWrapper", "[GeneratedComClass] public partial class Mine : IWidget { public void M(string a) { } }", "failed")]

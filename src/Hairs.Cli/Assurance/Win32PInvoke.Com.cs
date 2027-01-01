@@ -210,8 +210,7 @@ internal sealed partial class Win32PInvoke
         if (!implementers.TryGetValue(layout.Compilation, out var found))
         {
             found = (from type in TypesOf(layout.Compilation.Assembly.GlobalNamespace)
-                     // A class with ComImport is one that Windows implements.
-                     where type is { TypeKind: TypeKind.Class or TypeKind.Struct, IsComImport: false }
+                     where type.TypeKind is TypeKind.Class or TypeKind.Struct && !IsFromWindows(type)
                      from implemented in type.AllInterfaces
                      where implemented.IsComImport || IsGenerated(implemented) && HasTable(implemented, type)
                      from reference in implemented.DeclaringSyntaxReferences
@@ -224,6 +223,9 @@ internal sealed partial class Win32PInvoke
 
         static IEnumerable<INamedTypeSymbol> TypesOf(INamespaceOrTypeSymbol container) => container.GetMembers().OfType<INamespaceOrTypeSymbol>()
             .SelectMany(member => TypesOf(member).Concat(member is INamedTypeSymbol type ? [type] : []));
+
+        // Windows implements a class with ComImport, and what is derived from it gets the methods from there.
+        static bool IsFromWindows(INamedTypeSymbol type) => type.IsComImport || type.BaseType is { } parent && IsFromWindows(parent);
 
         // The source generator makes a table for a class only if both have the attributes for it.
         static bool HasTable(ITypeSymbol implemented, ITypeSymbol type)
