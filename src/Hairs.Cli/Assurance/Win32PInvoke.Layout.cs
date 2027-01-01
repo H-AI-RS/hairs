@@ -473,17 +473,20 @@ internal sealed partial class Win32PInvoke
             : !expected.Fields.Except(actual.Fields).Any() && others.All(part => expected.Fields.Any(field => field.Contains(part))) ? "passed" : "incomplete";
     }
 
-    // The fields that contradict Windows, because they cover only a part of a number, or more than that.
+    // The fields that contradict Windows, because they cover only a part of a number, or more than that. If the code has the same
+    // numbers as Windows there as well, such a field is only another view of them.
     private static IEnumerable<LayoutField> Cuts(LayoutStorage expected, LayoutStorage actual)
     {
+        HashSet<LayoutField> own = [.. actual.Fields];
         HashSet<long> native = BytesOf(expected.Fields), managed = BytesOf(actual.Fields);
         return actual.Fields.Except(expected.Fields).Where(field =>
         {
             LayoutField[] covered = [.. expected.Fields.Where(field.Overlaps)];
-            // In a union, nobody says which alternative a field is for. But it cannot begin in one number and end in another.
+            // In a union, nobody says which alternative a field is for. But it cannot be one that reaches into the middle of all numbers there.
             bool isUnion = covered.Where((one, index) => covered[(index + 1)..].Any(one.Overlaps)).Any();
-            return covered.Length != 0 && (!native.IsSupersetOf(BytesOf([field])) || covered.All(other => !field.Contains(other) && !other.Contains(field)) ||
-                !isUnion && covered.All(other => !managed.IsSupersetOf(BytesOf([other]))));
+            int reached = covered.Count(other => !field.Contains(other) && !other.Contains(field));
+            return !covered.All(own.Contains) && (!native.IsSupersetOf(BytesOf([field])) || reached == covered.Length ||
+                !isUnion && (reached != 0 || covered.All(other => !managed.IsSupersetOf(BytesOf([other])))));
         });
     }
 

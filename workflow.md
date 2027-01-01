@@ -608,17 +608,20 @@ HAIRS applies the rules of .NET to the import and compares what Windows gets:
   that Windows uses.
 - **A function that Windows calls.** A delegate or a function pointer needs the calling
   convention, the result and the parameters that Windows expects, also as a field of a
-  struct. A delegate cannot get or return a `SafeHandle`, and an array needs its length.
+  struct. A delegate cannot get or return a `SafeHandle`, and an array needs its length. It
+  is incomplete if the code returns a number that Windows ignores, or if a value does not
+  reach the code or does not come back to Windows.
 
 .NET refuses some declarations, and then every call throws an exception. HAIRS reports these
 as contradictions as well. Examples are an abstract `SafeHandle` as a result, a span or an
-`int?` with `DllImport`, a generic delegate, and a `StringBuilder` in a struct.
+`int?` with `DllImport`, a generic delegate, a `StringBuilder` in a struct, and a union where
+a `string` or a delegate shares its place with a number.
 
 | The metadata has | Passes | Is incomplete | Fails, for example |
 |---|---|---|---|
 | A number or an enum | A number or an enum of the same size, with either sign | A `bool` | A number of another size, a `float` |
 | `BOOL` | An `int`, a `bool` with four bytes | | A `bool` marked `U1` |
-| A handle, `LPARAM` or any pointer | `nint`, `void*`, a `SafeHandle` | `long`, which fits only pointers of eight bytes | `uint` |
+| A handle, `LPARAM` or any pointer | `nint`, `void*`, a `SafeHandle` | `long`, which fits only pointers of eight bytes | `uint`, except on x86 |
 | A pointer to a number | A pointer, a reference, an array or a span with numbers of the same size | `byte*`, because bytes can be anything | `out long` for a `uint*` |
 | Text | Text of the same kind, or a pointer to its characters | `byte*` for a `PWSTR` | A `string` that becomes a `PSTR` for a `PWSTR` |
 | A struct | A struct with the same layout | The cases below | A struct of another size |
@@ -637,17 +640,21 @@ The two attributes have different rules, and HAIRS follows those of the one in t
 | The fields of a struct | Stay as they are, so a `bool` has one byte | Are converted. A `bool` has four bytes, and text depends on the `CharSet` of the struct |
 | A class with a layout | Incomplete | A pointer to its fields |
 | An interface | Needs `GeneratedComInterface` | Needs `ComImport` |
-| `PreserveSig = false` | Does not exist | .NET checks the `HRESULT`, and the method returns the last parameter. That cannot be a struct |
+| `PreserveSig = false` | Does not exist | .NET checks the `HRESULT`, and the method returns the last parameter. That cannot be a struct other than `DateTime` |
 
 If the project uses `DisableRuntimeMarshalling`, `DllImport` hands over everything as it
-is. It refuses references, strings, handle classes and `SetLastError` then, so these fail.
+is. It refuses references, strings, `SafeHandle`, `HandleRef` and `SetLastError` then, so
+these fail.
 
 **Structs** are compared by their size and by the bytes that each field covers, also
 behind a pointer. HAIRS reads fixed buffers, `InlineArray`, `ByValArray` and `ByValTStr`.
 It also compares what the fields lead to: text, functions, objects and other structs. In the
-output, `layout[8]` stands for the field at byte 8. A struct may nest its fields in another
-way or leave out an alternative of a union, as .NET's own `NativeOverlapped` does for
-`OVERLAPPED`. A field that covers only a part of a number is a contradiction. These cases
+output, `layout[8]` stands for the field at byte 8.
+
+A struct may nest its fields in another way. It may leave out an alternative of a union, as
+.NET's own `NativeOverlapped` does for `OVERLAPPED`. Next to a number, it may name the parts
+of it, such as the bytes of a color. But it is a contradiction if the fields cover only a part
+of a number, or if one field reaches from a number into the middle of the next. These cases
 are incomplete:
 
 - The same bytes have fields of another size or kind, or the struct names the padding.
@@ -660,6 +667,9 @@ are incomplete:
   declare more than the one element in the metadata is fine.
 - Windows writes the struct, and it has a `string` in C#. .NET releases every such text after
   the call, also one that belongs to Windows.
+- The metadata has the struct for ANSI text, such as `DEVMODEA`, although the function has no
+  letter in its name, and the code fits only one of the two. The metadata often names that
+  one, also where Windows uses UTF-16.
 
 Names of fields are not compared, so check the order of those with the same type yourself.
 

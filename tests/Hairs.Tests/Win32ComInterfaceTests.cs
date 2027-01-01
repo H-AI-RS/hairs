@@ -598,6 +598,17 @@ public sealed class Win32ComInterfaceTests
             public unsafe struct Record { public Record* Next; public char* Name; } public unsafe struct Records { public Record* First; }
             """);
 
+    // Two interfaces can differ only in their text, and then the letter says which one it is.
+    [Theory(Timeout = 600000)]
+    [InlineData("IWidget", "incomplete")]
+    [InlineData("IWidgetA", "passed")]
+    public void The_letter_of_an_interface_says_which_text_it_takes(string name, string result)
+    {
+        Win32PInvoke.Evidence evidence = Check($"{name} : IUnknown {{ HRESULT M([In] RECORDA* a);", "[PreserveSig] int M(in Record a);", types: "public unsafe struct Record { public Record* Next; public sbyte* Name; }",
+            metadataType: "Windows.Win32.Com." + name);
+        Assert.True(result == evidence.Result, string.Join(Environment.NewLine, evidence.Properties.Select(found => found.ToString()).Prepend(evidence.Problem ?? "")));
+    }
+
     // The compiler knows the fields of a struct, whatever else the project lacks.
     [Theory(Timeout = 600000)]
     [InlineData("struct Mine { public byte Kind; public Part Content; public uint Tail; } [StructLayout(LayoutKind.Explicit)] public struct Part { [FieldOffset(0)] public long Number; [FieldOffset(0)] public int Half; }", "passed")]

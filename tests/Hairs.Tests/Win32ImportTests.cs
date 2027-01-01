@@ -46,6 +46,7 @@ public sealed class Win32ImportTests
         public struct One { public uint Number; public int First; }
         public struct Four { public uint Number; public int First; public int Second; public int Third; public int Fourth; }
         [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct Tight { public byte First; public uint Second; }
+        [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct SwappedTight { public uint Second; public byte First; }
         public struct Loose { public byte First; public uint Second; }
         [StructLayout(LayoutKind.Sequential)] public class Pair { public int X; public int Y; }
         public class Window : SafeHandle { public Window() : base(default, true) { } public override bool IsInvalid => false; protected override bool ReleaseHandle() => true; }
@@ -81,6 +82,7 @@ public sealed class Win32ImportTests
         public struct Either { public Handler Procedure; }
         public struct EitherText { [MarshalAs(UnmanagedType.LPWStr)] public string Text; }
         public struct EitherWrong { public WideHandler Procedure; }
+        [StructLayout(LayoutKind.Explicit)] public struct EitherWrongs { [FieldOffset(0)] public WideHandler Procedure; [FieldOffset(0)] public string Text; }
         [StructLayout(LayoutKind.Sequential)] public class Half1 { public int X; }
         [StructLayout(LayoutKind.Sequential)] public class FlagsClass { public bool First; [MarshalAs(UnmanagedType.U1)] public bool Second; [MarshalAs(UnmanagedType.VariantBool)] public bool Third; public IntPtr Name; }
         public struct Text { public string Value; }
@@ -90,6 +92,7 @@ public sealed class Win32ImportTests
         public unsafe struct Records { public RecordW* First; }
         [StructLayout(LayoutKind.Explicit)] public struct Bytes { [FieldOffset(0)] public uint All; [FieldOffset(0)] public byte First; [FieldOffset(3)] public byte Last; [FieldOffset(1)] public ushort Middle; }
         public struct Viewed { public Bytes Length; public IntPtr Descriptor; public Bytes Inherit; }
+        [StructLayout(LayoutKind.Explicit)] public struct Overlaid { [FieldOffset(0)] public int X; [FieldOffset(4)] public int Y; [FieldOffset(2)] public int Between; }
         [StructLayout(LayoutKind.Explicit)] public struct Words { [FieldOffset(0)] public ushort Low; [FieldOffset(2)] public ushort High; }
         public struct PartlyViewed { public Words Length; public IntPtr Descriptor; public Bytes Inherit; }
         [StructLayout(LayoutKind.Explicit)] public struct Misplaced { [FieldOffset(0)] public uint Length; [FieldOffset(4)] public uint Inherit; [FieldOffset(8)] public IntPtr Descriptor; [FieldOffset(16)] public uint Other; }
@@ -495,11 +498,13 @@ public sealed class Win32ImportTests
     [InlineData("NAMED", Generated, "in Inline", "passed")]
     [InlineData("NAMED", Generated, "in Named", "incomplete", "HAIRS cannot tell the layout of Named because of its field Named.Name. HAIRS cannot tell yet what Windows gets for this string.")]
     [InlineData("TIGHT", Generated, "in Tight", "passed")]
+    [InlineData("TIGHT", Generated, "in SwappedTight", "failed", "At byte 0, Windows has a single byte, and the code has a number of 4 bytes.")]
     [InlineData("TIGHT", Generated, "in Loose", "failed", "The struct has 8 bytes in the code, and 5 in Windows.")]
     [InlineData("POINT", Generated, "in Point", "passed")]
     [InlineData("POINT", Generated, "in Cut", "failed", "At byte 4, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     // The code can name the parts of a number as well.
     [InlineData("SECURITY", Generated, "in Viewed", "passed")]
+    [InlineData("POINT", Generated, "in Overlaid", "incomplete", "At byte 2, the code has a number of 4 bytes, and Windows has one at byte 0.")]
     [InlineData("SECURITY", Generated, "in PartlyViewed", "incomplete", "At byte 0, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
     [InlineData("SECURITY", Generated, "in Misplaced", "incomplete", "At byte 4, Windows has no field, and the code has a number of 4 bytes.", "x64")]
     [InlineData("TWO", Generated, "in Parts", "failed", "At byte 12, Windows has a number of 4 bytes, and the code has a number of 2 bytes.")]
@@ -554,6 +559,8 @@ public sealed class Win32ImportTests
     [InlineData("EITHER", Old, "in Either", "passed")]
     [InlineData("EITHER", Old, "in EitherText", "passed")]
     [InlineData("EITHER", Old, "in EitherWrong", "failed", 0, "WNDPROC", "WideHandler", "In the function, its parameter[0] is long, and Windows has int.")]
+    // Two fields can have the same place, but it is one result.
+    [InlineData("EITHER", Old, "in EitherWrongs", "failed", 0, "WNDPROC", "WideHandler", "In the function, its parameter[0] is long, and Windows has int.")]
     [InlineData("CELL", Old, "in Cell", "incomplete", 0, "wchar_t", "CHAR", "Windows has characters of two bytes and of a single byte in this place. In a struct, char becomes CHAR unless CharSet or MarshalAs says otherwise.")]
     public void The_fields_of_a_struct_lead_to_something(string native, string import, string managed, string result, int? place = null, string? expected = null, string? actual = null, string? reason = null) =>
         AssertProperty(Check($"void M([In] {native}* a)", Import(import, $"void M({managed} a)"), platform: "x64"), place is null ? null : $"parameter[0].layout[{place}]", expected, actual, reason, result);
