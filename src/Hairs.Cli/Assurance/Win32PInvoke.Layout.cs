@@ -163,6 +163,9 @@ internal sealed partial class Win32PInvoke
              where unit.Declaration == reference.GetSyntax()
              select project.DoubtAbout(reference.SyntaxTree.FilePath, unit.Unit.Name)).FirstOrDefault(doubt => doubt is not null);
 
+        /// <summary>Whether the code of this project can use the types of another one, or both are the same.</summary>
+        internal bool Sees(LayoutProject other) => WithReferences().Any(reference => reference.Path == other.Path);
+
         /// <summary>
         /// A file with all branches of its conditions at once, so that no type in it can be overlooked. Every token is where it is
         /// in the file, but the whole does not have to make sense.

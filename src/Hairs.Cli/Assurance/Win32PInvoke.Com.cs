@@ -116,7 +116,7 @@ internal sealed partial class Win32PInvoke
             foreach (INamedTypeSymbol parent in symbol.Interfaces.Where(parent => IsComInterface(parent) || parent.TypeKind is TypeKind.Error))
                 properties.Add(CompareBase(native, symbol, parent));
 
-            if (ReadInterface(symbol, declaration, CalledBy(declaration, projects), out problem) is not { } managed)
+            if (ReadInterface(symbol, declaration, CalledBy(declaration, project, projects), out problem) is not { } managed)
                 return Incomplete(problem!);
             if (DoubtAbout(project, symbol, managed) is { } doubt)
                 return Incomplete(doubt);
@@ -195,24 +195,16 @@ internal sealed partial class Win32PInvoke
     /// Whether Windows can call a C# class through an interface, in any project. Null if no class has it. What HAIRS cannot tell
     /// counts as well, because otherwise nobody would hear of it.
     /// </summary>
-    private Called? CalledBy(InterfaceDeclarationSyntax declaration, IReadOnlyList<LayoutProject> projects)
+    private Called? CalledBy(InterfaceDeclarationSyntax declaration, LayoutProject project, IReadOnlyList<LayoutProject> projects)
     {
-        derivedTypes ??= (from project in projects
-                          from file in project.Paths
-                          let tree = project.EveryBranch(file)
-                          where tree is not null
-                          from node in tree.GetRoot().DescendantNodes()
-                          let type = node as TypeDeclarationSyntax
-                          from parent in type is not null ? type.BaseList?.Types.Select(item => item.Type) ?? [] : node is UsingDirectiveSyntax { Alias: not null } alias ? [alias.NamespaceOrType] : []
-                          select (Base: NameOf(parent), Found: new DerivedType(project, file, type, type?.Identifier.ValueText ?? ((UsingDirectiveSyntax)node).Alias!.Name.Identifier.ValueText)))
-            .ToLookup(item => item.Base, item => item.Found, StringComparer.Ordinal);
+        typeNames ??= ReadTypeNames(projects);
 
         // A class can also have the interface from another interface or from a class.
         var names = new HashSet<string>(StringComparer.Ordinal) { declaration.Identifier.ValueText };
         var classes = new List<DerivedType>();
         for (var open = new Queue<string>(names); open.TryDequeue(out string? name);)
         {
-            foreach (DerivedType derived in derivedTypes[name])
+            foreach (DerivedType derived in typeNames.Derived[name])
             {
                 if (derived.Type is not (null or InterfaceDeclarationSyntax))
                     classes.Add(derived);
@@ -221,9 +213,46 @@ internal sealed partial class Win32PInvoke
             }
         }
 
-        var place = (declaration.SyntaxTree.FilePath, declaration.SpanStart);
-        return classes.Select(type => CalledThrough(type, names, place)).OfType<Called>()
-            .OrderByDescending(called => called.IsCertain).ThenBy(called => called.Reason, StringComparer.Ordinal).FirstOrDefault();
+        // Several projects can have an interface of this name. What HAIRS cannot tell about a class is about one that it can see.
+        LayoutProject[] others = [.. typeNames.Interfaces[declaration.Identifier.ValueText].Where(other => other.Path != project.Path)];
+        return classes.Select(type => (Type: type, IsNear: type.Project.Sees(project)))
+            .Select(item => (item.IsNear, Called: CalledThrough(item.Type, names, (declaration.SyntaxTree.FilePath, declaration.SpanStart),
+                isOther: !item.IsNear && others.Any(item.Type.Project.Sees))))
+            .Where(item => item.Called is not null).OrderByDescending(item => item.Called!.IsCertain).ThenByDescending(item => item.IsNear)
+            .ThenBy(item => item.Called!.Reason, StringComparer.Ordinal).FirstOrDefault().Called;
+    }
+
+    /// <param name="Derived">The types with a base list and the aliases, by the names of what they are derived from.</param>
+    /// <param name="Interfaces">The projects that declare an interface, by its name.</param>
+    private sealed record TypeNames(ILookup<string, DerivedType> Derived, ILookup<string, LayoutProject> Interfaces);
+
+    /// <param name="Type">As the file has it in any build, or null for an alias.</param>
+    private sealed record DerivedType(LayoutProject Project, string File, TypeDeclarationSyntax? Type, string Name);
+
+    private TypeNames? typeNames;
+
+    private static TypeNames ReadTypeNames(IEnumerable<LayoutProject> projects)
+    {
+        var derived = new List<(string Base, DerivedType Type)>();
+        var interfaces = new List<(string Name, LayoutProject Project)>();
+        foreach (LayoutProject project in projects)
+        {
+            foreach (string file in project.Paths)
+            {
+                foreach (SyntaxNode node in project.EveryBranch(file)?.GetRoot().DescendantNodes() ?? [])
+                {
+                    if (node is UsingDirectiveSyntax { Alias: { } alias } directive)
+                        derived.Add((NameOf(directive.NamespaceOrType), new(project, file, null, alias.Name.Identifier.ValueText)));
+                    if (node is not TypeDeclarationSyntax type)
+                        continue;
+                    derived.AddRange((type.BaseList?.Types ?? default).Select(parent => (NameOf(parent.Type), new DerivedType(project, file, type, type.Identifier.ValueText))));
+                    if (type is InterfaceDeclarationSyntax)
+                        interfaces.Add((type.Identifier.ValueText, project));
+                }
+            }
+        }
+
+        return new(derived.ToLookup(item => item.Base, item => item.Type, StringComparer.Ordinal), interfaces.ToLookup(item => item.Name, item => item.Project, StringComparer.Ordinal));
 
         static string NameOf(TypeSyntax type) => type switch
         {
@@ -234,14 +263,10 @@ internal sealed partial class Win32PInvoke
         };
     }
 
-    /// <param name="Type">As the file has it in any build, or null for an alias.</param>
-    private sealed record DerivedType(LayoutProject Project, string File, TypeDeclarationSyntax? Type, string Name);
-
-    private ILookup<string, DerivedType>? derivedTypes;
-
     /// <param name="names">The interface and everything that is derived from a type with its name.</param>
     /// <param name="place">Where the interface is declared.</param>
-    private Called? CalledThrough(DerivedType found, IReadOnlySet<string> names, (string File, int Position) place)
+    /// <param name="isOther">Whether the class can only be about another interface with this name.</param>
+    private Called? CalledThrough(DerivedType found, IReadOnlySet<string> names, (string File, int Position) place, bool isOther)
     {
         var (project, file, type, name) = found;
         if (Compile(project, emits: false, out string? problem) is not { } layout)
@@ -269,17 +294,17 @@ internal sealed partial class Win32PInvoke
                 if (InteropAttribute(symbol.GetAttributes(), "Marshalling.GeneratedComClassAttribute") is not null)
                     return new(true, $"{symbol.ToDisplayString()} implements the interface, so Windows can call every method.");
                 if (symbol.GetAttributes().Any(attribute => MissingName(attribute) == "GeneratedComClass"))
-                    return Unknown("HAIRS does not find the attribute GeneratedComClass there.");
+                    return Unknown("It does not find the attribute GeneratedComClass there.");
             }
             else if (bases.FirstOrDefault(item => item.TypeKind is TypeKind.Error && names.Contains(item.Name)) is { } lost)
             {
-                return Unknown($"HAIRS does not find the type {lost.Name} there.");
+                return Unknown($"It does not find the type {lost.Name} there.");
             }
         }
 
-        return project.DoubtAboutBases(file, position) is { } doubt ? new(false, doubt) : null;
+        return !isOther && project.DoubtAboutBases(file, position) is { } doubt ? new(false, doubt) : null;
 
-        Called Unknown(string? reason) => new(false, $"HAIRS cannot tell whether {name} in {file} implements the interface. {reason}");
+        Called? Unknown(string? reason) => isOther ? null : new(false, $"HAIRS cannot tell whether {name} in {file} implements the interface. {reason}");
     }
 
     // Whether an interface with this ID is derived from another one.

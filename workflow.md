@@ -592,7 +592,7 @@ in the metadata:
 HAIRS compares the following. The output calls the place of a method its slot. After
 the three methods that every interface has, the first one is `slot[3]`.
 
-- **The ID.** It alone says which interface is meant, so the C# interface can have
+- **The ID.** Windows finds an interface only by its ID, so the C# interface can have
   any name.
 - **The base,** if the C# interface names one. The methods of the base have an entry
   of their own.
@@ -604,18 +604,18 @@ the three methods that every interface has, the first one is `slot[3]`.
 - **What a method returns.** Without `PreserveSig`, .NET checks the `HRESULT` by
   itself, and the result of the C# method is the last parameter in Windows. A method
   that returns anything else than an `HRESULT` needs `PreserveSig`. Without it, a method
-  with several codes for success, such as `S_FALSE`, is incomplete, because .NET only
-  reports errors.
+  is incomplete if the metadata says that it has several codes for success, such as
+  `S_FALSE`, because .NET only reports errors.
 - **The parameters.** Their number has to agree, and each one has to take up the same
-  bytes. A number can have the other sign, and an `int` can stand for an enum. If a
-  parameter has the name that Windows uses for another one, that is a contradiction. A
-  method without parameters is incomplete if Windows has some, because it may only fill
+  bytes. A number can have the other sign, and an `int` can stand for an enum. Two
+  parameters that have exchanged their names from Windows are a contradiction. A method
+  like `void Show();` is incomplete if Windows has parameters, because it may only fill
   the slot. Then check that nobody calls it.
 
 | A parameter that is | Passes if | Fails, for example |
 |---|---|---|
 | A pointer | It leads to a type of the same size, or is an `IntPtr` or `void*` | `out long` for a `uint*` |
-| An object | It has the ID of that interface or of one derived from it | The ID of an unrelated interface |
+| An object | It has the ID of that interface. What C# hands over can also have a derived one, and what it gets a base | The ID of an unrelated interface |
 | Text | It is of the same kind: `BSTR`, `PWSTR` or `PSTR` | A `BSTR` marked `LPWStr` |
 | A `bool` | Windows has one of the same size | A `BOOL` marked `VariantBool` |
 | A struct | It has the same size, and its fields are at the same places, as [for imports](#pin-windows-sdk-metadata-and-documentation) | A struct of another size |
@@ -630,14 +630,17 @@ Some differences are for a person, and the output says why:
   methods take such a struct, for example `WAVEFORMATEXTENSIBLE` instead of
   `WAVEFORMATEX`.
 
-**If a C# class implements the interface,** Windows can call its methods. Then HAIRS
-also compares the other direction: an object from Windows has to have the interface
-that C# expects, and a `BSTR` no longer stands for other text. All methods have to be
-there, because Windows can call the missing ones as well. Without such a class, an
-interface can leave out methods at the end, and the review wizard says where it ends.
+**If a C# class implements the interface,** Windows can call its methods. Then no method
+may be missing, and HAIRS also compares the other direction: an object from Windows has
+to have the interface that C# expects, text has to be of the same kind, and an array
+needs its length. For a class with `GeneratedComClass`, a difference there is a
+contradiction. With `ComImport`, a class can also be for C# only, so the result is
+incomplete. Without any such class, an interface can leave out methods at the end, and
+the review wizard says where it ends.
 
-HAIRS looks for the class in the project and in the covered projects that use it. For
-`GeneratedComInterface`, the class needs the attribute `GeneratedComClass`.
+HAIRS looks for the class in all covered projects. If it cannot tell whether a class has
+the interface, for example because it cannot read the project file, the result is
+incomplete and names the class.
 
 The two ways to declare such an interface have different rules, and HAIRS follows
 those of the attribute:
@@ -651,16 +654,17 @@ those of the attribute:
 | An array without an attribute | A pointer to its elements | `SAFEARRAY` |
 | `object` without an attribute | Incomplete | `VARIANT` |
 | `ComTypes.IStream` and the like | Incomplete | Have the ID that Windows uses |
-| Slots without a method | Need a method of any name | Can also be left out with `_VtblGap1_3` |
+| Slots without a method | Need a method with a name that Windows does not have | Can also be left out with `_VtblGap1_3` |
 | A struct that Windows returns | The result, or the first parameter with `out` | Only the first parameter with `out` |
 | An `HRESULT` that is a struct in C# | Needs `[return: MarshalAs(UnmanagedType.Error)]` | Can be the result as it is |
 
 HAIRS finds the types in the source files of the project and of the covered projects
 that it references, even if other parts of them do not compile. A type from a package
 or from generated code leaves its method incomplete, and so does an internal type of
-another project. Select the build with `--platform` and the other options. Without a
+another project. A base or an attribute from there leaves the whole interface
+incomplete. Select the build with `--platform` and the other options. Without a
 platform, everything has to fit pointers of four and of eight bytes, unless the project
-sets `PlatformTarget`.
+sets `PlatformTarget` or a runtime identifier such as `win-x64`.
 
 A match never replaces a signature. The review wizard shows the result for the
 interface, and for each of its methods the part that is about it, because a person
@@ -668,6 +672,8 @@ reviews them one by one. These questions stay with the reviewer:
 
 - What a number or an enum means, and whether a buffer is large enough
 - Who releases an object or a text
+- Whether a method has several codes for success, because the metadata does not mark
+  all of them
 - The order of parameters of the same type, if the code does not use their names from
   Windows
 - Whether a class in another component implements the interface
@@ -850,8 +856,9 @@ With `--platform x86`, `x64`, or `ARM64`, it computes
 byte sizes, alignment, and sequential offsets using the importing project's
 selected Windows ABI for both layouts. The calculation uses four-byte
 pointers for x86 and eight-byte pointers for x64 and ARM64. If the project sets
-`PlatformTarget` to one of them, that one counts. Without any of them, the layouts
-have to agree for both pointer sizes.
+`PlatformTarget` to one of them, that one counts. Without a selected platform, a
+runtime identifier such as `win-x64` can also name it. Otherwise, the layouts have to
+agree for both pointer sizes.
 The verifier inspects metadata without executing target-architecture code. The covered project
 sources must compile with the core library and the covered project
 references. HAIRS runs no source generators, so one `LibraryImport` method leaves
