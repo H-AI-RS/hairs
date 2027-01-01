@@ -41,19 +41,23 @@ internal sealed partial class Win32PInvoke
         string? doubt = AddMissing(members, reference, properties);
         ILookup<string, string> methods = MethodsOf(image, table);
         string shared = SharedWords([.. members.Select(member => member.Name)]);
-        bool hasMethods = members.Any(member => MethodsMeant(member.Name, shared, methods).Length != 0 || reference.Members?.ContainsKey(member.Name) == true);
+        bool hasMethods = members.Any(member => !IsCount(member.Name) && MethodsMeant(member.Name, shared, methods).Length != 0 || reference.Members?.ContainsKey(member.Name) == true);
         var unknown = new List<string>();
         foreach (var (name, value) in members)
         {
             string? shown = value is null ? null : Shown(value), named = reference.Members?.GetValueOrDefault(name);
             string[] meant = MethodsMeant(name, shared, methods);
+            // Next to methods, some members are none, such as None = 0, or the number of slots at the end.
+            if (named is null && hasMethods && value is not null && (IsNone(name) && meant.Length == 0 && Whole(value) <= 0 || IsCount(name) && Whole(value) == table.Table.Count || IsLast(name) && Whole(value) == table.Table.Count - 1))
+            {
+                properties.Add(new Property("member." + name, "passed", "no slot", shown));
+                continue;
+            }
+
             if ((named ?? meant.FirstOrDefault()) is not { } target)
             {
-                // Next to methods, some members are none, such as None = -1, or the number of methods at the end.
-                bool isNoSlot = hasMethods && value is not null && (Whole(value) < 0 || Whole(value) == table.Table.Count && HasCount.IsMatch(name));
-                if (!isNoSlot)
-                    unknown.Add(name);
-                properties.Add(new Property("member." + name, isNoSlot ? "passed" : "incomplete", isNoSlot ? "no slot" : null, shown));
+                unknown.Add(name);
+                properties.Add(new Property("member." + name, "incomplete", null, shown));
                 continue;
             }
 
@@ -65,6 +69,8 @@ internal sealed partial class Win32PInvoke
             // The number can also be that of put_Name for Name.
             if (comparison.Result == "failed" && named is null && meant.Skip(1).FirstOrDefault(other => CompareNumber(image, table, other, SlotsNamed(image, table, other), value).Result != "failed") is { } also)
                 comparison = Undecided($"{name} can be {target} or {also}. Name the one that is meant in members.");
+            if (comparison.Result == "failed" && named is null && IsCount(name))
+                comparison = Undecided(FormattableString.Invariant($"{name} is {shown}, but {table.Name} has {table.Table.Count} slots. If it means {target}, name it in members."));
             if (comparison.Result == "incomplete")
                 doubt ??= comparison.Reason;
             properties.Add(new Property("member." + name, comparison.Result, slots.Length == 0 ? null : $"{Numbers(slots)} ({method})", shown, comparison.Result == "failed" ? comparison.Reason : null));
@@ -187,17 +193,34 @@ internal sealed partial class Win32PInvoke
             ends.Add(end);
         // Vtblget_Name has no capital letter where the method begins.
         int first = TableAtStart.Match(name).Length;
-        return Enumerable.Range(0, name.Length).Where(start => start == first || IsWordStart(name, start)).OrderBy(start => start == 0 || start == first || name[start - 1] == '_' ? 0 : 1)
+        // SetCurrentName does not stand for get_CurrentName.
+        return Enumerable.Range(0, name.Length).Where(start => (start == first || IsWordStart(name, start)) && !AccessorAtEnd.IsMatch(name[..start])).OrderBy(start => start == 0 || start == first || name[start - 1] == '_' ? 0 : 1)
             .Select(start => (name[..start], ends.Where(end => end > start).Select(end => name[start..end]).ToArray()));
     }
 
+    // MethodCount and NUM_SLOTS, but not SetSize.
+    private static bool IsCount(string name) => IsMadeOf(name, CountWords);
+
+    private static bool IsLast(string name) => IsMadeOf(name, LastWords);
+
+    private static bool IsNone(string name) => IsMadeOf(name, NoneWords) || Plain(name) is "NOTSET" or "NOTFOUND";
+
+    private static bool IsMadeOf(string name, string[] words) => Words(name).ToArray() is var parts &&
+        parts.Any(part => words.Contains(part, StringComparer.OrdinalIgnoreCase)) && parts.All(part => words.Concat(NeutralWords).Contains(part, StringComparer.OrdinalIgnoreCase));
+
+    private static readonly string[] CountWords = ["Count", "Length", "Size", "Total", "Num", "Number", "Max", "End", "Last"], LastWords = ["Last", "Max", "End"],
+        NoneWords = ["None", "No", "Invalid", "Unknown", "Undefined", "Null", "Missing", "Unset", "Empty", "Unused"],
+        NeutralWords = ["Vtbl", "VTable", "Vftbl", "VfTable", "Table", "Slot", "Slots", "Method", "Methods", "Function", "Functions", "Entry", "Entries", "Index", "Value", "Of", "All"];
+
     // Words for such a number. Those for the table mean nothing else, and the last ones say nothing by themselves.
     private const string TableWord = "(?:(?<![A-Za-z])v|V)(?i:table|tbl|ftable|ftbl)",
-        SlotWord = "(?:" + TableWord + "|(?:(?<![A-Za-z])s|S)(?i:lot)|(?:(?<![A-Za-z])o|O)(?i:rdinal)|(?:(?<![A-Za-z])i|I)(?i:ndex|ndice|ndexe))(?i:s)?(?![a-z])",
-        AnyWord = "(?:" + SlotWord + "|(?:(?<![A-Za-z])[mfo]|[MFO])(?i:ethod|unction|ffset)(?i:s)?(?![a-z]))";
+        SlotOnly = "(?:(?<![A-Za-z])s|S)(?i:lot)(?i:s)?(?![a-z])",
+        // Idx, but not the start of IDXGI.
+        IndexWord = "(?:(?:(?<![A-Za-z])[io]|[IO])(?i:(?<=o)rdinals?|(?<=i)(?:ndex|ndexes|ndices))|Idx|(?<![A-Za-z])(?:idx|IDX)(?![A-Z]))(?![a-z])",
+        SlotWords = "(?:" + TableWord + "(?i:s)?(?![a-z])|" + SlotOnly + "|" + IndexWord + ")",
+        AnyWord = "(?:" + SlotWords + "|(?:(?<![A-Za-z])[mfo]|[MFO])(?i:ethod|unction|ffset)(?i:s)?(?![a-z]))";
 
-    private static readonly Regex HasTable = new(TableWord, RegexOptions.CultureInvariant), HasSlot = new(SlotWord, RegexOptions.CultureInvariant),
-        // MethodCount, METHOD_COUNT and NumMethods, but not Resend or Enumerate.
-        HasCount = new("(?:(?<![A-Za-z])|(?=[A-Z]))(?i:count|length|size|total|num|max|end)$|^(?i:total|num|max)(?![a-z])", RegexOptions.CultureInvariant),
-        TableAtStart = new($"^_*{TableWord}_*", RegexOptions.CultureInvariant), WordAtEnd = new($"_*{AnyWord}_*$", RegexOptions.CultureInvariant);
+    private static readonly Regex HasTable = new(TableWord, RegexOptions.CultureInvariant), HasSlot = new(SlotOnly, RegexOptions.CultureInvariant), HasIndex = new(IndexWord, RegexOptions.CultureInvariant),
+        TableAtStart = new($"^_*{TableWord}_*", RegexOptions.CultureInvariant), WordAtEnd = new($"_*{AnyWord}_*$", RegexOptions.CultureInvariant),
+        AccessorAtEnd = new("(?:^|_|[a-z0-9])(?:[SPG]et|[SPG]ut)_?$|(?:^|_)(?:SET|PUT|GET)_?$", RegexOptions.CultureInvariant);
 }

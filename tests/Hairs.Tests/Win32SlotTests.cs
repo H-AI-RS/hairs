@@ -33,6 +33,7 @@ public sealed class Win32SlotTests
         [Guid(43, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IShape_Extra : IUnknown { HRESULT Stroke(); }
         [Guid(44, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IShapeMenu2 : IUnknown { HRESULT Track(); HRESULT Query(); }
         [Guid(45, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface IShellNameW : IUnknown { HRESULT Resolve(); HRESULT GetPath(); }
+        [Guid(46, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] public unsafe interface ICounted : IUnknown { HRESULT get_Count(); HRESULT Add(); }
         public static class Apis { public const uint WIDGET_SLOT_COUNT = 5; public const uint CLEAR = 9; public const uint IWIDGET_DRAW_INDEX = 7;
         """;
 
@@ -60,6 +61,8 @@ public sealed class Win32SlotTests
     [InlineData("const int VtblClear = 4;", "IWidget2", "slot[4]", "passed")]
     [InlineData("const int VtblClear = 10;", "IWidget2", "slot[4]", "failed", "4", "10", "Slot 10 of IWidget2 is Clear.")]
     [InlineData("const int VtblClear = 5;", "IWidget2", "Clear", "failed", "10", "5", "Slot 5 of IWidget2 is GetCount.")]
+    // A property that can only be read has no setter.
+    [InlineData("const int VtblSetCount = 3;", "ICounted", "get_Count", "incomplete", "get_Count", "VtblSetCount", "The names VtblSetCount and get_Count differ. Check that both mean the same.")]
     // Nobody but a person knows which one of two methods is meant.
     [InlineData("const int VtblSet = 6;", "IWidget", "Set", "incomplete", "6 or 7", "6", SeveralSets)]
     [InlineData("const int VtblSet = 8;", "IWidget", "Set", "failed", "6 or 7", "8", "Slot 8 of IWidget is GetObject.")]
@@ -141,9 +144,23 @@ public sealed class Win32SlotTests
     [InlineData("enum WidgetVtbl { Draw = 3 }", "IWidget", "incomplete", "Clear", "slot[4]", null, "The entry names Clear in members, but the enum has no such member.", "Clear=slot[4]")]
     // These are no methods, and no numbers of one.
     [InlineData("enum WidgetVtbl { None = -1, Draw = 3, Count = 10 }", "IWidget", "passed")]
+    [InlineData("enum WidgetVtbl { None, Draw = 3, LastMethod = 9 }", "IWidget", "passed")]
+    [InlineData("enum WidgetVtbl { NotFound = -1, INVALID_SLOT = -2, Draw = 3, Last = 10 }", "IWidget", "passed")]
+    [InlineData("enum WidgetVtbl { Draw = 3, Paint = -1 }", "IWidget", "incomplete", "Paint", null, "-1", "IWidget has no method for Paint. If it means one, name it in members.")]
+    [InlineData("enum WidgetVtbl { Draw = 3, Set = 0 }", "IWidget", "failed", "Set", "6 or 7 (Set)", "0", "Slot 0 of IWidget is QueryInterface.")]
+    [InlineData("enum WidgetVtbl { NotSet = -1, NoSlot = -1, Draw = 3 }", "IWidget", "passed")]
+    [InlineData("enum WidgetVtbl { Draw = 3, None = 5 }", "IWidget", "incomplete", "None", null, "5", "IWidget has no method for None. If it means one, name it in members.")]
+    // ICounted has a property with this name. But the number of slots is none of them.
+    [InlineData("enum CountedVtbl { Add = 4, Count = 3 }", "ICounted", "passed")]
+    [InlineData("enum CountedVtbl { Add = 4, Count = 5 }", "ICounted", "passed")]
+    [InlineData("enum CountedVtbl { Add = 4, Count = 6 }", "ICounted", "incomplete", "Count", "3 (get_Count)", "6", "Count is 6, but ICounted has 5 slots. If it means get_Count, name it in members.")]
+    [InlineData("enum CountedVtbl { Count = 5 }", "ICounted", "incomplete", "Count", "3 (get_Count)", "5", "Count is 5, but ICounted has 5 slots. If it means get_Count, name it in members.")]
+    [InlineData("enum CountedVtbl { Add = 4, Count = 6 }", "ICounted", "failed", "Count", "3 (get_Count)", "6", "ICounted has only the slots 0 to 4.", "Count=get_Count")]
+    [InlineData("enum CountedVtbl { Add = 4, SetSize = 5 }", "ICounted", "incomplete", "SetSize", null, "5", "ICounted has no method for SetSize. If it means one, name it in members.")]
     [InlineData("enum WidgetVtbl { Count = 10 }", "IWidget", "incomplete", "Count", null, "10", "IWidget has no method for Count. If it means one, name it in members.")]
     [InlineData("enum WidgetVtbl { Draw = 3, METHOD_COUNT = 10 }", "IWidget", "passed")]
     [InlineData("enum WidgetVtbl { Draw = 3, MaxSlots = 10 }", "IWidget", "passed")]
+    [InlineData("enum WidgetVtbl { Draw = 3, MaxValue = 10 }", "IWidget", "passed")]
     [InlineData("enum WidgetVtbl { Draw = 3, Resend = 10 }", "IWidget", "incomplete", "Resend", null, "10", "IWidget has no method for Resend. If it means one, name it in members.")]
     [InlineData("enum WidgetVtbl { Draw = 3, Enumerate = 10 }", "IWidget", "incomplete", "Enumerate", null, "10", "IWidget has no method for Enumerate. If it means one, name it in members.")]
     [InlineData("enum WidgetVtbl { Draw = 3, Count = 9 }", "IWidget", "incomplete", "Count", null, "9", "IWidget has no method for Count. If it means one, name it in members.")]
@@ -182,24 +199,57 @@ public sealed class Win32SlotTests
     [InlineData("/// <summary>IWidget2::Clear, not IWidget::Clear.</summary>\nconst int VtblClear = 10;", "?IWidget.Clear, IWidget2.Clear")]
     [InlineData("/// <summary>IShapeFunction::Fill.</summary>\nconst int VtblFillOffset = 24;", "IShapeFunction.Fill")]
     [InlineData("/// <summary>IPanel::put_Visible.</summary>\nconst int VtblVisible = 4;", "IPanel.put_Visible")]
+    [InlineData("/// <summary>AsyncIWidget::Draw.</summary>\nconst int VtblDraw = 99;", "AsyncIWidget.Draw")]
+    [InlineData("/// <summary>In IWidgetVtbl.</summary>\nconst int VtblDraw = 99;", "IWidget.Draw")]
+    // The constant can have a shorter name, or another one for an overload. Then the number has to fit, and a person compares the names.
+    [InlineData("/// <summary>IThing::StartEngine.</summary>\nconst int VtblStart = 5;", "IThing.StartEngine")]
+    [InlineData("/// <summary>IThing::StartEngine.</summary>\nconst int VtblStart = 6;", null)]
+    [InlineData("/// <summary>IWidget2::GetCount.</summary>\nconst int VtblGetCount2 = 5;", "IWidget2.GetCount")]
+    [InlineData("/// <summary>IDXGIFolder::OpenDocument.</summary>\nconst int VtblOpen = 5;", "IDXGIFolder.OpenDocument")]
+    [InlineData("/// <summary>IDXGIFolder::OpenDocument.</summary>\nconst int VtblOpen = 6;", "?IDXGIFolder.Open, IDXGIFolder.OpenDocument")]
+    [InlineData("/// <summary>IDXGIFolder::OpenDocument.</summary>\nconst int VtblOpen = 3;", "?IDXGIFolder.Open, IDXGIFolder.OpenDocument")]
+    [InlineData("/// <summary>Unlike IDXGIFolder::Close.</summary>\nconst int VtblOpen = 3;", "IDXGIFolder.Open")]
+    [InlineData("/// <summary>The index of IDXGIFolder::OpenDocument.</summary>\nconst int Open = 5;", null)]
     // The metadata does not have this method, so Draw would be a guess.
-    [InlineData("/// <summary>IWidget::_Draw.</summary>\nconst int VtblDraw = 3;", null)]
+    [InlineData("/// <summary>IWidget::_Draw.</summary>\nconst int VtblDraw = 3;", "!The metadata does not have this method of IWidget.")]
     // It does not have this interface either, and no other one is meant.
-    [InlineData("/// <summary>ID3D12Device::StartEngine.</summary>\nconst int VtblStartEngine = 5;", null)]
-    [InlineData("// Of ID3D12Device\nconst int VtblStartEngine = 5;", null)]
-    [InlineData("const int ID3D12Device_StartEngine_Slot = 5;", null)]
-    [InlineData("static class ID3D12DeviceVtbl { const int StartEngine = 5; }", null)]
-    [InlineData("static class IWidgetUIVtbl { const int StartEngine = 5; }", null)]
+    [InlineData("/// <summary>ID3D12Device::StartEngine.</summary>\nconst int VtblStartEngine = 5;", "!The metadata has no interface ID3D12Device.")]
+    [InlineData("// Of ID3D12Device\nconst int VtblStartEngine = 5;", "!The metadata has no interface ID3D12Device.")]
+    [InlineData("const int ID3D12Device_StartEngine_Slot = 5;", "!The metadata has no interface ID3D12Device.")]
+    [InlineData("static class ID3D12DeviceVtbl { const int StartEngine = 5; }", "!The metadata has no interface ID3D12Device.")]
+    [InlineData("static class IWidgetUIVtbl { const int StartEngine = 5; }", "!The metadata has no interface IWidgetUI.")]
     [InlineData("static class IWidgetVtbl { const int StartEngine = 5; }", null)]
-    [InlineData("enum ID3D12FolderVtbl { OpenDocument = 5, CloseDocument = 6 }", null)]
-    [InlineData("/// <summary>The slots of ID3D12Folder.</summary>\nenum FolderVtbl { OpenDocument = 5, CloseDocument = 6 }", null)]
-    // Other interfaces end with Folder as well, but none with Methods.
-    [InlineData("static class D3D12FolderVtbl { const int StartEngine = 5; }", null)]
-    [InlineData("static class D3D12Folder11Vtbl { const int StartEngine = 5; }", null)]
-    [InlineData("enum D3D12FolderVtbl { OpenDocument = 5, CloseDocument = 6 }", null)]
-    [InlineData("enum D3D12FolderVtbl { Open, Close, OpenDocument, CloseDocument, GetCount, Print, Save, Count }", null)]
+    [InlineData("enum ID3D12FolderVtbl { OpenDocument = 5, CloseDocument = 6 }", "!The metadata has no interface ID3D12Folder.")]
+    [InlineData("/// <summary>The table of ID3D12Folder. IUnknown comes first.</summary>\nenum ID3D12FolderVtbl { QueryInterface, AddRef, Release, OpenDocument = 5 }", "!The metadata has no interface ID3D12Folder.")]
+    [InlineData("/// <summary>The slots of ID3D12Folder.</summary>\nenum FolderVtbl { OpenDocument = 5, CloseDocument = 6 }", "!The metadata has no interface ID3D12Folder.")]
+    // But each one has these methods.
+    [InlineData("static class ID3D12DeviceVtbl { const int Release = 2; }", "IUnknown.Release")]
+    [InlineData("static class ID3D12DeviceVtbl { const int Release = 3; }", "!The metadata has no interface ID3D12Device.")]
+    [InlineData("static class ID3D12DeviceVtbl {\n // IUnknown\n const int Release = 2;\n const int StartEngine = 9; }", "!The metadata has no interface ID3D12Device.")]
+    [InlineData("/// <summary>Called by IDisposable.Dispose.</summary>\nconst int VtblRelease = 2;", "IUnknown.Release")]
+    [InlineData("/// <summary>Called by IDisposable.Dispose.</summary>\nconst int VtblStartEngine = 5;", "IThing.StartEngine")]
+    [InlineData("/// <summary>One of the IIDs.</summary>\nconst int VtblStartEngine = 5;", "IThing.StartEngine")]
+    [InlineData("/// <summary>For an IDisposable.</summary>\nconst int VtblStartEngine = 5;", "IThing.StartEngine")]
+    [InlineData("/// <summary>For an ICanvas.</summary>\nconst int VtblStartEngine = 5;", "!The metadata has no interface ICanvas.")]
+    // The number of slots is no method, whatever others have.
+    [InlineData("static class ICountedVtbl { const int Count = 5; }", null)]
+    [InlineData("static class ICountedVtbl { const int SlotCount = 5; }", null)]
+    [InlineData("static class ICountedVtbl { const int Count = 3; }", "ICounted.get_Count")]
+    [InlineData("/// <summary>ICounted::get_Count</summary>\nconst int VtblCount = 5;", "ICounted.get_Count")]
+    [InlineData("static class WidgetVtbl { const int Count = 10; }", null)]
+    [InlineData("static class ICountedVtbl { const int SetCount = 3; }", null)]
+    [InlineData("enum ICountedVtbl { QueryInterface, AddRef, Release, get_Count, Add, Count }", "ICounted")]
+    [InlineData("enum IShapeFunctionVtbl { QueryInterface, AddRef, Release, Fill, Count }", "IShapeFunction")]
+    [InlineData("enum IUnknownVtbl { QueryInterface, AddRef, Release, Count }", "IUnknown")]
+    // No interface has these names. Others end with Folder as well, but none with Methods.
+    [InlineData("static class D3D12FolderVtbl { const int StartEngine = 5; }", "IThing.StartEngine")]
+    [InlineData("static class D3D12Folder11Vtbl { const int StartEngine = 6; }", "!No interface is called D3D12Folder11, but others have the method. Add an entry if one of them is meant.")]
+    [InlineData("static class D3D12FolderVtbl { const int OpenDocument = 5; }", "!No interface is called D3D12Folder, but others have the method. Add an entry if one of them is meant.")]
+    [InlineData("enum D3D12FolderVtbl { OpenDocument = 5, CloseDocument = 6 }", "!No interface is called D3D12Folder, but others have these methods. Add an entry if one of them is meant.")]
+    [InlineData("enum D3D12FolderVtbl { Open, Close, OpenDocument, CloseDocument, GetCount, Print, Save, Count }", "!No interface is called D3D12Folder, but others have these methods. Add an entry if one of them is meant.")]
     [InlineData("enum D3D12FolderVtbl { QueryInterface, AddRef, Release, Open, Close, OpenDocument, CloseDocument, GetCuont }", "IDXGIFolder")]
     [InlineData("static class NativeMethodsVtbl { const int StartEngine = 5; }", "IThing.StartEngine")]
+    [InlineData("static class NativeMethodsVtbl { const int OpenDocument = 5; }", "?IDXGIFolder.OpenDocument, IThingNotify.OpenDocument")]
     [InlineData("static class native_methods_vtbl { const int StartEngine = 5; }", "IThing.StartEngine")]
     // Or it only names the interface, as the name itself and the class around it can.
     [InlineData("// Number of Draw in the table of IWidget\nconst int VtblDraw = 3;", "IWidget.Draw")]
@@ -216,6 +266,20 @@ public sealed class Win32SlotTests
     [InlineData("static class DXGIFolderMethodIndices { const int Open = 3; }", "IDXGIFolder.Open")]
     [InlineData("static class ShapeFunctionVtbl { const int Fill = 3; }", "IShapeFunction.Fill")]
     [InlineData("static class IWidget2Vtbl { /// <summary>IThing::Reset</summary>\n const int Reset = 4; }", "IThing.Reset")]
+    // A sentence can mention an interface for another reason. Then a wrong number is only a question.
+    [InlineData("// IWidget\nconst int VtblDraw = 4;", "IWidget.Draw")]
+    [InlineData("/// <summary>The slot of the method in <c>IWidget</c>.</summary>\nconst int VtblDraw = 4;", "IWidget.Draw")]
+    [InlineData("// IWidget2 (inherits IWidget)\nconst int VtblDraw = 4;", "IWidget.Draw")]
+    [InlineData("/// <summary>Draws like IWidget.</summary>\nconst int VtblDraw = 4;", "!IWidget.Draw has the name, but slot 3. Add an entry if it is meant.")]
+    [InlineData("/// <summary>Draws like IWidget.</summary>\nconst int VtblDraw = 3;", "IWidget.Draw")]
+    [InlineData("/// <summary>IDXGIFolder::Close</summary>\nconst int VtblClose = 9;", "IDXGIFolder.Close")]
+    [InlineData("/// <summary>Unlike IDXGIFolder::Close.</summary>\nconst int VtblClose = 9;", "!IDXGIFolder.Close has the name, but slot 4. Add an entry if it is meant.")]
+    [InlineData("/// <summary>Unlike IWidget::GetCount.</summary>\nconst int VtblFolderGetCount = 7;", "?IDXGIFolder.GetCount, IDirect3DFolder9.GetCount, IWidget.GetCount")]
+    [InlineData("// IWidget\nconst int VtblDraw = 3;\nconst int VtblClear = 5;", "IWidget.Clear")]
+    [InlineData("// vtable of IWidget\nconst int Draw = 3;\nconst int Clear = 5;", "!IWidget.Clear has the name, but slot 4. Add an entry if it is meant.")]
+    // The names disagree, so a person has to decide.
+    [InlineData("static class IDXGIFolderVtbl {\n // IDirect3DFolder9\n const int GetCount = 5; }", "?IDXGIFolder.GetCount, IDirect3DFolder9.GetCount")]
+    [InlineData("static class IDXGIFolderVtbl {\n // IDirect3DFolder9\n const int GetCount = 4; }", "IDirect3DFolder9.GetCount")]
     // The headers call IShellNameW just IShellName.
     [InlineData("static class IShellNameVtbl { const int Resolve = 4; }", "IShellNameW.Resolve")]
     [InlineData("static class ShellNameVtbl { const int Resolve = 4; }", "IShellNameW.Resolve")]
@@ -249,11 +313,22 @@ public sealed class Win32SlotTests
     // ShapeMenu is an interface, and IShapeMenu is another one.
     [InlineData("static class ShapeMenuVtbl { const int Track = 3; }", "ShapeMenu.Track")]
     [InlineData("static class ShapeMenuVtbl { const int Track = 4; }", "?IShapeMenu.Track, ShapeMenu.Track")]
+    [InlineData("const int ShapeMenu_Track_Vtbl = 4;", "?IShapeMenu.Track, ShapeMenu.Track")]
+    [InlineData("const int ShapeMenu_Track_Vtbl = 9;", "ShapeMenu.Track")]
     [InlineData("static class ShapeMenuVtbl { const int Query = 3; }", "IShapeMenu.Query")]
     // A short name can be that of several interfaces.
     [InlineData("static class FolderVtbl { const int GetCount = 4; }", "?IDXGIFolder.GetCount, IDirect3DFolder9.GetCount")]
     [InlineData("static class FolderVtbl { const int Close = 4; }", "IDXGIFolder.Close")]
     [InlineData("static class FolderVtbl { const int Close = 5; }", "!IDXGIFolder.Close has the name, but slot 4. Add an entry if it is meant.")]
+    // What is left of the name leads to another interface than the comment.
+    [InlineData("// IWidget\nconst int VtblDraw = 3;\nconst int VtblFolderGetCount = 7;", "?IDXGIFolder.GetCount, IDirect3DFolder9.GetCount, IWidget.GetCount")]
+    [InlineData("// IWidget\nconst int VtblDraw = 3;\nconst int VtblFolderRelease = 2;", "IWidget.Release")]
+    // DXGIVtbl is for the interfaces that begin like this, and ComVtbl for the namespace.
+    [InlineData("static class DXGIVtbl { const int OpenDocument = 5; }", "IDXGIFolder.OpenDocument")]
+    [InlineData("static class DXGIVtbl { const int OpenDocument = 6; }", "!IDXGIFolder.OpenDocument has the name, but slot 5. Add an entry if it is meant.")]
+    [InlineData("static class ComVtbl { const int StartEngine = 5; }", "IThing.StartEngine")]
+    [InlineData("static class VTables { const int Track = 3; }", "?IShapeMenu.Track, IShapeMenu2.Track, ShapeMenu.Track")]
+    [InlineData("const int IDXGIFolder_OpenDocument_VtblIdx = 5;", "IDXGIFolder.OpenDocument")]
     [InlineData("static class PanelVtbl { const int SetOwner = 99; }", "!IPanel.putref_Owner has the name, but slot 5. Add an entry if it is meant.")]
     // Windows has a constant called CLEAR, but it is not in such a table.
     [InlineData("static class WidgetVtbl { const int Clear = 4; }", "IWidget.Clear")]
@@ -268,6 +343,10 @@ public sealed class Win32SlotTests
     [InlineData("// IThingNotify\nconst int VtblHidden = 3;\n\nconst int VtblOpenDocument = 4;", "?IDXGIFolder.OpenDocument, IThingNotify.OpenDocument")]
     [InlineData("// IThingNotify::Hidden\nconst int VtblHidden = 3;\nconst int VtblOpenDocument = 4;", "?IDXGIFolder.OpenDocument, IThingNotify.OpenDocument")]
     [InlineData("#if OLD\n// IThingNotify::OpenDocument\nconst int VtblOpenDocument = 4;\n#else\nconst int VtblOpenDocument = 5;\n#endif", "?IDXGIFolder.OpenDocument, IThingNotify.OpenDocument")]
+    [InlineData("#region IThingNotify\nconst int VtblHidden = 3;\n#endregion\nconst int VtblOpenDocument = 4;", "?IDXGIFolder.OpenDocument, IThingNotify.OpenDocument")]
+    // The comment of the class says less, because it can be about more.
+    [InlineData("/// <summary>The slots of IThingNotify.</summary>\nstatic class Slots { const int OpenDocument = 4; }", "IThingNotify.OpenDocument")]
+    [InlineData("/// <summary>The slots of IThingNotify.</summary>\nstatic class Slots { const int OpenDocument = 5; }", "!IThingNotify.OpenDocument has the name, but slot 4. Add an entry if it is meant.")]
     // If there is only the method, whoever declares it can be meant, and the number has to fit.
     [InlineData("const int VtblStartEngine = 5;", "IThing.StartEngine")]
     [InlineData("const int Vtblget_Name = 9;", "IWidget.get_Name")]
@@ -297,7 +376,11 @@ public sealed class Win32SlotTests
     [InlineData("static class DXGIFolderSlots { const int Open = 3; }", "IDXGIFolder.Open")]
     [InlineData("static class DXGIFolderSlots { const int Open = 4; }", "!IDXGIFolder.Open has the name, but slot 3. Add an entry if it is meant.")]
     [InlineData("static class Direct3DFolderSlots { const int Open = 3; }", "IDirect3DFolder9.Open")]
-    [InlineData("static class Direct3DFolderSlots { const int Open = 4; }", null)]
+    [InlineData("static class Direct3DFolderSlots { const int Open = 4; }", "!IDirect3DFolder9.Open has the name, but slot 3. Add an entry if it is meant.")]
+    [InlineData("static class Direct3DFolderIndex { const int Open = 3; }", "IDirect3DFolder9.Open")]
+    [InlineData("static class Direct3DFolderIndex { const int Open = 4; }", null)]
+    [InlineData("static class DXGIFolderIndex { const int Open = 4; }", null)]
+    [InlineData("static class IDXGIFolderIndex { const int Open = 4; }", "IDXGIFolder.Open")]
     [InlineData("static class WidgetSlots { const int Draw = 3; }", null)]
     [InlineData("const int WidgetDrawIndex = 3;", null)]
     [InlineData("const int ColumnTitleIndex = 3;", null)]
@@ -325,6 +408,9 @@ public sealed class Win32SlotTests
     [InlineData("enum TableVtbl { QueryInterface, AddRef, Release, Draw, Clear }", "IWidget")]
     [InlineData("enum ThingFunctionOrdinals : short { NotifyRelease = 3, StartEngine = 5 }", "IThing")]
     [InlineData("/// <summary>The index of each function of IThingNotify.</summary>\nenum Numbers { OpenDocument = 4, CloseDocument = 5 }", "IThingNotify")]
+    [InlineData("/// <summary>The index of each button for IThingNotify.</summary>\nenum Numbers { OpenDocument, CloseDocument }", null)]
+    [InlineData("/// <summary>The slots of IThingNotify.</summary>\nenum Numbers { OpenDocument, CloseDocument }", "IThingNotify")]
+    [InlineData("/// <summary>The slots of the toolbar for IThingNotify.</summary>\nenum Numbers { OpenDocument, CloseDocument }", "!IThingNotify has these methods, but in other slots. Add an entry if it is meant.")]
     [InlineData("enum DocumentVtbl { OpenDocument = 4, CloseDocument = 5 }", "?IDXGIFolder, IThingNotify")]
     [InlineData("enum FolderVtbl { Open = 3, Close = 4 }", "IDXGIFolder")]
     [InlineData("enum FolderVtbl { Open, Close }", "!IDXGIFolder has these methods, but in other slots. Add an entry if it is meant.")]
@@ -344,10 +430,13 @@ public sealed class Win32SlotTests
     [InlineData("/// <summary>The indexes of the buttons.</summary>\nenum Buttons { Open = 3, Close = 4 }", null)]
     [InlineData("enum FolderSlots { Open = 3, Close = 4 }", null)]
     [InlineData("enum DXGIFolderSlots { Open = 3, Close = 4, Count = 8 }", "IDXGIFolder")]
-    [InlineData("enum DXGIFolderSlots { Open = 3, Close = 5 }", null)]
+    [InlineData("enum DXGIFolderSlots { Open = 3, Close = 5 }", "!IDXGIFolder has these methods, but in other slots. Add an entry if it is meant.")]
+    [InlineData("enum DXGIFolderIndex { Open = 3, Close = 5 }", null)]
     [InlineData("enum DXGIFolderSlots { Open = 3, Close = 4, Print = 5 }", null)]
     [InlineData("enum TableVtbl { Query = 3 }", null)]
     [InlineData("enum TableVtbl { Open = 3, Close = 4, OpenDocumnet = 5 }", "IDXGIFolder")]
+    [InlineData("enum Direct3DFolderVtbl { Open = 3, GetCount = 4, Prnit = 5 }", "IDirect3DFolder9")]
+    [InlineData("enum Direct3DFolderSlots { Open = 3, GetCount = 4, Prnit = 5 }", null)]
     [InlineData("enum TableVtbl { Open = 3, Close = 4, Save = 5, Print = 6 }", null)]
     [InlineData("enum FolderVtbl { Open, Close, Save, Print }", null)]
     [InlineData("enum Folder { OpenDocument, CloseDocument }", null)]
@@ -359,7 +448,7 @@ public sealed class Win32SlotTests
         component.WriteBytes("Windows.Win32.winmd", metadata);
         MemberDeclarationSyntax node = Declared(declaration);
         using var verifier = new Win32PInvoke(component.Root);
-        Win32PInvoke.NamedPlace found = verifier.FindPlace(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata)), NamedValue.Read(node), Win32PInvoke.CommentOf(node), verifier.HeadingOf(node));
+        Win32PInvoke.NamedPlace found = verifier.FindPlace(new("Windows.Win32.winmd", "test", DeterministicVerification.Fingerprint(metadata)), NamedValue.Read(node), Win32PInvoke.CommentsOf(node));
         Assert.Equal(place, found.Choices.Count != 0 ? "?" + string.Join(", ", found.Choices.Select(Short)) : found.Unfit is { } unfit ? "!" + Short(unfit) : found.Reference is not { } reference ? null
             : Short(reference.MetadataType + (reference.Member is { } member ? "." + member : "")));
 
