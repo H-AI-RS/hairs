@@ -938,6 +938,19 @@ public sealed class Win32ComInterfaceTests
         }
     }
 
+    // If nobody knows whether there is such a class, a difference that only matters for one is not certain.
+    [Theory(Timeout = 600000)]
+    [InlineData(null, "incomplete (expected PWSTR, found BSTR). The code depends on the configuration. Select one with --configuration. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
+    [InlineData("Debug", "failed (expected PWSTR, found BSTR). Probe.Listener implements the interface, so Windows can call this method. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
+    [InlineData("Release", "incomplete (expected PWSTR, found BSTR). Windows can read a BSTR like any other text, as long as it does not keep or release it. With ComImport, string becomes BSTR unless MarshalAs says otherwise.")]
+    public void The_build_decides_whether_Windows_calls_a_class(string? configuration, string result)
+    {
+        using var project = new TemporaryComponent();
+        project.Write("Listener.cs", "namespace Probe;\n#if DEBUG\nclass Listener : IWidget { public void Notify(string name) { } }\n#endif\n");
+        Verify(project, Interface("void Notify(string name);").Replace("GeneratedComInterface", Old), Entry(project, "IWidget : IUnknown { HRESULT Notify([In] PWSTR name);"), tier: 2);
+        Assert.Contains("    slot[3].Notify.parameter[0]: " + result, project.Run(["check", "--root", project.Root, .. configuration is null ? [] : new[] { "--configuration", configuration }]).Output);
+    }
+
     // The bases of a base decide on the slots as well.
     [Theory(Timeout = 600000)]
     [InlineData(null, "incomplete")]
