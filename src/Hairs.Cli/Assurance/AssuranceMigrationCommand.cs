@@ -44,7 +44,7 @@ internal static partial class AssuranceCommand
                 [.. AssuranceCandidates.Classify(new AssuranceLines(renamed), scanner.ScanFile(renamed, file.RelativePath))]));
         }
 
-        var signatures = new SignatureMigration(root, scanner, parseOptions, documents.SelectMany(static document => document.Candidates));
+        using var signatures = new SignatureMigration(root, scanner, parseOptions, documents.SelectMany(static document => document.Candidates));
         foreach (MigrationDocument document in documents)
         {
             string desired = signatures.Complete(document, output, error, out Action count);
@@ -83,16 +83,18 @@ internal static partial class AssuranceCommand
     /// </summary>
     /// <param name="candidates">All declarations of the component.</param>
     private sealed class SignatureMigration(
-        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, IEnumerable<AssuranceCandidate> candidates)
+        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, IEnumerable<AssuranceCandidate> candidates) : IDisposable
     {
         private readonly HashSet<(string Reviewer, string Signed)> _asked =
             [.. candidates.Select(ShortSignatureOf).OfType<SignatureHistory.Signature>().Select(static signature => (signature.Reviewer, signature.Meaning.Value))];
         private SignatureHistory? _history;
-        private string? _problem;
-        private bool _read;
+        private string? _closed;
         private int _completed;
         private int _outrun;
         private int _unknown;
+
+        /// <summary>Why the history cannot be used.</summary>
+        private string? Problem => _closed ?? _history?.Problem;
 
         /// <summary>How many signatures a person still has to look at.</summary>
         internal int Open => _outrun + _unknown;
@@ -116,17 +118,17 @@ internal static partial class AssuranceCommand
                 string reviewer = signature.Reviewer;
                 string signed = signature.Meaning.Value;
                 string where = Invariant($"{document.File.RelativePath}({candidate.Unit.DeclarationLine + 1}): {candidate.Unit.Name}");
-                IReadOnlyList<SignatureHistory.Version> versions = History()?.VersionsOf(reviewer, signed) ?? [];
-                if (versions.Count == 0)
+                (SignatureHistory.Version? since, SignatureHistory.Version? other) = History()?.VersionsOf(signature) ?? default;
+                if (since is null || Problem is not null)
                 {
                     unknown++;
-                    if (_history is not null)
+                    if (Problem is null)
                         error.WriteLine($"{where}: no commit has this signature of {reviewer}. Commit it, and run this again.");
                     continue;
                 }
 
                 string body = $"{signature.Meaning.Statement}; {AssuranceVocabulary.FingerprintField}={fingerprint}";
-                if (versions.FirstOrDefault(version => version.Fingerprint != fingerprint) is { } other)
+                if (other is not null)
                 {
                     outrun++;
                     error.WriteLine(other.Fingerprint is null
@@ -137,8 +139,8 @@ internal static partial class AssuranceCommand
                 else
                 {
                     completed++;
-                    output.WriteLine($"  {where}: {signature.Meaning.Statement}, since commit {versions[0].Commit[..7]} by " +
-                        DeterministicVerification.Visible(versions[0].Author));
+                    output.WriteLine($"  {where}: {signature.Meaning.Statement}, since commit {since.Commit[..7]} by " +
+                        DeterministicVerification.Visible(since.Author));
                 }
 
                 lines.Replace(line, AssuranceAnnotation.RenderHumanLine(AssuranceLines.IndentOf(lines[line]), body));
@@ -158,10 +160,10 @@ internal static partial class AssuranceCommand
             if (_completed + Open == 0)
                 return;
 
-            if (_problem is not null)
+            if (Problem is not null)
             {
                 error.WriteLine($"hairs assurance: {Plural(_unknown, "signature")} with six characters cannot be completed. " +
-                    $"Only the whole Git history shows what was signed, but {_problem}.");
+                    $"Only the whole Git history shows what was signed, but {Problem}.");
                 return;
             }
 
@@ -171,13 +173,14 @@ internal static partial class AssuranceCommand
 
         private SignatureHistory? History()
         {
-            if (!_read)
-                _history = SignatureHistory.Read(root, scanner, parseOptions, signature => _asked.Contains(
-                    (signature.Reviewer, signature.Meaning.Value[..AssuranceVocabulary.ShortFingerprintWidth])), out _problem);
+            if (_history is null && _closed is null)
+                _history = SignatureHistory.Open(root, scanner, parseOptions, signature => _asked.Contains(
+                    (signature.Reviewer, signature.Meaning.Value[..AssuranceVocabulary.ShortFingerprintWidth])), out _closed);
 
-            _read = true;
             return _history;
         }
+
+        public void Dispose() => _history?.Dispose();
     }
 
     /// <summary>A source text with the markers of Broiler renamed.</summary>

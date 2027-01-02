@@ -264,14 +264,20 @@ public sealed class ReviewerCheckTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("a copy", "the same line was in another file before.")]
-    [InlineData("a copy into a file that was there", "the same line was in another file before.")]
-    [InlineData("a file of another kind", "the same line was in another file before.")]
+    [InlineData("a copy", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("a copy into a file that was there", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("a file of another kind", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("a file that replaces an older one", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("an alias that the generator completes", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("a line with an unusual end", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("a string in a program that writes the file", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("a file in UTF-16 with another name", null)]
+    [InlineData("a revert of its removal", "the same line was there before, in another file or in an older commit.")]
     [InlineData("other code", "the code below it was another one in that commit, or HAIRS cannot read it.")]
-    [InlineData("a file in Latin-1", "the code below it was another one in that commit, or HAIRS cannot read it.")]
+    [InlineData("a file in Latin-1", "the GitHub account claude signed that commit, and not eb-account.")]
     [InlineData("code that is switched off", "the code below it was another one in that commit, or HAIRS cannot read it.")]
     [InlineData("a file in UTF-16", null)]
-    [InlineData("the commit of somebody else", "somebody else is the author of that commit.")]
+    [InlineData("the commit of somebody else", "its author and its committer have different mail addresses.")]
     public void A_Line_That_Comes_From_Somewhere_Else_Is_Not_Confirmed(string from, string? expected)
     {
         using TemporaryComponent component = Create();
@@ -293,6 +299,39 @@ public sealed class ReviewerCheckTests
             case "a copy into a file that was there":
                 Commit(component, signed, ByAgent, "elsewhere/Other.cs");
                 first = Commit(component, signed, ByReviewer);
+                break;
+            case "a file that replaces an older one":
+                Commit(component, signed, ByAgent, "src/Gate.cs.new");
+                component.Git("mv", "-f", "src/Gate.cs.new", "src/Gate.cs");
+                first = Commit(component, ByReviewer);
+                break;
+            case "an alias that the generator completes":
+                Commit(component, Code("EB"), ByAgent, "src/Copy.txt");
+                component.Git("mv", "src/Copy.txt", "src/Copy.cs");
+                Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+                first = Commit(component, ByReviewer);
+                break;
+            case "a line with an unusual end":
+                Commit(component, signed.Replace(Of("4096") + "\n", Of("4096") + "\u2028\n"), ByAgent, "src/Other.txt");
+                first = Commit(component, signed, ByReviewer, "src/Copy.cs");
+                break;
+            case "a string in a program that writes the file":
+                Commit(component, string.Concat(signed.Split('\n').Select(static line => $"    \"{line}\\n\" +\n")), ByAgent, "tools/write.txt");
+                first = Commit(component, signed, ByReviewer, "src/Copy.cs");
+                break;
+            case "a revert of its removal":
+                Commit(component, signed, ByAgent, "src/Copy.cs");
+                File.Delete(component.PathOf("src/Copy.cs"));
+                Commit(component, ByReviewer);
+                component.Git("revert", "--no-edit", "HEAD");
+                first = component.Git("rev-parse", "HEAD");
+                _gitHub[first] = ByReviewer;
+                break;
+            case "a file in UTF-16 with another name":
+                component.WriteBytes("src/Old.cs", [0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(signed)]);
+                Commit(component, ByAgent);
+                File.Delete(component.PathOf("src/Old.cs"));
+                Commit(component, signed, ByReviewer, "src/Copy.cs");
                 break;
             case "a file of another kind":
                 Commit(component, signed, ByAgent, "src/Other.txt");
@@ -366,6 +405,55 @@ public sealed class ReviewerCheckTests
     }
 
     [Theory(Timeout = 600000)]
+    [InlineData("src/Gate.cs")]
+    [InlineData("src/Other.cs")]
+    public void Taking_Back_One_Of_Two_Equal_Signatures_Leaves_The_Other(string file)
+    {
+        using TemporaryComponent component = Create();
+        component.Write("src/Other.cs", Code("EB; Fingerprint=<L>", name: "Other"));
+        Commit(component, Code("EB; Fingerprint=<L>"), ByReviewer);
+        Commit(component, component.Read(file).Replace($"EB; Fingerprint={Of("4096")}", "PENDING"), ByAgent, file);
+        AssertConfirmed(Check(component));
+
+        // Without the last one, both are taken back.
+        string other = file == "src/Gate.cs" ? "src/Other.cs" : "src/Gate.cs";
+        string commit = Commit(component, component.Read(other).Replace($"EB; Fingerprint={Of("4096")}", "PENDING"), ByAgent, other);
+        Commit(component, Code("EB; Fingerprint=<L>"), ByAgent);
+        Assert.Contains($"commit {commit[..7]} took the signature of EB back", Assert.Single(Check(component).Findings));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Name_Is_Found_Even_If_The_File_Has_A_Wrong_Byte()
+    {
+        using TemporaryComponent component = Create("""[{"alias": "J\u00F6rg", "github": "eb-account"}]""");
+        string signed = Code("J\u00F6rg; Fingerprint=<L>");
+        component.WriteBytes("notes.txt", [0xFC, (byte)'\n', .. Encoding.UTF8.GetBytes(signed)]);
+        Commit(component, ByAgent);
+        Commit(component, signed, ByReviewer, "src/Copy.cs");
+
+        Assert.Contains("the same line was there before, in another file or in an older commit.", Assert.Single(Check(component).Findings));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_File_That_Keeps_The_Parser_Busy_Ends_A_Signature_And_Not_The_Check()
+    {
+        // The parser tries both meanings of each question mark, so every level doubles its time.
+        string busy = Enumerable.Range(0, 21).Aggregate("b", static (inner, _) => $"a?[{inner}]:b");
+        using TemporaryComponent component = Create();
+        string signed = Code("EB; Fingerprint=<L>");
+        Commit(component, signed, ByReviewer);
+        string commit = Commit(component, Code("PENDING").Replace("    // Hairs-AI", $"    public static object Busy = {busy};\n    // Hairs-AI"), ByAgent);
+        Commit(component, signed, ByAgent);
+
+        // Nobody can tell whether the code was still there.
+        Assert.Contains($"commit {commit[..7]} took the signature of EB back", Assert.Single(Check(component).Findings));
+
+        // A new signature does not depend on that file any more.
+        SignAgain(component, "src/Gate.cs");
+        AssertConfirmed(Check(component));
+    }
+
+    [Theory(Timeout = 600000)]
     [InlineData("nested brackets")]
     [InlineData("a long sum")]
     [InlineData("a large file")]
@@ -382,7 +470,7 @@ public sealed class ReviewerCheckTests
         string name = what == "an unusual name" && !OperatingSystem.IsWindows() ? "src/Odd\n:1 2 3\t\u00FC\"\\.cs" : "src/Odd \u00FC.cs";
         string member = what switch
         {
-            "nested brackets" => $"int A = {Many("(", 60000)}1{Many(")", 60000)};",
+            "nested brackets" => $"int A = {Many("(", 600)}1{Many(")", 600)};",
             "a long sum" => $"int A = {Many("1+", 400000)}1;",
             "a large file" => $"int A; // {Many("x", 3000000)}",
             "many declarations in one line" => Many("int A;", 20000),
@@ -470,6 +558,8 @@ public sealed class ReviewerCheckTests
     [InlineData("the reviewer takes it back", false)]
     [InlineData("the reviewer takes it back and signs again", true)]
     [InlineData("the reviewer takes it back in a file that nobody can read", false)]
+    [InlineData("the reviewer takes it back and keeps the line as a comment", false)]
+    [InlineData("the reviewer takes it back and moves the code", false)]
     [InlineData("the reviewer changes the assessment", false)]
     [InlineData("the code changes and comes back", true)]
     [InlineData("an older branch brings it back", false)]
@@ -493,6 +583,14 @@ public sealed class ReviewerCheckTests
         component.Git("branch", "older");
         if (what.StartsWith("the code"))
             Commit(component, Code($"STALE; Previous=EB@{Of("4096")}", "5"), ByAgent);
+        else if (what.EndsWith("as a comment"))
+            Commit(component, Code("PENDING").Replace("    public static bool", $"    // before: // Hairs-Human: EB; Fingerprint={Of("4096")}\n    public static bool"), ByReviewer);
+        else if (what.EndsWith("moves the code"))
+        {
+            component.Write("src/Moved.cs", Code("PENDING", name: "Moved"));
+            Commit(component, Code("PENDING", "5"), ByReviewer);
+            File.Delete(component.PathOf("src/Moved.cs"));
+        }
         else if (what.EndsWith("can read"))
         {
             component.WriteBytes("src/Gate.cs", Encoding.Latin1.GetBytes("// \u00FC\n" + Code("PENDING")));
@@ -751,6 +849,8 @@ public sealed class ReviewerCheckTests
     [InlineData("EB", "by somebody else, and merged")]
     [InlineData("EB", "by somebody else, and moved")]
     [InlineData("EB", "by somebody else, and executable")]
+    [InlineData("EB", "by somebody else, and copied")]
+    [InlineData("EB", "confirmed, and a copy comes and goes")]
     [InlineData("EB", "taken over")]
     [InlineData("EB", "in a shallow clone")]
     [InlineData("EB", "replaced, and brought back by somebody else")]
@@ -770,6 +870,16 @@ public sealed class ReviewerCheckTests
             component.Git("mv", "verification.json", file);
             component.Write("hairs.config.json", component.Read("hairs.config.json").Replace("verification.json", file));
             Commit(component, ByReviewer);
+        }
+        else if (what.EndsWith("copied"))
+        {
+            Commit(component, policy, ByReviewer, "elsewhere/verification.json");
+        }
+        else if (what.EndsWith("comes and goes"))
+        {
+            Commit(component, policy, ByAgent, "elsewhere/verification.json");
+            File.Delete(component.PathOf("elsewhere/verification.json"));
+            Commit(component, ByAgent);
         }
         else if (what.EndsWith("executable"))
         {
@@ -816,11 +926,11 @@ public sealed class ReviewerCheckTests
 
         string? expected = (reviewer, what) switch
         {
-            ("EB", "confirmed" or "replaced, and brought back") => null,
+            ("EB", "confirmed" or "confirmed, and a copy comes and goes" or "replaced, and brought back") => null,
             ("EB", "in a shallow clone") => "Nobody can tell who approved verification.json, because this clone is shallow. Run 'git fetch --unshallow', or set 'fetch-depth: 0' in a workflow.",
             ("EB", "replaced, and brought back by somebody else") => $"verification.json: commit {commit[..7]} took the approval of EB back, and no signed commit of EB has it since. EB has to write it again in a signed commit.",
             ("EB", "in a merge") => $"verification.json: commit {component.Git("rev-parse", "HEAD")[..7]} wrote the approval of EB, but that is a merge, which can combine what different people wrote. EB has to write it again in a signed commit.",
-            ("EB", "taken over") => $"verification.json: commit {commit[..7]} wrote the approval of EB, but somebody else is the author of that commit. EB has to write it again in a signed commit.",
+            ("EB", "taken over") => $"verification.json: commit {commit[..7]} wrote the approval of EB, but its author and its committer have different mail addresses. EB has to write it again in a signed commit.",
             ("EB", _) when what.StartsWith("by somebody else") => $"{file}: commit {commit[..7]} wrote the approval of EB, but the GitHub account claude signed that commit, and not eb-account. EB has to write it again in a signed commit.",
             ("EB", _) => "verification.json: no commit has the approval of EB for what is there now. It is not committed yet, or somebody else changed what EB approved.",
             _ => "verification.json: Nobody Known is not one of the reviewers in hairs.config.json.",

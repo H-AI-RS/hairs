@@ -26,7 +26,8 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
     internal sealed record Result(string File, int Line, string Unit, string Reviewer, string? Commit, string? Problem);
 
     /// <param name="Unit">The signed declaration, or null for the verification policy.</param>
-    private sealed record Claim(AssuranceCorpusUnit? Unit, string Alias, Trace Trace, Func<Origin, bool> IsCarried);
+    /// <param name="Meaning">What the signature says. A policy says it with its content.</param>
+    private sealed record Claim(AssuranceCorpusUnit? Unit, string Alias, Meaning Meaning, Trace Trace);
 
     internal int Confirmed => Results.Count(static result => result.Problem is null);
 
@@ -42,28 +43,22 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
         string root, AssuranceComponentConfig config, AssurancePlan plan, string? policyReviewer, CommitLookup lookup)
     {
         IReadOnlyList<(AssuranceCorpusUnit Unit, Signature Signature)> signed = SignaturesOf(plan);
-        var claims = new List<Claim>();
-        SignatureHistory? history = null;
-        if (signed.Count > 0)
-        {
-            CSharpParseOptions parseOptions = CSharpAssuranceScanner.OptionsFor(
-                config.PreprocessorSymbols ?? CSharpAssuranceScanner.DefaultPreprocessorSymbols);
-            HashSet<Meaning> asked = [.. signed.Select(static pair => pair.Signature.Meaning)];
-            history = Read(root, AssuranceCommand.ScannerFor(config), parseOptions, signature => asked.Contains(signature.Meaning), out string? problem);
-            if (history is null)
-                return Unknown(config, signed, problem!);
+        string? policy = policyReviewer is null ? null : config.VerificationPolicy;
+        if (signed.Count == 0 && policy is null)
+            return new ReviewerCheck([], []);
 
-            claims.AddRange(signed.Select(pair => new Claim(
-                pair.Unit, pair.Signature.Reviewer, history.TraceOf(pair.Signature.Meaning), origin => history.IsCarried(pair.Signature.Meaning, origin))));
-        }
+        CSharpParseOptions parseOptions = CSharpAssuranceScanner.OptionsFor(
+            config.PreprocessorSymbols ?? CSharpAssuranceScanner.DefaultPreprocessorSymbols);
+        HashSet<Meaning> asked = [.. signed.Select(static pair => pair.Signature.Meaning)];
+        using SignatureHistory? history = Open(
+            root, AssuranceCommand.ScannerFor(config), parseOptions, signature => asked.Contains(signature.Meaning), out string? closed);
+        if (history is null)
+            return Unknown(config, signed, closed!);
 
-        if (config.VerificationPolicy is { } policy && policyReviewer is not null)
-        {
-            if (TraceOfFile(root, policy, out string? problem) is not { } trace)
-                return Unknown(config, signed, problem!);
-
-            claims.Add(new Claim(null, policyReviewer, trace, static _ => false));
-        }
+        List<Claim> claims = [.. signed.Select(pair => new Claim(
+            pair.Unit, pair.Signature.Reviewer, pair.Signature.Meaning, history.TraceOf(pair.Signature.Meaning)))];
+        if (policy is not null)
+            claims.Add(new Claim(null, policyReviewer!, default, history.TraceOfFile(policy)));
 
         Dictionary<string, string> accounts = config.Reviewers.ToDictionary(static reviewer => reviewer.Alias, static reviewer => reviewer.GitHub, StringComparer.Ordinal);
         string[] commits = [.. claims
@@ -73,15 +68,18 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
             .OrderByDescending(static origin => origin.Position)
             .Select(static origin => origin.Commit)
             .Distinct(StringComparer.Ordinal)];
+        if (history.Problem is { } incomplete)
+            return Unknown(config, signed, incomplete);
+
         if (lookup(root, commits, out string? failure) is not { } answers)
             return Unknown(config, signed, failure!);
 
         List<(Claim Claim, string? Commit, string? Problem)> judged = [.. claims.Select(claim =>
         {
-            (string? commit, string? problem) = Judge(root, claim, accounts.GetValueOrDefault(claim.Alias), answers, ref failure);
+            (string? commit, string? problem) = Judge(history, claim, accounts.GetValueOrDefault(claim.Alias), answers);
             return (claim, commit, problem);
         })];
-        return (history?.Problem ?? failure) is { } incomplete ? Unknown(config, signed, incomplete) : new ReviewerCheck(
+        return history.Problem is { } unread ? Unknown(config, signed, unread) : new ReviewerCheck(
             [.. judged.Where(static one => one.Claim.Unit is not null).Select(static one => ResultFor(one.Claim.Unit!, one.Claim.Alias, one.Commit, one.Problem))],
             [.. judged.Where(static one => one.Problem is not null)
                 .GroupBy(static one => (IsUnit: one.Claim.Unit is not null, one.Problem))
@@ -102,7 +100,7 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
 
     /// <summary>The commit that decides, and why it is not enough, or null if it is.</summary>
     private static (string? Commit, string? Problem) Judge(
-        string root, Claim claim, string? account, IReadOnlyDictionary<string, CommitSignature> answers, ref string? failure)
+        SignatureHistory history, Claim claim, string? account, IReadOnlyDictionary<string, CommitSignature> answers)
     {
         List<Origin> origins = claim.Trace.Origins;
         (string alias, string what) = (claim.Alias, claim.Unit is null ? "the approval" : "the signature");
@@ -126,7 +124,7 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
                 continue;
             }
 
-            if (WithdrawalAfter(root, claim.Trace, origin, ref failure) is not { } later)
+            if (history.WithdrawalAfter(claim.Trace, origin, removal => claim.Unit is null || history.IsTakenBack(removal, claim.Meaning)) is not { } later)
                 return (origin.Commit, null);
 
             withdrawal ??= later;
@@ -144,10 +142,11 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
         {
             Doubt.Merge => "that is a merge, which can combine what different people wrote.",
             Doubt.AliasAlone => "only as an alias, which does not say for which code it is.",
-            Doubt.NoCode => "the code below it was another one in that commit, or HAIRS cannot read it.",
             _ when Against(answers[origin.Commit], account) is { } reason => reason,
-            Doubt.OtherAuthor => "somebody else is the author of that commit.",
-            _ => claim.IsCarried(origin) ? "the same line was in another file before." : null,
+            Doubt.OtherAuthor => "its author and its committer have different mail addresses.",
+            _ when claim.Unit is null => null,
+            _ when !history.HasCode(origin, claim.Meaning) => "the code below it was another one in that commit, or HAIRS cannot read it.",
+            _ => history.IsCarried(claim.Trace, origin, claim.Meaning) ? "the same line was there before, in another file or in an older commit." : null,
         };
     }
 

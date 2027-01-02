@@ -294,25 +294,25 @@ If the history is incomplete or GitHub does not answer, the check fails. On a co
 - A commit that nobody signed. All commits that GitHub writes with "Rebase and merge" are like that.
 - A commit that GitHub signed itself. That happens with an edit on the website and with "Squash and merge". It is no proof, because a program with the reviewer's token can do the same. Use "Create a merge commit" for pull requests with signatures.
 - A merge commit, even one of the reviewer. Git can combine a signature from one branch with code from another one.
-- A commit of somebody else that the reviewer only took over, for example with a rebase or a cherry-pick.
-- A commit that copies code together with a signature from another place.
-- A signature that somebody took back later. That is every commit that removes it and leaves the code.
+- A commit whose author and committer have different mail addresses. That happens if the reviewer takes over the commit of somebody else, for example with a rebase or a cherry-pick.
+- A commit that brings code along with a signature that was there before, in another file or in an older commit. A copy and a revert do that.
+- A signature that somebody took back later. That is every commit that removes it and leaves the code. If another declaration with the same text still has it, it stays valid.
 
 **To repair a signature,** write `PENDING` on its line and commit that. Then sign again, run `generate`, and commit with your key. If the commit is only on your computer, it is enough to sign it now:
 
 ```bash
-git commit --amend --no-edit -S
+git commit --amend --no-edit --reset-author -S
 ```
 
 To repair the approval of a policy, remove the file in one commit, and bring it back in a signed one.
 
 **What it does not find:**
 - Whether an account belongs to a person. List only people.
-- What you sign without looking. A squash on your computer and a revert are commits of your own. They confirm every signature in your name that they write. The same goes for a commit that you take over if it names you as its author, and anybody can write your name there.
+- What you sign without looking. If you squash the commits of other people on your computer, the new commit is yours, and it confirms every signature in your name that it writes. The same goes for a commit that you take over if it names you as its author, and anybody can write your name there.
 - A signature on a copy. If two declarations have the same text, a signature for one of them is valid for the other.
 - A change of the list itself. In a pull request, the configuration comes from the pull request as well. `hairs supply-chain` lists the file, so a change needs a review.
 
-HAIRS does not read versions of a file with more than 2 MB or 500 nested brackets, and it does not confirm signatures in them.
+HAIRS does not read versions of a file with more than 2 MB, and it gives up on one after 10 seconds. It does not confirm a signature that depends on such a version.
 
 ### Updating From Six Characters
 
@@ -329,7 +329,7 @@ hairs assurance generate --root .
 - If somebody exchanged the code for other code with the same six characters, the line becomes `STALE`, and the output names the commit. Look closely at how that happened. The same goes for a version that HAIRS cannot read.
 - It leaves a signature alone that is not committed yet. Commit it and run `migrate` again.
 - If the component [lists its reviewers](#who-wrote-a-signature), each of them has to commit the result for their own signatures, even if they signed the older commits. `git add --patch` picks the lines. Read them before, because the commit confirms all of them. If somebody else has committed the result already, revert that commit first.
-- A declaration with a preprocessor directive inside has another fingerprint now, because the end of the directive counts as well. Its signature becomes `STALE`.
+- A declaration with a preprocessor directive inside has another fingerprint now, because different code had the same one. Its signature becomes `STALE`.
 
 Everybody who works on a component has to update at the same time. An older version takes the whole fingerprint for another version of the code, and `generate` would then mark the signatures as `STALE`. A review session of the wizard has to be finalized with the version that prepared it.
 

@@ -115,6 +115,18 @@ public sealed class AssuranceScannerComponentTests
     // The header of a type ends with its brace, and not with the last token before it.
     [InlineData("class D\n#if X\n : A\n#else\n : B\n#endif\n{ }", "class D\n#if X\n : Evil\n#else\n : B\n#endif\n{ }", "N.C.D")]
     [InlineData("record struct D(int P)\n#if X\n : I\n#endif\n{ }", "record struct D(int P)\n{ }", "N.C.D")]
+    // A comment that begins in disabled text hides the code behind it where that text is compiled.
+    [InlineData("static int M(int a) {\n#if X\n// no limit\n#endif\nif (a > 5) return 5; /* */ return a; }", "static int M(int a) {\n#if X\n/* no limit\n#endif\nif (a > 5) return 5; /* */ return a; }", "N.C.M(int)")]
+    [InlineData("static int M(int a) {\n#if X\n/**/\n#endif\nif (a > 5) return 5; /* */ return a; }", "static int M(int a) {\n#if X\n/*/\n#endif\nif (a > 5) return 5; /* */ return a; }", "N.C.M(int)")]
+    // A declaration can begin in another way where another branch is compiled.
+    [InlineData("#if X\ninternal\n#else\npublic\n#endif\nstatic int M() => 1;", "#if X\n[A] internal\n#else\npublic\n#endif\nstatic int M() => 1;", "N.C.M()")]
+    [InlineData("#if X\ninternal\n#else\npublic\n#endif\nstatic int M() => 1;", "#if Y\ninternal\n#else\npublic\n#endif\nstatic int M() => 1;", "N.C.M()")]
+    [InlineData("#if !X\nstatic int A() => 1;\nprivate\n#else\npublic\n#endif\nstatic int M() => 1;", "#if !Y\nstatic int A() => 1;\nprivate\n#else\npublic\n#endif\nstatic int M() => 1;", "N.C.M()")]
+    [InlineData("#if X\ninternal\n#else\n#if Y\nprivate\n#else\npublic\n#endif\n#endif\nstatic int M() => 1;", "#if X\n[A] internal\n#else\n#if Y\nprivate\n#else\npublic\n#endif\n#endif\nstatic int M() => 1;", "N.C.M()")]
+    [InlineData("#if X\nclass D : A\n#else\nclass D : B\n#endif\n{ }", "#if X\nclass D : Evil\n#else\nclass D : B\n#endif\n{ }", "N.C.D")]
+    // What this version of the parser does not understand.
+    [InlineData("static int M() { return 1; }", "static int M() { return 1; $ }", "N.C.M()")]
+    [InlineData("static int M() { return 1;\n#if X $\n#endif\n}", "static int M() { return 1;\n#if X\n#endif\n}", "N.C.M()")]
     public void Different_Code_Around_A_Directive_Has_Different_Fingerprints(string signed, string changed, string name)
     {
         static string In(string member) => $"namespace N;\npublic static class C\n{{\n{member}\n}}\n";
@@ -127,13 +139,26 @@ public sealed class AssuranceScannerComponentTests
             Unit(In(signed).Replace("\n#", "\n   # ").Replace("#endif", "#endif // the end").Replace("\n", "\r\n"), name).Fingerprint);
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("#if !X\nstatic int M() => 1;\n#endif", "#if !Y\nstatic int M() => 1;\n#endif")]
+    [InlineData("#if X\nstatic int M() => 2;\n#else\nstatic int M() => 1;\n#endif", "static int M() => 1;")]
+    [InlineData("#if X\nstatic int A() => 2;\n#endif\n#pragma warning disable CS1\n/* a comment */ static int M() {\n#if Y\n#else\n#endif\nreturn 1; }", "static int M() {\n#if Y\n#else\n#endif\nreturn 1; }")]
+    public void A_Directive_Around_A_Whole_Declaration_Is_Not_Its_Own(string text, string alone)
+    {
+        static string In(string member) => $"namespace N;\npublic static class C\n{{\n{member}\n}}\n";
+
+        Assert.Equal(Unit(In(alone), "N.C.M()").Fingerprint, Unit(In(text), "N.C.M()").Fingerprint);
+    }
+
     [Fact(Timeout = 600000)]
-    public void A_Disabled_Statement_Behind_The_Last_One_Belongs_To_The_Program()
+    public void A_Disabled_Statement_Before_Or_Behind_The_Others_Belongs_To_The_Program()
     {
         const string Program = "System.Console.WriteLine(1);\n";
         string signed = Unit(Program, AssuranceVocabulary.TopLevelStatements).Fingerprint;
 
         Assert.NotEqual(signed, Unit(Program + "#if X\nSystem.IO.File.Delete(\"a\");\n#endif\n", AssuranceVocabulary.TopLevelStatements).Fingerprint);
+        Assert.NotEqual(signed, Unit("#if X\nSystem.IO.File.Delete(\"a\");\n#endif\n" + Program, AssuranceVocabulary.TopLevelStatements).Fingerprint);
+        Assert.Equal(signed, Unit("// a comment\n" + Program, AssuranceVocabulary.TopLevelStatements).Fingerprint);
         Assert.NotEqual(signed, Unit(Program + "#if X\nSystem.IO.File.Delete(\"a\");\n#endif\nclass C;\n", AssuranceVocabulary.TopLevelStatements).Fingerprint);
         Assert.Equal(signed, Unit(Program + "// a comment\nclass C;\n", AssuranceVocabulary.TopLevelStatements).Fingerprint);
     }

@@ -3,11 +3,10 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Unicode;
 using System.Threading;
 using Hairs.Assurance;
 using Hairs.Language.CSharp;
@@ -19,23 +18,21 @@ namespace Hairs.Cli.Assurance;
 /// What the Git history says about signatures: which version of a declaration somebody signed, and which commit wrote
 /// the signature.
 /// </summary>
-internal sealed class SignatureHistory
+/// <remarks>
+/// It looks at old files as text first. It reads the code of one only if an answer depends on it, because a commit stays
+/// in the history for good, also one with a small file that keeps the parser busy for hours.
+/// </remarks>
+internal sealed class SignatureHistory : IDisposable
 {
     /// <summary>Any human line that does not read PENDING, with the marker of HAIRS or the older one of Broiler.</summary>
     private const string Signed =
         "(Hairs|Broiler)-Human:[[:space:]]*([^P[:space:]]|P([^E]|$)|PE([^N]|$)|PEN([^D]|$)|PEND([^I]|$)|PENDI([^N]|$)|PENDIN([^G]|$)|PENDING[^[:space:]])";
 
     /// <summary>
-    /// Larger or more deeply nested code can cost the parser minutes, or more stack than a thread can have. Somebody
-    /// could put such a file into the history once, and no later commit gets it out again. So it counts as unreadable.
+    /// Code can nest as deep as the file is long. Each byte needs up to 500 bytes of stack then, and a thread cannot have
+    /// more than 2 GB. Larger files count as unreadable.
     /// </summary>
-    private const int MostBytes = 2 << 20, MostNesting = 500;
-
-    /// <summary>
-    /// Without brackets, as in a long sum, code can nest as deep as the file is long. Each byte needs up to 500 bytes of
-    /// stack then. Most files are small enough for the usual stack.
-    /// </summary>
-    private const int StackPerByte = 750, UsualStack = 64 << 20;
+    private const int MostBytes = 2 << 20, StackPerByte = 750, LeastStack = 16 << 20;
 
     /// <summary>What Git writes as the mode of a submodule.</summary>
     private const string Submodule = "160000";
@@ -43,29 +40,30 @@ internal sealed class SignatureHistory
     /// <summary>Stands for a file that does not exist before or after a commit.</summary>
     private const string Nothing = "";
 
-    private static readonly Regex Line = new(
-        @"(?:Hairs|Broiler)-(?<kind>AI|Human):(?<body>[^\r\n]*)", RegexOptions.CultureInvariant);
-
-    private static readonly Regex MachineValue = new(@"(?:^|;)\s*Fingerprint=(?<value>[^;\s]+)", RegexOptions.CultureInvariant);
+    // C# has more line breaks than the two that everybody knows.
+    private static readonly Regex Marker = new(
+        @"(?:Hairs|Broiler)-(?<kind>AI|Human):(?<body>[^\r\n\u0085\u2028\u2029]*)", RegexOptions.CultureInvariant);
 
     private readonly string _root;
     private readonly CSharpAssuranceFileScanner _scanner;
     private readonly CSharpParseOptions _parseOptions;
     private readonly Func<Signature, bool> _matters;
     private readonly Git.Objects _objects;
-    private readonly Dictionary<string, FileVersion> _files = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<Line>> _lines = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Code?> _code = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<Meaning>> _anywhere = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ILookup<Meaning, string>> _sources = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string, string), bool> _isAncestor = [];
+    private Dictionary<Meaning, Trace>? _traces;
+    private Dictionary<Meaning, Version>? _first;
     private readonly Dictionary<(string Reviewer, string Short), List<Version>> _versions = [];
-    private readonly Dictionary<Meaning, Trace> _traces = [];
-    private readonly HashSet<Meaning> _seen = [];
-    private readonly Dictionary<string, HashSet<string>> _declared = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, HashSet<Meaning>> _inParent = new(StringComparer.Ordinal);
+
+    /// <summary>How long a file may keep the parser busy. Each one that takes longer leaves less for the next.</summary>
+    private TimeSpan _patience = TimeSpan.FromSeconds(10);
 
     private SignatureHistory(
-        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, Func<Signature, bool> matters, Git.Objects objects) =>
-        (_root, _scanner, _parseOptions, _matters, _objects) = (root, scanner, parseOptions, matters, objects);
-
-    /// <summary>Why an answer of this object cannot be used, for example because this clone does not have all files.</summary>
-    internal string? Problem { get; private set; }
+        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, Func<Signature, bool> matters) =>
+        (_root, _scanner, _parseOptions, _matters, _objects) = (root, scanner, parseOptions, matters, new Git.Objects(root));
 
     /// <summary>What a human line says: who approves which version, and what they assess.</summary>
     /// <param name="Statement">The alias, and the reviewer's own assessment if there is one.</param>
@@ -95,84 +93,80 @@ internal sealed class SignatureHistory
         /// <summary>An alias does not say what it is for. A merge or a rebase can put it above other code.</summary>
         AliasAlone,
 
-        /// <summary>The code below it was another one in this commit, or nobody can read it.</summary>
-        NoCode,
-
-        /// <summary>Somebody else made the change, and the committer has only taken it over.</summary>
+        /// <summary>Somebody else may have made the change, and the committer has only taken it over.</summary>
         OtherAuthor,
     }
 
-    /// <summary>A commit that wrote a signature.</summary>
-    /// <param name="Position">Its place in the history. A later commit has a higher one.</param>
-    /// <param name="CanBeCarried">
-    /// Whether the code came with the same commit, so that the line could have been in another file before.
-    /// </param>
-    internal sealed record Origin(string Commit, string? Parent, int Position, Doubt Doubt, bool CanBeCarried);
-
-    /// <summary>What became of a signature, or of the content of a file.</summary>
-    /// <param name="Origins">The commits that wrote it, oldest first.</param>
-    /// <param name="Withdrawals">The commits that took it back, oldest first.</param>
-    internal sealed record Trace(List<Origin> Origins, List<string> Withdrawals);
-
-    /// <param name="Signatures">Those above a declaration.</param>
-    /// <param name="Unread">All others. Nobody can tell which code they are for.</param>
-    private sealed record FileVersion(IReadOnlyList<Signature> Signatures, IReadOnlyList<Signature> Unread, bool IsReadable)
-    {
-        internal IEnumerable<Signature> All => Signatures.Concat(Unread);
-
-        internal HashSet<Meaning> Meanings { get; } = [.. Signatures.Concat(Unread).Select(static signature => signature.Meaning)];
-    }
-
-    private sealed record FileChange(string Before, string After);
+    /// <param name="Before">The ID of the content before the commit.</param>
+    internal sealed record FileChange(string Path, string Before, string After);
 
     /// <param name="ByParent">
     /// The changed files, once for each parent. If there are fewer entries than parents, the merge has the human lines
     /// of one of its parents, so it has written none of them.
     /// </param>
-    private sealed record Change(string Commit, string[] Parents, bool HasOtherAuthor, string Author, List<List<FileChange>> ByParent)
+    internal sealed record Change(string Commit, string[] Parents, bool HasOtherAuthor, string Author, List<List<FileChange>> ByParent)
     {
         internal IEnumerable<FileChange> Files => ByParent.SelectMany(static files => files);
 
-        internal bool IsMerge => Parents.Length > 1;
-
         internal bool DiffersFromAllParents => ByParent.Count >= Parents.Length;
+
+        internal Doubt DoubtAbout(bool isAlone) =>
+            Parents.Length > 1 ? Doubt.Merge : isAlone ? Doubt.AliasAlone : HasOtherAuthor ? Doubt.OtherAuthor : Doubt.None;
     }
 
-    /// <summary>
-    /// The first two versions that <paramref name="reviewer"/> signed with these six characters, each with its first
-    /// commit. Two mean that somebody exchanged the code below a signature, or a coincidence. Both need a person.
-    /// </summary>
-    internal IReadOnlyList<Version> VersionsOf(string reviewer, string signed) =>
-        _versions.TryGetValue((reviewer, signed), out List<Version>? versions) ? versions : [];
-
-    /// <summary>
-    /// Completing a fingerprint and moving a declaration do not write a signature, because they repeat what somebody has
-    /// stated before. Removing it while the code stays takes it back.
-    /// </summary>
-    internal Trace TraceOf(Meaning meaning) => _traces.GetValueOrDefault(meaning) ?? new Trace([], []);
-
-    /// <summary>
-    /// Whether the same line was already in the parent commit, in any file. A commit that copies or renames a file only
-    /// carries such a line along.
-    /// </summary>
-    internal bool IsCarried(Meaning meaning, Origin origin)
+    /// <summary>A commit that wrote something.</summary>
+    /// <param name="Position">Its place in the history. A commit comes behind all those that it builds on.</param>
+    /// <param name="Files">Where.</param>
+    internal sealed record Origin(Change Change, int Position, Doubt Doubt, IReadOnlyList<FileChange> Files)
     {
-        if (!origin.CanBeCarried || origin.Parent is not { } parent)
-            return false;
-
-        if (!_inParent.TryGetValue(parent, out HashSet<Meaning>? lines))
-        {
-            byte[]? found = Git.Ask(_root, out _, out string? problem, "grep", "-a", "-h", "-F", "--no-color", "--no-recurse-submodules", "-e", "-Human:", parent, "--", ":(top)");
-            Problem ??= problem;
-            lines = [.. Git.Text(found ?? []).Split('\n')
-                .Select(static line => TryText(Encoding.Latin1.GetBytes(line), out string text) ? text : line)
-                .SelectMany(SignaturesInText)
-                .Select(static signature => signature.Meaning)];
-            _inParent[parent] = lines;
-        }
-
-        return lines.Contains(meaning);
+        internal string Commit => Change.Commit;
     }
+
+    /// <summary>A commit that removed something. That alone does not take it back: the code can be gone as well.</summary>
+    internal sealed record Removal(Change Change, int Position, IReadOnlyList<FileChange> Files);
+
+    /// <summary>What became of a signature, or of the content of a file, oldest first.</summary>
+    internal sealed record Trace(List<Origin> Origins, List<Removal> Removals);
+
+    /// <summary>A signature as it stands in a text.</summary>
+    /// <param name="Stands">
+    /// Whether it has a comment of its own, as HAIRS writes it, and is not a part of a string or of another comment. In a
+    /// file that HAIRS cannot read, nobody can tell, so every one counts.
+    /// </param>
+    private readonly record struct Line(Signature Signature, bool Stands);
+
+    /// <param name="Declared">The fingerprints of all declarations.</param>
+    /// <param name="Signatures">The signatures above them.</param>
+    private sealed record Code(HashSet<string> Declared, IReadOnlyCollection<Signature> Signatures);
+
+    /// <summary>Why the answers of this object cannot be used, for example because this clone does not have all files.</summary>
+    internal string? Problem
+    {
+        get => field ?? _objects.Problem;
+        private set => field ??= value;
+    }
+
+    /// <summary>
+    /// Opens the history of the whole repository up to the current commit, or returns null and the reason. It has to be
+    /// complete, because the first commit of an incomplete one looks as if all signatures came with it.
+    /// </summary>
+    /// <param name="matters">
+    /// Selects the signatures that somebody asks about. The others are left out, because one commit can bring millions.
+    /// </param>
+    internal static SignatureHistory? Open(
+        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, Func<Signature, bool> matters, out string? problem)
+    {
+        if (Git.Run(root, out problem, "rev-parse", "--is-shallow-repository") is not { } shallow)
+            return null;
+
+        if (Git.Text(shallow).Trim() == "false")
+            return new SignatureHistory(root, scanner, parseOptions, matters);
+
+        problem = "this clone is shallow. Run 'git fetch --unshallow', or set 'fetch-depth: 0' in a workflow";
+        return null;
+    }
+
+    public void Dispose() => _objects.Dispose();
 
     /// <summary>What a human line approves, or null if it approves nothing.</summary>
     /// <param name="current">The whole fingerprint of the code below the line.</param>
@@ -194,53 +188,172 @@ internal sealed class SignatureHistory
     }
 
     /// <summary>
-    /// Reads every version of a source file in which somebody added or changed a signature, in the whole repository and
-    /// up to the current commit. It fails if the history is not complete, because its first commit then looks as if all
-    /// signatures came with it.
+    /// What the history knows of a signature with six characters: the first commit that has exactly this one, and another
+    /// version that its reviewer signed with the same six. The other one means that somebody exchanged the code below the
+    /// signature, or a coincidence, or that nobody can tell. Each of them needs a person.
     /// </summary>
-    /// <param name="matters">
-    /// Selects the signatures that somebody asks about. The others are left out, because one commit can bring millions.
-    /// </param>
-    internal static SignatureHistory? Read(
-        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, Func<Signature, bool> matters, out string? problem)
+    internal (Version? Since, Version? Other) VersionsOf(Signature signature)
     {
-        if (ChangesOf(root, out problem, "--text", $"-G{Signed}", "HEAD", "--", ":(top,icase)*.cs") is not { } changes)
-            return null;
-
-        using var objects = new Git.Objects(root);
-        var history = new SignatureHistory(root, scanner, parseOptions, matters, objects);
-        OnThread(UsualStack, () =>
+        if (_first is null)
         {
-            for (int position = 0; position < changes.Count; position++)
-                history.Add(changes[position], position);
-        });
-        problem = objects.Problem;
-        return problem is null ? history : null;
+            _first = [];
+            foreach (Change change in SignatureChanges())
+            {
+                // Git does not list the commit before this one if it cannot search the file there, as in UTF-16.
+                foreach (string id in change.Files.Select(static file => file.Before).Where(static id => id != Nothing).Distinct(StringComparer.Ordinal))
+                    AddVersions(id, change.Parents[0], change.Author);
+
+                foreach (string id in change.Files.Select(static file => file.After).Distinct(StringComparer.Ordinal))
+                {
+                    foreach (Line line in LinesOf(id).Where(static line => line.Stands))
+                        _first.TryAdd(line.Signature.Meaning, new Version(null, change.Commit, change.Author));
+
+                    AddVersions(id, change.Commit, change.Author);
+                }
+            }
+        }
+
+        return (_first.GetValueOrDefault(signature.Meaning),
+            _versions.GetValueOrDefault(KeyOf(signature))?.Find(version => version.Fingerprint != signature.Version));
+    }
+
+    private static (string, string) KeyOf(Signature signature) =>
+        (signature.Reviewer, signature.Meaning.Value[..AssuranceVocabulary.ShortFingerprintWidth]);
+
+    private void AddVersions(string id, string commit, string author)
+    {
+        foreach (IGrouping<Signature, Line> group in LinesOf(id).Where(static line => line.Stands).GroupBy(static line => line.Signature))
+        {
+            if (!_versions.TryGetValue(KeyOf(group.Key), out List<Version>? versions))
+                _versions[KeyOf(group.Key)] = versions = [];
+
+            // With two of them, it is already clear that a person has to look.
+            if (versions.Count > 1)
+                continue;
+
+            string?[] signed = group.Key.IsWhole ? [group.Key.Meaning.Value]
+                : CodeOf(id) is { } code ? [.. code.Signatures.Where(signature => signature.Meaning == group.Key.Meaning && signature.IsAlone == group.Key.IsAlone).Select(static signature => signature.Version)]
+                : [null];
+            if (!group.Key.IsWhole && signed.Length < group.Count())
+                signed = [.. signed, null];
+
+            foreach (string? fingerprint in signed.Where(fingerprint => versions.TrueForAll(version => version.Fingerprint != fingerprint)).Distinct())
+                versions.Add(new Version(fingerprint, commit, author));
+        }
     }
 
     /// <summary>
-    /// What became of the current content of a file, or null and the reason. A commit that only moves the file, or
-    /// changes its mode, neither writes the content nor takes it back.
+    /// The commits that wrote a signature, and those that removed it. Completing a fingerprint and moving a declaration
+    /// write none, because they repeat what somebody has stated before.
     /// </summary>
-    internal static Trace? TraceOfFile(string root, string path, out string? problem)
+    internal Trace TraceOf(Meaning meaning)
     {
-        if (Git.Run(root, out problem, "hash-object", "--", path) is not { } hash)
-            return null;
+        if (_traces is null)
+        {
+            _traces = [];
+            IReadOnlyList<Change> changes = SignatureChanges();
+            for (int position = 0; position < changes.Count; position++)
+                AddTraces(_traces, changes[position], position);
+        }
 
-        string id = Git.Text(hash).Trim();
-        if (ChangesOf(root, out problem, $"--find-object={id}", "HEAD") is not { } changes)
-            return null;
+        return _traces.GetValueOrDefault(meaning) ?? new Trace([], []);
+    }
 
+    private void AddTraces(Dictionary<Meaning, Trace> traces, Change change, int position)
+    {
+        (ILookup<Meaning, FileChange> Before, ILookup<Meaning, FileChange> After)[] byParent =
+            [.. change.ByParent.Select(files => (Standing(files, static file => file.Before), Standing(files, static file => file.After)))];
+        HashSet<Meaning> whole = [.. change.Files.Select(static file => file.After).Distinct(StringComparer.Ordinal).SelectMany(LinesOf)
+            .Where(static line => line.Stands && !line.Signature.IsAlone).Select(static line => line.Signature.Meaning)];
+        foreach (Meaning meaning in byParent.SelectMany(static parent => parent.Before.Concat(parent.After)).Select(static lines => lines.Key).Distinct())
+        {
+            if (!traces.TryGetValue(meaning, out Trace? trace))
+                traces[meaning] = trace = new Trace([], []);
+
+            if (change.DiffersFromAllParents && Array.TrueForAll(byParent, parent => parent.After.Contains(meaning) && !parent.Before.Contains(meaning)))
+                trace.Origins.Add(new Origin(change, position, change.DoubtAbout(isAlone: !whole.Contains(meaning)), [.. byParent[0].After[meaning].Distinct()]));
+            else if (Array.Find(byParent, parent => parent.Before[meaning].Count() > parent.After[meaning].Count()) is { Before: { } before })
+                trace.Removals.Add(new Removal(change, position, [.. before[meaning].Distinct()]));
+        }
+
+        ILookup<Meaning, FileChange> Standing(List<FileChange> files, Func<FileChange, string> side) => files
+            .SelectMany(file => LinesOf(side(file)).Where(static line => line.Stands).Select(line => (line.Signature.Meaning, file)))
+            .ToLookup(static entry => entry.Meaning, static entry => entry.file);
+    }
+
+    /// <summary>Whether the signature stood above the code that it names, and named it itself.</summary>
+    internal bool HasCode(Origin origin, Meaning meaning) => origin.Files.Any(file => CodeOf(file.After) is { } code &&
+        code.Signatures.Any(signature => signature.Meaning == meaning && signature is { IsAlone: false, Version: not null }));
+
+    /// <summary>
+    /// Whether the commit brought the code along with its signature, from another place or from an older commit. A copy
+    /// and a revert do that. If the code was there before, somebody has signed it.
+    /// </summary>
+    internal bool IsCarried(Trace trace, Origin origin, Meaning meaning)
+    {
+        if (origin.Change.Parents is not [{ } parent, ..] || origin.Files.Any(file => CodeOf(file.Before)?.Declared.Contains(meaning.Value) == true))
+            return false;
+
+        if (trace.Origins[0] != origin || trace.Removals.Exists(removal => removal.Position < origin.Position))
+            return true;
+
+        if (!_anywhere.TryGetValue(parent, out HashSet<Meaning>? lines))
+        {
+            byte[]? found = Git.Ask(_root, out _, out string? problem,
+                "grep", "-a", "-h", "-F", "--no-color", "--no-recurse-submodules", "-e", "-AI:", "-e", "-Human:", parent, "--", ":(top)");
+            Problem = problem;
+            _anywhere[parent] = lines = [.. LinesIn(TextOf(found ?? [], out _), isReadable: true).Select(static line => line.Signature.Meaning)];
+        }
+
+        return lines.Contains(meaning);
+    }
+
+    /// <summary>
+    /// Whether a commit took a signature back: it removed the line and left the code. Another declaration with the same
+    /// text can have the same signature. As long as it stands there, it is valid.
+    /// </summary>
+    internal bool IsTakenBack(Removal removal, Meaning meaning) =>
+        !StandsIn(removal.Change.Commit, meaning) &&
+        removal.Files.Concat(removal.Change.Files).Any(file => CodeOf(file.After) is not { } code || code.Declared.Contains(meaning.Value));
+
+    private bool StandsIn(string commit, Meaning meaning)
+    {
+        if (!_sources.TryGetValue(commit, out ILookup<Meaning, string>? sources))
+        {
+            byte[]? found = Git.Ask(_root, out _, out string? problem,
+                "grep", "-a", "-l", "-z", "-F", "--full-name", "--no-color", "--no-recurse-submodules", "-e", "-Human:", commit, "--", ":(top,icase)*.cs");
+            Problem = problem;
+            Dictionary<string, string> files = FilesOf(commit);
+            _sources[commit] = sources = Git.Text(found ?? []).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Select(name => files.GetValueOrDefault(name[(commit.Length + 1)..], Nothing))
+                .Distinct(StringComparer.Ordinal)
+                .SelectMany(id => LinesOf(id).Where(static line => line.Stands).Select(line => (line.Signature.Meaning, id)))
+                .ToLookup(static entry => entry.Meaning, static entry => entry.id);
+        }
+
+        return sources[meaning].Distinct(StringComparer.Ordinal).Any(id => CodeOf(id)?.Signatures.Any(signature => signature.Meaning == meaning) == true);
+    }
+
+    /// <summary>
+    /// What became of the current content of a file. A commit that moves or copies the file, or changes its mode, does not
+    /// write the content. It is taken back when no file has it any more.
+    /// </summary>
+    internal Trace TraceOfFile(string path)
+    {
         var trace = new Trace([], []);
+        byte[]? hash = Git.Run(_root, out string? problem, "hash-object", "--", path);
+        Problem = problem;
+        string id = Git.Text(hash ?? []).Trim();
+        IReadOnlyList<Change> changes = hash is null ? [] : ChangesOf($"--find-object={id}", "HEAD");
         for (int position = 0; position < changes.Count; position++)
         {
             Change change = changes[position];
-            int[] more = [.. change.ByParent.Select(files => files.Count(file => file.After == id) - files.Count(file => file.Before == id))];
-            if (change.DiffersFromAllParents && Array.TrueForAll(more, static count => count > 0))
-                trace.Origins.Add(new Origin(change.Commit, change.Parents.FirstOrDefault(), position,
-                    change.IsMerge ? Doubt.Merge : change.HasOtherAuthor ? Doubt.OtherAuthor : Doubt.None, CanBeCarried: false));
-            else if (Array.Exists(more, static count => count < 0))
-                trace.Withdrawals.Add(change.Commit);
+            bool isThere = FilesOf(change.Commit).ContainsValue(id);
+            bool wasThere = Array.Exists(change.Parents, parent => FilesOf(parent).ContainsValue(id));
+            if (isThere && !wasThere)
+                trace.Origins.Add(new Origin(change, position, change.DoubtAbout(isAlone: false), []));
+            else if (wasThere && !isThere)
+                trace.Removals.Add(new Removal(change, position, []));
         }
 
         return trace;
@@ -250,59 +363,65 @@ internal sealed class SignatureHistory
     /// The commit that took something back after <paramref name="origin"/> had written it, or null. Whoever writes the
     /// same again later cannot rely on the older commit.
     /// </summary>
-    internal static string? WithdrawalAfter(string root, Trace trace, Origin origin, ref string? problem)
+    internal string? WithdrawalAfter(Trace trace, Origin origin, Func<Removal, bool> isTakenBack) => Enumerable.Reverse(trace.Removals)
+        .TakeWhile(removal => removal.Position > origin.Position)
+        .FirstOrDefault(removal => IsAncestor(origin.Commit, removal.Change.Commit) && isTakenBack(removal))?.Change.Commit;
+
+    private bool IsAncestor(string older, string newer)
     {
-        foreach (string commit in Enumerable.Reverse(trace.Withdrawals))
+        if (!_isAncestor.TryGetValue((older, newer), out bool answer))
         {
-            Git.Ask(root, out bool isOlder, out string? failure, "merge-base", "--is-ancestor", origin.Commit, commit);
-            problem ??= failure;
-            if (isOlder)
-                return commit;
+            Git.Ask(_root, out answer, out string? problem, "merge-base", "--is-ancestor", older, newer);
+            Problem = problem;
+            _isAncestor[(older, newer)] = answer;
         }
 
-        return null;
+        return answer;
+    }
+
+    /// <summary>The IDs of all files in a commit, by their path.</summary>
+    private Dictionary<string, string> FilesOf(string commit)
+    {
+        byte[]? tree = Git.Run(_root, out string? problem, "ls-tree", "-r", "-z", "--full-tree", commit);
+        Problem = problem;
+        return Git.Text(tree ?? []).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Select(static entry => entry.Split('\t', 2))
+            .ToDictionary(static entry => entry[1], static entry => entry[0].Split(' ')[2], StringComparer.Ordinal);
     }
 
     /// <summary>
-    /// The commits with a change that <paramref name="filter"/> selects, oldest first, or null and the reason. It fails if
-    /// the history is not complete.
+    /// The commits with a source file in which somebody added, changed or removed a signature, oldest first. Each of them
+    /// has all its source files, because the code can move to one without a signature.
     /// </summary>
-    private static List<Change>? ChangesOf(string root, out string? problem, params string[] filter)
+    private IReadOnlyList<Change> SignatureChanges() =>
+        ChangesOf("--text", $"-G{Signed}", "--pickaxe-all", "HEAD", "--", ":(top,icase)*.cs");
+
+    private IReadOnlyList<Change> ChangesOf(params string[] filter)
     {
-        if (Git.Run(root, out problem, "rev-parse", "--is-shallow-repository") is not { } shallow)
-            return null;
-
-        if (Git.Text(shallow).Trim() != "false")
-        {
-            problem = "this clone is shallow. Run 'git fetch --unshallow', or set 'fetch-depth: 0' in a workflow";
-            return null;
-        }
-
         // A merge is compared with each of its parents, because it can contain changes of its own.
-        if (Git.Run(root, out problem, ["log", "--full-history", "--reverse", "--topo-order", "-m", "--no-ext-diff", "--no-textconv",
-                "--no-renames", "--no-color", "--raw", "--no-abbrev", "-z", "--format=%x01%H%x00%P%x00%ae%x00%ce%x00%an", .. filter]) is not { } log)
-        {
-            return null;
-        }
-
-        string[] parts = Git.Text(log).Split('\0');
+        byte[]? log = Git.Run(_root, out string? problem, ["log", "--full-history", "--reverse", "--topo-order", "-m", "--no-ext-diff",
+            "--no-textconv", "--no-renames", "--no-color", "--raw", "--no-abbrev", "-z", "--format=%x01%H%x00%P%x00%ae%x00%ce%x00%an", .. filter]);
+        Problem = problem;
+        string[] parts = Git.Text(log ?? []).Split('\0');
         var changes = new List<Change>();
         for (int at = 0; at + 4 < parts.Length;)
         {
             string commit = parts[at].TrimStart('\n', '\x01');
-            string[] parents = parts[at + 1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            bool hasOtherAuthor = !string.Equals(parts[at + 2], parts[at + 3], StringComparison.OrdinalIgnoreCase);
             if (changes.Count == 0 || changes[^1].Commit != commit)
-                changes.Add(new Change(commit, parents, hasOtherAuthor, parts[at + 4], []));
+            {
+                changes.Add(new Change(commit, parts[at + 1].Split(' ', StringSplitOptions.RemoveEmptyEntries),
+                    !string.Equals(parts[at + 2], parts[at + 3], StringComparison.OrdinalIgnoreCase),
+                    Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(parts[at + 4])), []));
+            }
 
             changes[^1].ByParent.Add([]);
 
-            // Behind each of these comes a name, which can have any character. A submodule has the ID of a commit that
+            // Behind each of these comes a path, which can have any character. A submodule has the ID of a commit that
             // this repository does not have.
             for (at += 5; at + 1 < parts.Length && parts[at].TrimStart('\n').StartsWith(':'); at += 2)
             {
                 string[] entry = parts[at].TrimStart('\n', ':').Split(' ');
-                changes[^1].ByParent[^1].Add(new FileChange(IdOf(entry[0], entry[2]), IdOf(entry[1], entry[3])));
+                changes[^1].ByParent[^1].Add(new FileChange(parts[at + 1], IdOf(entry[0], entry[2]), IdOf(entry[1], entry[3])));
             }
         }
 
@@ -311,208 +430,145 @@ internal sealed class SignatureHistory
         static string IdOf(string mode, string id) => mode is Submodule or "000000" ? Nothing : id;
     }
 
-    private static void WithStackFor(byte[] bytes, Action action)
-    {
-        if (bytes.Length * StackPerByte <= UsualStack)
-            action();
-        else
-            OnThread(bytes.Length * StackPerByte, action);
-    }
+    private byte[] BytesOf(string id) => id == Nothing ? [] : _objects.Read(id) ?? [];
 
-    private static void OnThread(int stack, Action action)
+    private IReadOnlyList<Line> LinesOf(string id)
     {
-        ExceptionDispatchInfo? failure = null;
-        var thread = new Thread(() =>
+        if (!_lines.TryGetValue(id, out IReadOnlyList<Line>? lines))
         {
-            try
-            {
-                action();
-            }
-            catch (Exception exception)
-            {
-                failure = ExceptionDispatchInfo.Capture(exception);
-            }
-        }, stack);
-        thread.Start();
-        thread.Join();
-        failure?.Throw();
-    }
-
-    private void Add(Change change, int position)
-    {
-        FileVersion[] before = [.. change.Files.Select(static file => file.Before).Distinct(StringComparer.Ordinal).Select(VersionOf)];
-        foreach (Signature signature in before.SelectMany(static version => version.All))
-        {
-            // Git does not list the commit before this one if the file was in UTF-16 there.
-            AddVersion(signature, change.Parents[0], change.Author);
-            _seen.Add(signature.Meaning);
+            byte[] bytes = BytesOf(id);
+            string text = TextOf(bytes, out bool isText);
+            _lines[id] = lines = [.. LinesIn(text, isReadable: isText && bytes.Length <= MostBytes)];
         }
 
-        string[] files = [.. change.Files.Select(static file => file.After).Distinct(StringComparer.Ordinal)];
-        foreach (string file in files)
-        {
-            bool isInAParent = !change.DiffersFromAllParents || change.ByParent.Exists(changed => !changed.Exists(one => one.After == file));
-            string[] old = [.. change.Files.Where(one => one.After == file).Select(static one => one.Before)];
-            foreach (Signature signature in VersionOf(file).All)
-            {
-                AddVersion(signature, change.Commit, change.Author);
-                if (isInAParent || Array.Exists(before, version => version.Meanings.Contains(signature.Meaning)))
-                    continue;
-
-                // A line that is new in every file that HAIRS can read can still come from one that it cannot.
-                bool canBeCarried = (old.Contains(Nothing) || _seen.Contains(signature.Meaning)) &&
-                    !Array.Exists(old, id => Declares(id, signature.Meaning.Value) == true);
-                AddOrigin(signature.Meaning, new Origin(
-                    change.Commit, change.Parents.FirstOrDefault(), position, DoubtAbout(signature, change), canBeCarried));
-            }
-        }
-
-        HashSet<Meaning> after = [.. files.SelectMany(file => VersionOf(file).Meanings)];
-        _seen.UnionWith(after);
-        foreach (Meaning meaning in before.SelectMany(static version => version.Meanings).Distinct())
-        {
-            if (_traces.TryGetValue(meaning, out Trace? trace) && !after.Contains(meaning) && Array.Exists(files, file => Declares(file, meaning.Value) != false))
-                trace.Withdrawals.Add(change.Commit);
-        }
+        return lines;
     }
 
-    private static Doubt DoubtAbout(Signature signature, Change change) =>
-        change.IsMerge ? Doubt.Merge
-        : signature.IsAlone ? Doubt.AliasAlone
-        : signature.Version is null ? Doubt.NoCode
-        : change.HasOtherAuthor ? Doubt.OtherAuthor
-        : Doubt.None;
-
-    private void AddVersion(Signature signature, string commit, string author)
+    /// <summary>The signatures in a text, wherever they stand: also in a string, in a region that a directive disables, or in a file of another kind.</summary>
+    private IEnumerable<Line> LinesIn(string text, bool isReadable)
     {
-        string? fingerprint = signature.IsWhole ? signature.Meaning.Value : signature.Version;
-        (string, string) key = (signature.Reviewer, signature.Meaning.Value[..AssuranceVocabulary.ShortFingerprintWidth]);
-
-        if (!_versions.TryGetValue(key, out List<Version>? versions))
-            _versions[key] = versions = [];
-
-        // With two of them, it is already clear that a person has to look.
-        if (versions.Count == 0 || versions.Count == 1 && versions[0].Fingerprint != fingerprint)
-            versions.Add(new Version(fingerprint, commit, Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(author))));
-    }
-
-    private void AddOrigin(Meaning meaning, Origin origin)
-    {
-        if (!_traces.TryGetValue(meaning, out Trace? trace))
-            _traces[meaning] = trace = new Trace([], []);
-
-        // The same line can stand in many places of one commit.
-        if (trace.Origins.Count == 0 || trace.Origins[^1] != origin)
-            trace.Origins.Add(origin);
-    }
-
-    private FileVersion VersionOf(string id)
-    {
-        if (_files.TryGetValue(id, out FileVersion? version))
-            return version;
-
-        byte[] bytes = id == Nothing ? [] : _objects.Read(id) ?? [];
-        bool isReadable = TryText(bytes, out string text) && IsReadable(bytes);
-        Signature[] written = [.. SignaturesInText(text)];
-        var read = new List<Signature>();
-        if (isReadable && written.Length > 0)
-        {
-            WithStackFor(bytes, () =>
-            {
-                read.AddRange(SignaturesInCode(text, id));
-                if (text.Contains("Broiler-", StringComparison.Ordinal))
-                    read.AddRange(SignaturesInCode(AssuranceCommand.WithHairsMarkers(text, _parseOptions), id));
-            });
-        }
-
-        HashSet<(Meaning, bool)> known = [.. read.Select(static signature => (signature.Meaning, signature.IsAlone))];
-        return _files[id] = new FileVersion(
-            [.. read.Distinct()], [.. written.Where(line => !known.Contains((line.Meaning, line.IsAlone)))], isReadable);
-    }
-
-    private IEnumerable<Signature> SignaturesInCode(string text, string id) =>
-        AssuranceCandidates.Classify(new AssuranceLines(text), _scanner.ScanFile(text, id))
-            .Select(static candidate => SignatureOf(candidate.Annotation, candidate.Unit.Fingerprint))
-            .OfType<Signature>()
-            .Where(_matters);
-
-    /// <summary>Whether a file has this version of a declaration, or null if HAIRS cannot read the file.</summary>
-    private bool? Declares(string id, string fingerprint)
-    {
-        if (id == Nothing)
-            return false;
-
-        if (!VersionOf(id).IsReadable)
-            return null;
-
-        if (!_declared.TryGetValue(id, out HashSet<string>? fingerprints))
-        {
-            byte[] bytes = _objects.Read(id) ?? [];
-            TryText(bytes, out string text);
-            _declared[id] = fingerprints = [];
-            WithStackFor(bytes, () => fingerprints.UnionWith(_scanner.ScanFile(text, id).Units.Select(static unit => unit.Unit.Fingerprint)));
-        }
-
-        return fingerprints.Contains(fingerprint);
-    }
-
-    /// <summary>
-    /// The signatures in a text, wherever they stand: in code that HAIRS cannot read, in a region that a directive
-    /// disables, or in a file of another kind.
-    /// </summary>
-    private IEnumerable<Signature> SignaturesInText(string text)
-    {
+        const string Field = AssuranceVocabulary.FingerprintField + "=";
         string? machine = null;
-        for (Match match = Line.Match(text); match.Success; match = match.NextMatch())
+        for (Match match = Marker.Match(text); match.Success; match = match.NextMatch())
         {
-            string body = match.Groups["body"].Value;
-            if (match.Groups["kind"].Value == "AI")
+            string[] parts = match.Groups["body"].Value.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            string? value = Array.Find(parts, static part => part.StartsWith(Field, StringComparison.Ordinal))?[Field.Length..];
+
+            // In a string, more text can follow without a break.
+            int digits = value?.AsSpan().IndexOfAnyExcept("0123456789ABCDEF") ?? -1;
+            if (digits is AssuranceVocabulary.FingerprintWidth or AssuranceVocabulary.ShortFingerprintWidth)
+                value = value![..digits];
+
+            string? above = machine;
+            machine = match.Groups["kind"].Value == "AI" ? value : null;
+            if (match.Groups["kind"].Value == "Human" && parts.Length > 0 && AssuranceVocabulary.IsAlias(parts[0]) &&
+                SignatureOf(parts[0], parts.Skip(1).Where(static part => !part.StartsWith(Field, StringComparison.Ordinal)), value, above) is { } signature &&
+                _matters(signature))
             {
-                machine = MachineValue.Match(body) is { Success: true } value ? value.Groups["value"].Value : null;
-                continue;
+                yield return new Line(signature, !isReadable || HasItsOwnComment(text, match.Index));
             }
-
-            string[] parts = body.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            const string field = AssuranceVocabulary.FingerprintField + "=";
-            if (parts.Length == 0 || !AssuranceVocabulary.IsAlias(parts[0]))
-                continue;
-
-            string? written = parts.FirstOrDefault(static part => part.StartsWith(field, StringComparison.Ordinal))?[field.Length..];
-            Signature? signature = SignatureOf(parts[0], parts.Skip(1).Where(static part => !part.StartsWith(field, StringComparison.Ordinal)), written, machine);
-            machine = null;
-            if (signature is { } found && _matters(found))
-                yield return found;
         }
     }
 
-    private static bool IsReadable(byte[] bytes)
+    private static bool HasItsOwnComment(string text, int marker)
     {
-        if (bytes.Length > MostBytes)
+        int at = marker - 3;
+        if (at < 0 || string.CompareOrdinal(text, at, "// ", 0, 3) != 0)
             return false;
 
-        int nesting = 0;
-        foreach (byte value in bytes)
+        while (at > 0 && text[at - 1] is not ('\r' or '\n'))
         {
-            if (value is (byte)'(' or (byte)'[' or (byte)'{')
-                nesting++;
-            else if (nesting > 0 && value is (byte)')' or (byte)']' or (byte)'}')
-                nesting--;
-
-            if (nesting > MostNesting)
+            if (!char.IsWhiteSpace(text[--at]))
                 return false;
         }
 
         return true;
     }
 
-    /// <summary>
-    /// The text of a file, and whether HAIRS can read it. If not, at least the markers show. That is also so for UTF-16,
-    /// where each of their letters has a zero beside it.
-    /// </summary>
-    private static bool TryText(byte[] bytes, out string text)
+    /// <summary>The text of a file, and whether it is one for HAIRS. If not, its lines are still good enough to find a signature.</summary>
+    private static string TextOf(byte[] bytes, out bool isText)
     {
-        bool isText = AssuranceSourceText.TryDecode(bytes, out AssuranceSourceText? source, out _);
-        text = isText ? source!.Text : Encoding.Latin1.GetString(bytes).Replace("\0", string.Empty, StringComparison.Ordinal);
-        return isText;
+        isText = AssuranceSourceText.TryDecode(bytes, out AssuranceSourceText? source, out _);
+        if (isText)
+            return source!.Text;
+
+        if (bytes is [0xFF, 0xFE, ..])
+            return Encoding.Unicode.GetString(bytes);
+
+        if (bytes is [0xFE, 0xFF, ..])
+            return Encoding.BigEndianUnicode.GetString(bytes);
+
+        // One wrong byte must not hide the others, so each line counts for itself.
+        var text = new StringBuilder(bytes.Length);
+        foreach (Range range in bytes.AsSpan().Split((byte)'\n'))
+        {
+            ReadOnlySpan<byte> line = bytes.AsSpan(range);
+            text.Append((Utf8.IsValid(line) ? Encoding.UTF8 : Encoding.Latin1).GetString(line)).Append('\n');
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>What a version of a file declares, or null if HAIRS cannot read it.</summary>
+    private Code? CodeOf(string id)
+    {
+        if (!_code.TryGetValue(id, out Code? code))
+        {
+            byte[] bytes = BytesOf(id);
+            _code[id] = code = bytes.Length <= MostBytes && AssuranceSourceText.TryDecode(bytes, out AssuranceSourceText? source, out _)
+                ? InTime(bytes.Length * StackPerByte, () => CodeIn(source!.Text))
+                : null;
+        }
+
+        return code;
+    }
+
+    private Code CodeIn(string text)
+    {
+        var signatures = new Dictionary<int, Signature>();
+        HashSet<string> declared = Read(text);
+        if (text.Contains("Broiler-", StringComparison.Ordinal))
+            Read(AssuranceCommand.WithHairsMarkers(text, _parseOptions));
+
+        return new Code(declared, signatures.Values);
+
+        HashSet<string> Read(string version)
+        {
+            AssuranceScannedFile file = _scanner.ScanFile(version, string.Empty);
+            foreach (AssuranceCandidate candidate in AssuranceCandidates.Classify(new AssuranceLines(version), file))
+            {
+                if (SignatureOf(candidate.Annotation, candidate.Unit.Fingerprint) is { } signature && _matters(signature))
+                    signatures.TryAdd(candidate.Annotation!.HumanLine, signature);
+            }
+
+            return [.. file.Units.Select(static unit => unit.Unit.Fingerprint)];
+        }
+    }
+
+    /// <summary>
+    /// Runs something with enough stack, and returns null if it fails or takes too long. Nothing can stop the parser, so
+    /// its thread goes on then until the program ends.
+    /// </summary>
+    private T? InTime<T>(int stack, Func<T> read)
+        where T : class
+    {
+        T? result = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = read();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // Somebody has committed this. Whatever is wrong with it, HAIRS cannot read it.
+            }
+        }, Math.Max(stack, LeastStack)) { IsBackground = true };
+        thread.Start();
+        if (thread.Join(_patience))
+            return result;
+
+        _patience = TimeSpan.FromSeconds(Math.Max(_patience.TotalSeconds / 2, 0.5));
+        return null;
     }
 }

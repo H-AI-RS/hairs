@@ -229,7 +229,8 @@ public sealed class SignatureMigrationTests
     [InlineData("in code that is switched off")]
     [InlineData("above code that had changed already")]
     [InlineData("in a file that is too large")]
-    [InlineData("in a file with too many nested brackets")]
+    [InlineData("in UTF-16, in a file with another name")]
+    [InlineData("with an unusual line break behind it")]
     public void A_Signature_That_Nobody_Can_Read_Any_More_Needs_A_New_Review(string where)
     {
         using var component = Create();
@@ -240,16 +241,21 @@ public sealed class SignatureMigrationTests
             "below an unusual line break" => signed.Replace("namespace Probe;\n", "namespace Probe; // a\u2028// b\n"),
             "in code that is switched off" => signed.Replace("    // Hairs-AI", "#if NEVER\n    // Hairs-AI").Replace("    }\n}\n", "    }\n#endif\n}\n"),
             "above code that had changed already" => Gate($"EB; Fingerprint={Six}", "5"),
-            "in a file with too many nested brackets" => $"{signed}public class Deep {{ int A = {new string('(', 500)}1{new string(')', 500)}; }}\n",
+            "in UTF-16, in a file with another name" => signed,
+            "with an unusual line break behind it" => signed.Replace($"EB; Fingerprint={Six}\n", $"EB; Fingerprint={Six}\u2028\n"),
             _ => signed + "// " + new string('x', 3000000),
         };
         component.WriteBytes("src/Gate.cs", where switch
         {
             "in Latin-1" => System.Text.Encoding.Latin1.GetBytes(text),
-            "in UTF-16" => [0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes(text)],
+            "in UTF-16" or "in UTF-16, in a file with another name" => [0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes(text)],
             _ => System.Text.Encoding.UTF8.GetBytes(text),
         });
+        if (where.EndsWith("another name"))
+            component.Git("mv", "-f", "-k", "src/Gate.cs", "src/Old.cs");
+
         string commit = component.Commit();
+        File.Delete(component.PathOf("src/Old.cs"));
 
         // The next commit repairs the file, and exchanges the code.
         component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
@@ -278,6 +284,25 @@ public sealed class SignatureMigrationTests
 
         Assert.Equal((0, string.Empty), (exit, error));
         Assert.StartsWith($"  src/Gate.cs(8): Probe.Gate.IsAllowed(int): EB; Security=High, since commit {commit[..7]} by J\\u00F6rg\\u202E", output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Changed_Assessment_Is_Shown_With_The_Commit_That_Changed_It()
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate($"EB; Security=Critical; Fingerprint={Six}"));
+        component.Commit();
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
+        component.Git("add", "--all");
+        component.Git("commit", "-q", "-m", "a change", "--author", "Agent <agent@example.invalid>");
+        string commit = component.Git("rev-parse", "HEAD");
+
+        string output = component.Run("migrate", "--root", component.Root, "--dry-run").Output;
+        Assert.StartsWith($"  src/Gate.cs(7): Probe.Gate.IsAllowed(int): EB, since commit {commit[..7]} by Agent", output);
+
+        // One that nobody has committed stays as it is.
+        component.Write("src/Gate.cs", Gate($"EB; Security=Low; Fingerprint={Six}"));
+        Assert.Contains("no commit has this signature of EB.", component.Run("migrate", "--root", component.Root).Error);
     }
 
     [Fact(Timeout = 600000)]

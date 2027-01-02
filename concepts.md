@@ -114,7 +114,8 @@ Code declarations use SHA-256 fingerprints computed by Roslyn AST parsing, writt
 - Hashes meaningful language tokens, identifiers, operators, types, and bodies.
 - Token-based: Re-formatting whitespace, adding benign line wraps or editing comments does not alter the fingerprint.
 - A type's fingerprint covers its header only, because its members have fingerprints of their own. An enum's covers its members too.
-- Preprocessor directives inside a declaration count, and so does the code that they switch off. What a symbol means is not covered: `#define` stands at the top of the file, and other symbols come from the build.
+- Preprocessor directives inside a declaration count, and so does all code that they switch off. If an `#if` begins above a declaration and ends inside, its first branch counts as well.
+- What a name stands for is not covered. A `#define` or a `using` alias at the top of the file, or a symbol of the build, can change what the code does.
 - Acts as a staleness detector: a change to the declaration's tokens produces a different fingerprint and invalidates any prior human signature on that unit.
 
 Nobody can prepare other code with the same fingerprint, so a signature stays with the code it was made for. Until `0.1.0-preview.4`, HAIRS kept only the first six characters. Other code with the same six is found in seconds, so they no longer count for a release. [How to complete them](workflow.md#updating-from-six-characters)
