@@ -26,8 +26,7 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
     internal sealed record Result(string File, int Line, string Unit, string Reviewer, string? Commit, string? Problem);
 
     /// <param name="Unit">The signed declaration, or null for the verification policy.</param>
-    private sealed record Claim(
-        AssuranceCorpusUnit? Unit, string Alias, IReadOnlyList<Origin> Origins, Func<Origin, bool> IsCarried, Func<Origin, string?> Withdrawal);
+    private sealed record Claim(AssuranceCorpusUnit? Unit, string Alias, Trace Trace, Func<Origin, bool> IsCarried);
 
     internal int Confirmed => Results.Count(static result => result.Problem is null);
 
@@ -44,60 +43,67 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
     {
         IReadOnlyList<(AssuranceCorpusUnit Unit, Signature Signature)> signed = SignaturesOf(plan);
         var claims = new List<Claim>();
+        SignatureHistory? history = null;
         if (signed.Count > 0)
         {
             CSharpParseOptions parseOptions = CSharpAssuranceScanner.OptionsFor(
                 config.PreprocessorSymbols ?? CSharpAssuranceScanner.DefaultPreprocessorSymbols);
-            if (Read(root, AssuranceCommand.ScannerFor(config), parseOptions, out string? problem) is not { } history)
-                return Unknown(signed, problem!);
+            history = Read(root, AssuranceCommand.ScannerFor(config), parseOptions, out string? problem);
+            if (history is null)
+                return Unknown(config, signed, problem!);
 
             claims.AddRange(signed.Select(pair => new Claim(
-                pair.Unit, pair.Signature.Reviewer, history.OriginsOf(pair.Signature.Meaning),
-                origin => history.IsCarried(pair.Signature.Meaning, origin), origin => history.WithdrawalAfter(pair.Signature.Meaning, origin))));
+                pair.Unit, pair.Signature.Reviewer, history.TraceOf(pair.Signature.Meaning), origin => history.IsCarried(pair.Signature.Meaning, origin))));
         }
 
         if (config.VerificationPolicy is { } policy && policyReviewer is not null)
         {
-            if (OriginsOfFile(root, policy, out string? problem) is not { } origins)
-                return Unknown(signed, problem!);
+            if (TraceOfFile(root, policy, out string? problem) is not { } trace)
+                return Unknown(config, signed, problem!);
 
-            claims.Add(new Claim(null, policyReviewer, origins, static _ => false, static _ => null));
+            claims.Add(new Claim(null, policyReviewer, trace, static _ => false));
         }
 
         Dictionary<string, string> accounts = config.Reviewers.ToDictionary(static reviewer => reviewer.Alias, static reviewer => reviewer.GitHub, StringComparer.Ordinal);
         string[] asked = [.. claims
             .Where(claim => accounts.ContainsKey(claim.Alias))
-            .SelectMany(static claim => claim.Origins)
+            .SelectMany(static claim => claim.Trace.Origins)
             .Where(static origin => origin.Doubt is Doubt.None or Doubt.OtherAuthor)
             .OrderByDescending(static origin => origin.Position)
             .Select(static origin => origin.Commit)
             .Distinct(StringComparer.Ordinal)];
         if (lookup(root, asked, out string? failure) is not { } answers)
-            return Unknown(signed, failure!);
+            return Unknown(config, signed, failure!);
 
         List<(Claim Claim, string? Commit, string? Problem)> judged = [.. claims.Select(claim =>
         {
-            (string? commit, string? problem) = Judge(claim, accounts.GetValueOrDefault(claim.Alias), answers);
+            (string? commit, string? problem) = Judge(root, claim, accounts.GetValueOrDefault(claim.Alias), answers, ref failure);
             return (claim, commit, problem);
         })];
-        return new ReviewerCheck(
+        return (history?.Problem ?? failure) is { } incomplete ? Unknown(config, signed, incomplete) : new ReviewerCheck(
             [.. judged.Where(static one => one.Claim.Unit is not null).Select(static one => ResultFor(one.Claim.Unit!, one.Claim.Alias, one.Commit, one.Problem))],
             [.. judged.Where(static one => one.Problem is not null)
                 .GroupBy(static one => (IsUnit: one.Claim.Unit is not null, one.Problem))
                 .Select(group => Violation(config, [.. group.Select(static one => one.Claim.Unit)], group.Key.Problem!))]);
     }
 
-    private static ReviewerCheck Unknown(IReadOnlyList<(AssuranceCorpusUnit Unit, Signature Signature)> signed, string problem) => new(
-        [.. signed.Select(pair => ResultFor(pair.Unit, pair.Signature.Reviewer, null, problem))],
-        [new AssuranceViolation(Rule, null, null, $"Nobody can tell who wrote {Count(signed.Count, "signature")}, because {problem}.")]);
+    private static ReviewerCheck Unknown(
+        AssuranceComponentConfig config, IReadOnlyList<(AssuranceCorpusUnit Unit, Signature Signature)> signed, string problem)
+    {
+        string what = signed.Count > 0 ? $"wrote {Count(signed.Count, "signature")}" : $"approved {config.VerificationPolicy}";
+        return new(
+            [.. signed.Select(pair => ResultFor(pair.Unit, pair.Signature.Reviewer, null, problem))],
+            [new AssuranceViolation(Rule, null, null, $"Nobody can tell who {what}, because {problem}.")]);
+    }
 
     private static Result ResultFor(AssuranceCorpusUnit unit, string reviewer, string? commit, string? problem) =>
         new(unit.File, unit.Line, unit.Name, reviewer, commit, problem);
 
     /// <summary>The commit that decides, and why it is not enough, or null if it is.</summary>
     private static (string? Commit, string? Problem) Judge(
-        Claim claim, string? account, IReadOnlyDictionary<string, CommitSignature> answers)
+        string root, Claim claim, string? account, IReadOnlyDictionary<string, CommitSignature> answers, ref string? failure)
     {
+        List<Origin> origins = claim.Trace.Origins;
         (string alias, string what) = (claim.Alias, claim.Unit is null ? "the approval" : "the signature");
         if (account is null)
         {
@@ -106,12 +112,12 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
             return (null, $"{alias}{(visible == alias ? string.Empty : $" ({visible})")} is not one of the reviewers in {AssuranceComponentConfig.FileName}.");
         }
 
-        if (claim.Origins.Count == 0)
+        if (origins.Count == 0)
             return (null, $"no commit has {what} of {alias} for what is there now. It is not committed yet, or somebody else changed what {alias} approved.");
 
         string? withdrawal = null;
         string? objection = null;
-        foreach (Origin origin in claim.Origins.Reverse())
+        foreach (Origin origin in Enumerable.Reverse(origins))
         {
             if (Objection(origin) is { } reason)
             {
@@ -119,7 +125,7 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
                 continue;
             }
 
-            if (claim.Withdrawal(origin) is not { } later)
+            if (WithdrawalAfter(root, claim.Trace, origin, ref failure) is not { } later)
                 return (origin.Commit, null);
 
             withdrawal ??= later;
@@ -128,9 +134,10 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
         string remedy = claim.Unit is null
             ? $"{alias} has to write it again in a signed commit."
             : $"Write PENDING there and commit it. Then {alias} has to sign again, in a signed commit.";
-        return withdrawal is not null
-            ? (withdrawal, $"commit {withdrawal[..7]} took {what} of {alias} back, and {alias} has not written it again in a signed commit. {remedy}")
-            : (claim.Origins[^1].Commit, $"commit {claim.Origins[^1].Commit[..7]} wrote {what} of {alias}, but {objection} {remedy}");
+        string decides = withdrawal ?? origins[^1].Commit;
+        return (decides, withdrawal is null
+            ? $"commit {decides[..7]} wrote {what} of {alias}, but {objection} {remedy}"
+            : $"commit {decides[..7]} took {what} of {alias} back, and no signed commit of {alias} has it since. {remedy}");
 
         string? Objection(Origin origin) => origin.Doubt switch
         {

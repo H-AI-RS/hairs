@@ -26,12 +26,26 @@ internal static class Git
     internal static byte[]? Run(string directory, out string? problem, params string[] arguments) =>
         Run("git", directory, out problem, [.. Global(), .. arguments]);
 
-    /// <summary>The lines with <paramref name="text"/> in any file of a commit.</summary>
-    internal static byte[] Find(string directory, string commit, string text) =>
-        Run(directory, out _, "grep", "-a", "-h", "-F", "--no-color", "--no-recurse-submodules", "-e", text, commit, "--", ":(top)") ?? [];
+    /// <summary>
+    /// What a command writes that exits with 1 if there is nothing to find, or if the answer is no. Then
+    /// <paramref name="isYes"/> is false. Null and the reason if it fails.
+    /// </summary>
+    internal static byte[]? Ask(string directory, out bool isYes, out string? problem, params string[] arguments)
+    {
+        (int exit, byte[] output, problem) = Execute("git", directory, [.. Global(), .. arguments]);
+        isYes = exit == 0;
+        problem = exit is 0 or 1 ? null : problem;
+        return problem is null ? output : null;
+    }
 
     /// <summary>What a program writes, or null and the reason.</summary>
     internal static byte[]? Run(string program, string directory, out string? problem, string[] arguments)
+    {
+        (_, byte[] output, problem) = Execute(program, directory, arguments);
+        return problem is null ? output : null;
+    }
+
+    private static (int Exit, byte[] Output, string? Problem) Execute(string program, string directory, string[] arguments)
     {
         try
         {
@@ -41,13 +55,12 @@ internal static class Git
             using var content = new MemoryStream();
             process.StandardOutput.BaseStream.CopyTo(content);
             process.WaitForExit();
-            problem = process.ExitCode == 0 ? null : $"{program} says: {messages.Result.Trim().Split('\n')[0].Trim()}";
-            return process.ExitCode == 0 ? content.ToArray() : null;
+            return (process.ExitCode, content.ToArray(),
+                process.ExitCode == 0 ? null : $"{program} says: {messages.Result.Trim().Split('\n')[0].Trim()}");
         }
         catch (Win32Exception)
         {
-            problem = $"{program} cannot be started. It has to be installed";
-            return null;
+            return (-1, [], $"{program} cannot be started. It has to be installed");
         }
     }
 

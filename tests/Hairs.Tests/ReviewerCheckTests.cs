@@ -265,6 +265,7 @@ public sealed class ReviewerCheckTests
 
     [Theory(Timeout = 600000)]
     [InlineData("a copy", "the same line was in another file before.")]
+    [InlineData("a copy into a file that was there", "the same line was in another file before.")]
     [InlineData("a file of another kind", "the same line was in another file before.")]
     [InlineData("other code", "the code below it was another one in that commit, or HAIRS cannot read it.")]
     [InlineData("a file in Latin-1", "the code below it was another one in that commit, or HAIRS cannot read it.")]
@@ -288,6 +289,10 @@ public sealed class ReviewerCheckTests
             case "a copy":
                 Commit(component, signed, ByAgent, "elsewhere/Other.cs");
                 first = Commit(component, signed, ByReviewer, "src/Copy.cs");
+                break;
+            case "a copy into a file that was there":
+                Commit(component, signed, ByAgent, "elsewhere/Other.cs");
+                first = Commit(component, signed, ByReviewer);
                 break;
             case "a file of another kind":
                 Commit(component, signed, ByAgent, "src/Other.txt");
@@ -318,6 +323,29 @@ public sealed class ReviewerCheckTests
             : $": commit {first[..7]} wrote the signature of EB, but {expected} {Remedy}", finding);
 
         SignAgain(component, finding[..finding.IndexOf('(')]);
+        AssertConfirmed(Check(component));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("Broiler")]
+    [InlineData("Hairs")]
+    public void A_Block_Of_Broiler_Hides_No_Signature(string marker)
+    {
+        string human = marker == "Hairs" ? "EB; Fingerprint=<L>" : "PENDING";
+        string old = Code("PENDING").Split("{\n")[1].Split("    public")[0].Replace("Hairs-", "Broiler-");
+        string text = Code(human).Replace("    // Hairs-AI", old + "    // Hairs-AI");
+        using TemporaryComponent component = Create();
+        Commit(component, text, ByReviewer);
+        Assert.Empty(Check(component).Findings);
+
+        // The same signature with the older marker. Then the markers are renamed, and the reviewer has not signed that.
+        if (marker == "Broiler")
+        {
+            Commit(component, Code("EB; Fingerprint=<L>").Replace("// Hairs-", "// Broiler-"), ByReviewer);
+            Assert.Equal(0, component.Run("migrate", "--root", component.Root).Exit);
+            Commit(component, ByAgent);
+        }
+
         AssertConfirmed(Check(component));
     }
 
@@ -441,6 +469,7 @@ public sealed class ReviewerCheckTests
     [Theory(Timeout = 600000)]
     [InlineData("the reviewer takes it back", false)]
     [InlineData("the reviewer takes it back and signs again", true)]
+    [InlineData("the reviewer takes it back in a file that nobody can read", false)]
     [InlineData("the reviewer changes the assessment", false)]
     [InlineData("the code changes and comes back", true)]
     [InlineData("an older branch brings it back", false)]
@@ -464,6 +493,11 @@ public sealed class ReviewerCheckTests
         component.Git("branch", "older");
         if (what.StartsWith("the code"))
             Commit(component, Code($"STALE; Previous=EB@{Of("4096")}", "5"), ByAgent);
+        else if (what.EndsWith("can read"))
+        {
+            component.WriteBytes("src/Gate.cs", Encoding.Latin1.GetBytes("// \u00FC\n" + Code("PENDING")));
+            Commit(component, ByReviewer);
+        }
         else
             Commit(component, Code(what.EndsWith("assessment") ? "EB; Security=High; Fingerprint=<L>" : "PENDING"), ByReviewer);
 
@@ -486,7 +520,7 @@ public sealed class ReviewerCheckTests
         if (isConfirmed)
             AssertConfirmed(result);
         else
-            Assert.EndsWith($": commit {withdrawn[..7]} took the signature of EB back, and EB has not written it again in a signed commit. {Remedy}", Assert.Single(result.Findings));
+            Assert.EndsWith($": commit {withdrawn[..7]} took the signature of EB back, and no signed commit of EB has it since. {Remedy}", Assert.Single(result.Findings));
     }
 
     [Fact(Timeout = 600000)]
@@ -525,6 +559,54 @@ public sealed class ReviewerCheckTests
     }
 
     [Fact(Timeout = 600000)]
+    public void A_Signature_On_Another_Branch_Is_Found()
+    {
+        using TemporaryComponent component = Create();
+        component.Git("checkout", "-q", "-b", "side");
+        Commit(component, Code("EB; Fingerprint=<L>"), ByReviewer);
+        component.Git("checkout", "-q", "-");
+
+        // Somebody brings the line over by hand. The merge changes nothing then, so Git would leave the other branch out.
+        Commit(component, "namespace Probe;\n\npublic static class Third;\n", ByAgent, "src/Third.cs");
+        Commit(component, Code("EB; Fingerprint=<L>"), ByAgent);
+        Assert.Single(Check(component).Findings);
+        component.Git("merge", "-q", "-m", "merge", "side");
+
+        AssertConfirmed(Check(component));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Merge_Of_Two_Branches_With_Signatures_Has_Written_None_Of_Them()
+    {
+        using TemporaryComponent component = Create();
+        component.Git("checkout", "-q", "-b", "side");
+        string side = Commit(component, Code("EB; Fingerprint=<L>", "7", name: "Other"), ByAgent, "src/Other.cs");
+        component.Git("checkout", "-q", "-");
+        string main = Commit(component, Code("EB; Fingerprint=<L>"), ByAgent);
+        component.Git("merge", "-q", "-m", "merge", "side");
+
+        string[] findings = Check(component).Findings;
+
+        Assert.Equal(2, findings.Length);
+        Assert.Contains(findings, finding => finding.Contains($"Probe.Gate.IsAllowed(int): commit {main[..7]} wrote the signature"));
+        Assert.Contains(findings, finding => finding.Contains($"Probe.Other.IsAllowed(int): commit {side[..7]} wrote the signature"));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_First_Commit_Counts_Whatever_The_Settings_Of_Git_Are()
+    {
+        using TemporaryComponent component = Create();
+        component.Write("src/Gate.cs", Code("EB; Fingerprint=<L>"));
+        component.Git("add", "--all");
+        component.Git("commit", "-q", "--amend", "-m", "the first commit");
+        _gitHub[component.Git("rev-parse", "HEAD")] = ByReviewer;
+        component.Git("config", "log.showRoot", "false");
+        component.Git("config", "log.follow", "true");
+
+        AssertConfirmed(Check(component));
+    }
+
+    [Fact(Timeout = 600000)]
     public void A_Merge_Of_The_Reviewer_Does_Not_Confirm_What_It_Brings_In()
     {
         using TemporaryComponent component = Create();
@@ -548,6 +630,7 @@ public sealed class ReviewerCheckTests
         string output = Wizard("--finalize", string.Empty).Output;
 
         Assert.Contains("1 newly signed", output);
+        Assert.Contains("Commit the signatures with your own key, for example with 'git commit -S'.", output);
         Assert.Contains("Probe: not checked who wrote 1 signature (--offline).", output);
         Assert.DoesNotContain("J13", output);
 
@@ -575,6 +658,15 @@ public sealed class ReviewerCheckTests
     }
 
     [Fact(Timeout = 600000)]
+    public void An_Alias_With_Letters_That_Only_Look_The_Same_Is_Somebody_Else()
+    {
+        using TemporaryComponent component = Create();
+        Commit(component, Code("\u0415\u0412; Fingerprint=<L>"), ByReviewer);
+
+        Assert.EndsWith(": \u0415\u0412 (\\u0415\\u0412) is not one of the reviewers in hairs.config.json.", Assert.Single(Check(component).Findings));
+    }
+
+    [Fact(Timeout = 600000)]
     public void Signatures_That_Count_For_Nothing_Are_Not_Looked_Up()
     {
         // A short one, one for other code, one on an exempt declaration, and no signature at all.
@@ -598,6 +690,7 @@ public sealed class ReviewerCheckTests
     [InlineData("shallow")]
     [InlineData("no repository")]
     [InlineData("no answer")]
+    [InlineData("not all files")]
     public void Without_An_Answer_Nothing_Is_Confirmed(string what)
     {
         using TemporaryComponent component = Create();
@@ -617,6 +710,21 @@ public sealed class ReviewerCheckTests
                 copy.Write(file, component.Read(file));
             checkedOut = copy;
         }
+        else if (what == "not all files")
+        {
+            // The clone has all source files of the history, but not the others, and it cannot fetch them any more.
+            component.Write("notes.txt", "1");
+            Commit(component, Code("PENDING", "5"), ByAgent);
+            component.Write("notes.txt", "2");
+            Commit(component, Code("EB; Fingerprint=<L>", name: "New"), ByReviewer, "src/New.cs");
+            AssertConfirmed(Check(component));
+            component.Git("config", "uploadpack.allowFilter", "true");
+            component.Git("config", "uploadpack.allowAnySHA1InWant", "true");
+            copy.Git("clone", "-q", "--filter=blob:none", new Uri(component.Root).AbsoluteUri, ".");
+            copy.Git("log", "-m", "--patch", "--", "*.cs");
+            copy.Git("remote", "set-url", "origin", new Uri(component.PathOf("nowhere")).AbsoluteUri);
+            checkedOut = copy;
+        }
 
         string finding = Assert.Single(Check(checkedOut).Findings);
 
@@ -625,6 +733,7 @@ public sealed class ReviewerCheckTests
             "not committed" => "src/Gate.cs(7): Probe.Gate.IsAllowed(int): no commit has the signature of EB for what is there now.",
             "shallow" => "Nobody can tell who wrote 1 signature, because this clone is shallow. Run 'git fetch --unshallow'",
             "no repository" => "Nobody can tell who wrote 1 signature, because git says: fatal: not a git repository",
+            "not all files" => "Nobody can tell who wrote 1 signature, because git says: fatal: ",
             _ => "Nobody can tell who wrote 1 signature, because gh says: no commit ",
         }, finding);
 
@@ -643,6 +752,9 @@ public sealed class ReviewerCheckTests
     [InlineData("EB", "by somebody else, and moved")]
     [InlineData("EB", "by somebody else, and executable")]
     [InlineData("EB", "taken over")]
+    [InlineData("EB", "in a shallow clone")]
+    [InlineData("EB", "replaced, and brought back by somebody else")]
+    [InlineData("EB", "replaced, and brought back")]
     [InlineData("Nobody Known", "confirmed")]
     public void The_Approval_Of_A_Verification_Policy_Comes_From_Its_Reviewer_Too(string reviewer, string what)
     {
@@ -672,6 +784,11 @@ public sealed class ReviewerCheckTests
             component.Git("merge", "-q", "-m", "merge", "-");
             _gitHub[component.Git("rev-parse", "HEAD")] = ByReviewer;
         }
+        else if (what.StartsWith("replaced"))
+        {
+            commit = Commit(component, policy + "\n", ByReviewer, file);
+            Commit(component, policy, what.EndsWith("else") ? ByAgent : ByReviewer, file);
+        }
         else if (what == "taken over")
         {
             component.Write(file, policy + "\n");
@@ -691,11 +808,17 @@ public sealed class ReviewerCheckTests
             Commit(component, policy + "\n", ByReviewer, "verification.json");
         }
 
-        string[] findings = Check(component).Findings;
+        using var copy = new TemporaryComponent();
+        if (what == "in a shallow clone")
+            copy.Git("clone", "-q", "--depth", "1", new Uri(component.Root).AbsoluteUri, ".");
+
+        string[] findings = Check(what == "in a shallow clone" ? copy : component).Findings;
 
         string? expected = (reviewer, what) switch
         {
-            ("EB", "confirmed") => null,
+            ("EB", "confirmed" or "replaced, and brought back") => null,
+            ("EB", "in a shallow clone") => "Nobody can tell who approved verification.json, because this clone is shallow. Run 'git fetch --unshallow', or set 'fetch-depth: 0' in a workflow.",
+            ("EB", "replaced, and brought back by somebody else") => $"verification.json: commit {commit[..7]} took the approval of EB back, and no signed commit of EB has it since. EB has to write it again in a signed commit.",
             ("EB", "in a merge") => $"verification.json: commit {component.Git("rev-parse", "HEAD")[..7]} wrote the approval of EB, but that is a merge, which can combine what different people wrote. EB has to write it again in a signed commit.",
             ("EB", "taken over") => $"verification.json: commit {commit[..7]} wrote the approval of EB, but somebody else is the author of that commit. EB has to write it again in a signed commit.",
             ("EB", _) when what.StartsWith("by somebody else") => $"{file}: commit {commit[..7]} wrote the approval of EB, but the GitHub account claude signed that commit, and not eb-account. EB has to write it again in a signed commit.",

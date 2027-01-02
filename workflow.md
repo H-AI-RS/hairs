@@ -262,7 +262,7 @@ With a list of reviewers in `hairs.config.json`, `assurance check` no longer acc
 "reviewers": [ "octocat", { "alias": "EB", "github": "example-account" } ]
 ```
 
-Each entry is a GitHub account, or an alias with its account. For every signature, the check looks for the commit that wrote it and asks GitHub who signed that commit. If it was not the account of the reviewer, the check fails with `J13`. If the component has a [verification policy](#deterministic-verification), the commit with its current content has to be signed by the reviewer that the policy names.
+Each entry is a GitHub account, or an alias with its account. For every signature, the check looks for the commit that wrote it and asks GitHub who signed that commit. If it was not the account of the reviewer, the check fails with `J13`. The report from `--json` lists every signature with its commit. If the component has a [verification policy](#deterministic-verification), the commit with its current content has to be signed by the reviewer that the policy names.
 
 **Reviewers sign their commits.** GitHub explains how to [set up a key](https://docs.github.com/en/authentication/managing-commit-signature-verification). Choose one that asks for a password or a touch, because otherwise an AI agent on the same computer can sign as well. Then commit your decisions with:
 
@@ -286,21 +286,33 @@ steps:
 
 If the history is incomplete or GitHub does not answer, the check fails. On a computer without a network, `--offline` leaves the question out, and the output says so.
 
-**Commit the whole fingerprint.** The wizard writes it. If you wrote only your alias, run `generate` before you commit. Otherwise, a later merge or rebase can put your alias above other code.
+**Commit the whole fingerprint.** The wizard writes it. If you wrote only your alias, run `generate` before you commit. An alias alone proves nothing, because a later merge or rebase can put it above other code.
 
-**What counts.** The commit has to write the decision. A commit that only moves a declaration, or completes the fingerprint behind an alias, does not count, whoever signs it. So somebody else can rename a file, and the signatures in it stay valid.
+**What counts.** One signed commit of the reviewer has to write the alias and the whole fingerprint above the code that has this fingerprint. After that, anybody can move the code or rename the file. The signature also stays valid if the reviewer replaces the key later, because GitHub keeps the result.
 
 **What does not count:**
-- A commit that GitHub signed itself. That happens with an edit on the website, and if a merge squashes or rebases commits. It is no proof, because a program with the reviewer's token can do the same. Use a merge commit for pull requests with signatures.
+- A commit that nobody signed. All commits that GitHub writes with "Rebase and merge" are like that.
+- A commit that GitHub signed itself. That happens with an edit on the website and with "Squash and merge". It is no proof, because a program with the reviewer's token can do the same. Use "Create a merge commit" for pull requests with signatures.
 - A merge commit, even one of the reviewer. Git can combine a signature from one branch with code from another one.
-- A commit that nobody signed. If you have written signatures in such a commit, replace each of these lines by your alias alone, commit that with your key, and run `generate`.
+- A commit of somebody else that the reviewer only took over, for example with a rebase or a cherry-pick.
+- A commit that copies code together with a signature from another place.
+- A signature that somebody took back later. That is every commit that removes it and leaves the code.
 
-If you squash, rebase or cherry-pick commits of other people yourself, the new commits are yours. They confirm every signature in your name that they contain.
+**To repair a signature,** write `PENDING` on its line and commit that. Then sign again, run `generate`, and commit with your key. If the commit is only on your computer, it is enough to sign it now:
+
+```bash
+git commit --amend --no-edit -S
+```
+
+To repair the approval of a policy, remove the file in one commit, and bring it back in a signed one.
 
 **What it does not find:**
 - Whether an account belongs to a person. List only people.
+- What you sign without looking. A squash on your computer and a revert are commits of your own. They confirm every signature in your name that they write. The same goes for a commit that you take over if it names you as its author, and anybody can write your name there.
 - A signature on a copy. If two declarations have the same text, a signature for one of them is valid for the other.
 - A change of the list itself. In a pull request, the configuration comes from the pull request as well. `hairs supply-chain` lists the file, so a change needs a review.
+
+HAIRS does not read versions of a file with more than 2 MB or 500 nested brackets, and it does not confirm signatures in them.
 
 ### Updating From Six Characters
 
@@ -313,9 +325,11 @@ hairs assurance generate --root .
 ```
 
 - It needs the whole history. In a shallow clone, run `git fetch --unshallow` first.
-- If somebody exchanged the code for other code with the same six characters, the line becomes `STALE`, and the output names it. Look closely at how that happened.
+- It prints each signature that it completes, with the first commit that has it and the author of that commit. If that commit is a squash, look closer, because the history does not show what was signed before it.
+- If somebody exchanged the code for other code with the same six characters, the line becomes `STALE`, and the output names the commit. Look closely at how that happened. The same goes for a version that HAIRS cannot read.
 - It leaves a signature alone that is not committed yet. Commit it and run `migrate` again.
 - If the component [lists its reviewers](#who-wrote-a-signature), each of them has to commit the result for their own signatures, even if they signed the older commits. Read the changes before, because the commit confirms all of them.
+- A declaration with a preprocessor directive inside has another fingerprint now, because the end of the directive counts as well. Its signature becomes `STALE`.
 
 Everybody who works on a component has to update at the same time. An older version takes the whole fingerprint for another version of the code, and `generate` would then mark the signatures as `STALE`. A review session of the wizard has to be finalized with the version that prepared it.
 

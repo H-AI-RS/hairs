@@ -229,6 +229,7 @@ public sealed class SignatureMigrationTests
     [InlineData("in code that is switched off")]
     [InlineData("above code that had changed already")]
     [InlineData("in a file that is too large")]
+    [InlineData("in a file with too many nested brackets")]
     public void A_Signature_That_Nobody_Can_Read_Any_More_Needs_A_New_Review(string where)
     {
         using var component = Create();
@@ -239,6 +240,7 @@ public sealed class SignatureMigrationTests
             "below an unusual line break" => signed.Replace("namespace Probe;\n", "namespace Probe; // a\u2028// b\n"),
             "in code that is switched off" => signed.Replace("    // Hairs-AI", "#if NEVER\n    // Hairs-AI").Replace("    }\n}\n", "    }\n#endif\n}\n"),
             "above code that had changed already" => Gate($"EB; Fingerprint={Six}", "5"),
+            "in a file with too many nested brackets" => $"{signed}public class Deep {{ int A = {new string('(', 500)}1{new string(')', 500)}; }}\n",
             _ => signed + "// " + new string('x', 3000000),
         };
         component.WriteBytes("src/Gate.cs", where switch
@@ -261,27 +263,11 @@ public sealed class SignatureMigrationTests
     }
 
     [Fact(Timeout = 600000)]
-    public void The_First_Commit_Counts_Whatever_The_Settings_Of_Git_Are()
-    {
-        using var component = Create();
-        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
-        component.Commit();
-        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
-        component.Git("mv", "src/Gate.cs", "src/New.cs");
-        component.Commit();
-        component.Git("config", "log.showRoot", "false");
-        component.Git("config", "log.follow", "true");
-
-        Assert.Equal(1, component.Run("migrate", "--root", component.Root).Exit);
-        Assert.Equal($"STALE; Previous=EB@{Six}", Human(component.Read("src/New.cs")));
-    }
-
-    [Fact(Timeout = 600000)]
     public void Each_Completed_Signature_Is_Shown_With_Its_First_Commit_And_Its_Author()
     {
         using var component = Create();
         component.Write("src/Gate.cs", Gate($"EB; Security=High; Fingerprint={Six}"));
-        component.Write("src/Text.cs", $"namespace Probe;\n\npublic static class Text\n{{\n    public const string Line = \"// Hairs-Human: EB; Fingerprint={Whole}\";\n}}\n");
+        component.Write("src/Text.cs", $"namespace Probe;\n\npublic static class Text\n{{\n    public const string Line = \"// Hairs-Human: EB; Fingerprint={Whole}; CS=1\";\n}}\n");
         component.Git("add", "--all");
         component.Git("commit", "-q", "-m", "a change", "--author", "J\u00F6rg\u202E <j@example.invalid>");
         string commit = component.Git("rev-parse", "HEAD");

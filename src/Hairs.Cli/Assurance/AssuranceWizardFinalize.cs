@@ -120,6 +120,8 @@ internal static partial class AssuranceCommand
         output.WriteLine("Release check");
         int release = Check(Parse([.. checkArguments, "--release"], CheckOptions, CheckFlags), output, error, GitHub.SignaturesOf);
         output.WriteLine($"{signed} newly signed, {alreadySigned} already signed, {invalid} to review again, {failed} files failed.");
+        if (signed > 0 && config.Reviewers.Count > 0)
+            output.WriteLine("Commit the signatures with your own key, for example with 'git commit -S'. The check asks GitHub who signed that commit.");
         WizardReviewSummary([.. session.Queue], output);
         // A constant that matches its reference needs no signature, but somebody may still have found something.
         bool open = session.Queue.Any(entry => entry.Decision?.Outcome is WizardOutcome.Finding or WizardOutcome.Question);

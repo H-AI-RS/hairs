@@ -197,8 +197,8 @@ The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 48
 - `AssuranceDiscoveryTests`: Project evaluation, linked file exclusions, and file discovery.
 - `AssuranceGenerateCommandTests`: CLI-level testing of `generate`, `check`, `status`, the record of excluded files, and GitHub actions formatting.
 - `AssuranceWizardTests`: Preview, preparation and retry, scripted review, invalidated approvals, and finalization.
-- `SignatureMigrationTests`: What a signature with six characters still counts for, and how the Git history completes it, with exchanged code, merges, renamed files and incomplete histories.
-- `ReviewerCheckTests`: Which commits prove that a reviewer wrote a signature, and the ways around it: a changed line below an alias, a forged line that a reviewer only moves, and answers of GitHub.
+- `SignatureMigrationTests`: What a signature with six characters still counts for, and how the Git history completes it, with exchanged code, merges, renamed files, versions that nobody can read, and incomplete histories.
+- `ReviewerCheckTests`: Which commits prove that a reviewer wrote a signature, and the ways around it: an alias alone, a forged line that a reviewer only copies, a commit of somebody else, a signature that was taken back, files that no parser can handle, and answers of GitHub.
 - `DeterministicVerificationTests`: What counts for a release, what fails the check (J12), what needs a person, and how check, status and the wizard show it.
 - `Win32ConstantTests`: Constants, enums, GUIDs and handles compared with Windows metadata, and which of them count for a release.
 - `Win32ComInterfaceTests`: COM interfaces compared with Windows metadata: slots, bases, parameters, structs, classes that Windows can call, and what the wizard shows for each method.
