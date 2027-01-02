@@ -284,7 +284,7 @@ steps:
       GH_TOKEN: ${{ github.token }}
 ```
 
-If the history is incomplete or GitHub does not answer, the check fails. On a computer without a network, `--offline` leaves the question out, and the output says so.
+If the history is incomplete or GitHub does not answer, the check fails. On a computer without a network, `--offline` leaves the question out, and the output says so. Reading the history takes about 20 seconds for 17,500 commits.
 
 **Commit the whole fingerprint.** The wizard writes it. If you wrote only your alias, run `generate` before you commit. An alias alone proves nothing, because a later merge or rebase can put it above other code.
 
@@ -328,7 +328,7 @@ hairs assurance generate --root .
 - It prints each signature that it completes, with the first commit that has it and the author of that commit. If that commit is a squash, look closer, because the history does not show what was signed before it.
 - If somebody exchanged the code for other code with the same six characters, the line becomes `STALE`, and the output names the commit. Look closely at how that happened. The same goes for a version that HAIRS cannot read.
 - It leaves a signature alone that is not committed yet. Commit it and run `migrate` again.
-- If the component [lists its reviewers](#who-wrote-a-signature), each of them has to commit the result for their own signatures, even if they signed the older commits. Read the changes before, because the commit confirms all of them.
+- If the component [lists its reviewers](#who-wrote-a-signature), each of them has to commit the result for their own signatures, even if they signed the older commits. `git add --patch` picks the lines. Read them before, because the commit confirms all of them. If somebody else has committed the result already, revert that commit first.
 - A declaration with a preprocessor directive inside has another fingerprint now, because the end of the directive counts as well. Its signature becomes `STALE`.
 
 Everybody who works on a component has to update at the same time. An older version takes the whole fingerprint for another version of the code, and `generate` would then mark the signatures as `STALE`. A review session of the wizard has to be finalized with the version that prepared it.

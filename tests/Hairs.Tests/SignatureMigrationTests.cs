@@ -458,7 +458,9 @@ public sealed class SignatureMigrationTests
 
         string review = Wizard(component, "--review", "d\nEB\n\na\nread it again\n").Output;
         Assert.Contains($"Probe.Gate.IsAllowed(int) [HUMAN_APPROVED_PENDING_FINGERPRINT, {Whole[..12]}]", review);
-        Assert.Contains($"[{Whole[..12]}]", Wizard(component, "--finalize").Output);
+        string finalized = Wizard(component, "--finalize").Output;
+        Assert.Contains($"[{Whole[..12]}]", finalized);
+        Assert.DoesNotContain("git commit -S", finalized);
         Assert.Equal($"EB; Fingerprint={Whole}", Human(component.Read("src/Gate.cs")));
     }
 

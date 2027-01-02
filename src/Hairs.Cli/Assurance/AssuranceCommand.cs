@@ -487,9 +487,10 @@ internal static partial class AssuranceCommand
                 approved references, and reports a contradiction and a policy that cannot be
                 applied (J12). If the configuration lists reviewers, it asks GitHub, with its
                 tool gh, who signed the commit that wrote each signature (J13). That needs the
-                whole Git history, and --offline leaves it out. --sources-only compares only the covered files and the manifest's
-                arrays, for a component whose own tooling owns the prose. --config reads the
-                configuration from elsewhere, for a component that has none.
+                whole Git history, and --offline leaves it out. --sources-only compares only
+                the covered files and the manifest's arrays, for a component whose own tooling
+                owns the prose. --config reads the configuration from elsewhere, for a
+                component that has none.
                 --configuration, --platform and --target-framework select the build that
                 references are compared with. It decides which code behind #if counts, how
                 large a pointer is, and which conditional project references are active.
