@@ -61,7 +61,7 @@ The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 ### 4. Record file reviews from the CLI
 
-`ReviewStore.WriteAsync` has no caller outside the tests, so the coverage and supply chain gates cannot be satisfied with the CLI alone. This is [milestone 5 of the review wizard](review-wizard-roadmap.md#milestone-5--review-whole-files-and-supply-chain-assets).
+`ReviewStore.WriteAsync` has no caller outside the tests, so the coverage and supply chain gates cannot be satisfied with the CLI alone. This is [milestone 5 of the review wizard](review-wizard-roadmap.md#milestone-5--review-whole-files-and-supply-chain-assets). After that, HAIRS can also check [who wrote them](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show).
 
 ### 5. Remove defaults from the original host
 
@@ -74,16 +74,14 @@ The tests have to pass before a merge, but HAIRS does not check itself yet.
 
 In Broiler.Native, the pilot component, 723 of 768 falsification criteria name a platform header that the declaration has to match. HAIRS can check most of that for Windows now: constants, enums, GUIDs, slot numbers, COM interfaces, imports, structs and delegates are [done](deterministic-verification-roadmap.md#2-read-more-from-the-windows-metadata). The [deterministic verification roadmap](deterministic-verification-roadmap.md#next) puts the next checks in this order:
 
-1. [Secure the signature](deterministic-verification-roadmap.md#3-secure-the-signature) with a longer fingerprint and a check of who wrote it.
-2. [Catch what a review cannot show](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show), such as hidden characters and version tags that can move.
-3. [Add other sources](deterministic-verification-roadmap.md#5-add-other-sources) for generated files, tables, Linux, Android and ported code.
-4. [Take over rules that components enforce themselves](deterministic-verification-roadmap.md#6-take-over-rules-that-components-enforce-themselves), such as public API and forbidden APIs.
-5. [Use test results](deterministic-verification-roadmap.md#7-use-test-results).
+1. [Catch what a review cannot show](deterministic-verification-roadmap.md#4-catch-what-a-review-cannot-show), such as hidden characters and version tags that can move.
+2. [Add other sources](deterministic-verification-roadmap.md#5-add-other-sources) for generated files, tables, Linux, Android and ported code.
+3. [Take over rules that components enforce themselves](deterministic-verification-roadmap.md#6-take-over-rules-that-components-enforce-themselves), such as public API and forbidden APIs.
+4. [Use test results](deterministic-verification-roadmap.md#7-use-test-results).
 
 ### 7. Release a stable 0.1.0
 
 - [ ] Pass the release gate on HAIRS itself (item 2).
-- [ ] Settle the [longer fingerprint](deterministic-verification-roadmap.md#3-secure-the-signature) first (item 6), because a later change would affect every signature.
 - [ ] Give the verifier the same fingerprint wherever it is built. See the [P/Invoke verifier roadmap](pinvoke-verifier-roadmap.md#1-make-the-verifier-fingerprint-reproducible).
 - [ ] Publish symbol packages, or stop looking for them. `pack.ps1` and the workflow expect `.snupkg` files, but no project produces any.
 

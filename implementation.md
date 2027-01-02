@@ -120,7 +120,7 @@ Syntax-level AST parsing powered by `Microsoft.CodeAnalysis.CSharp`. The scanner
 
 | Concern | Primary Source | Description |
 |---|---|---|
-| AST Scanner | [CSharpAssuranceScanner.cs](src/Hairs/Language/CSharp/CSharpAssuranceScanner.cs) | Extracts code units, applies the exemption predicate, and computes 6-char hex fingerprints. |
+| AST Scanner | [CSharpAssuranceScanner.cs](src/Hairs/Language/CSharp/CSharpAssuranceScanner.cs) | Extracts code units, applies the exemption predicate, and computes fingerprints. |
 | File Scanner | [CSharpAssuranceFileScanner.cs](src/Hairs/Language/CSharp/CSharpAssuranceFileScanner.cs) | Maps tokens, leading trivia, doc comments, and attributes per file. |
 | Component Scanner | [CSharpComponentAssuranceScanner.cs](src/Hairs/Language/CSharp/CSharpComponentAssuranceScanner.cs) | Resolves the nearest `hairs.config.json` for per-project scanning rules, for editors. Not used by the CLI. |
 
@@ -141,7 +141,9 @@ The command-line interface packed as `hairs`.
 | Draft Command | [AssuranceDraftCommand.cs](src/Hairs.Cli/Assurance/AssuranceDraftCommand.cs) | Implements `assurance draft-catalog` and prints what needs a decision first. |
 | Prune Command | [AssurancePruneCommand.cs](src/Hairs.Cli/Assurance/AssurancePruneCommand.cs) | Implements `assurance prune`. |
 | CLI Router | [AssuranceCommand.cs](src/Hairs.Cli/Assurance/AssuranceCommand.cs) | Parses command-line options, routes assurance commands, and implements `assurance list` and `assurance insert`. |
-| Migration | [AssuranceMigrationCommand.cs](src/Hairs.Cli/Assurance/AssuranceMigrationCommand.cs) | Implements `assurance migrate`. |
+| Migration | [AssuranceMigrationCommand.cs](src/Hairs.Cli/Assurance/AssuranceMigrationCommand.cs) | Implements `assurance migrate`: the markers of Broiler, and signatures with six characters. |
+| Signature History | [SignatureHistory.cs](src/Hairs.Cli/Assurance/SignatureHistory.cs), [Git.cs](src/Hairs.Cli/Assurance/Git.cs) | Reads from the Git history which version somebody signed, and which commit wrote the signature. |
+| Reviewers | [ReviewerCheck.cs](src/Hairs.Cli/Assurance/ReviewerCheck.cs), [GitHub.cs](src/Hairs.Cli/Assurance/GitHub.cs) | Asks GitHub whether the reviewer signed that commit, and reports J13. |
 | Assurance JSON | [AssuranceJson.cs](src/Hairs.Cli/Assurance/AssuranceJson.cs) | Reads assessments files and writes the JSON reports. |
 | Wizard: Prepare | [AssuranceWizardCommand.cs](src/Hairs.Cli/Assurance/AssuranceWizardCommand.cs) | Wizard modes, preview, preparation, and the session file. |
 | Wizard: Review | [AssuranceWizardReview.cs](src/Hairs.Cli/Assurance/AssuranceWizardReview.cs) | The interactive loop, decisions, and refreshing changed entries. |
@@ -195,6 +197,8 @@ The test suite runs on the xUnit v3 In-Process Runner. In January 2027 it has 48
 - `AssuranceDiscoveryTests`: Project evaluation, linked file exclusions, and file discovery.
 - `AssuranceGenerateCommandTests`: CLI-level testing of `generate`, `check`, `status`, the record of excluded files, and GitHub actions formatting.
 - `AssuranceWizardTests`: Preview, preparation and retry, scripted review, invalidated approvals, and finalization.
+- `SignatureMigrationTests`: What a signature with six characters still counts for, and how the Git history completes it, with exchanged code, merges, renamed files and incomplete histories.
+- `ReviewerCheckTests`: Which commits prove that a reviewer wrote a signature, and the ways around it: a changed line below an alias, a forged line that a reviewer only moves, and answers of GitHub.
 - `DeterministicVerificationTests`: What counts for a release, what fails the check (J12), what needs a person, and how check, status and the wizard show it.
 - `Win32ConstantTests`: Constants, enums, GUIDs and handles compared with Windows metadata, and which of them count for a release.
 - `Win32ComInterfaceTests`: COM interfaces compared with Windows metadata: slots, bases, parameters, structs, classes that Windows can call, and what the wizard shows for each method.

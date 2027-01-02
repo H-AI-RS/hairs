@@ -151,7 +151,7 @@ Assess the unannotated units with an AI model or tool according to the assurance
     {
       "file": "src/CoreEngine/TaxService.cs",
       "unit": "CoreEngine.TaxService.CalculateTax(decimal)",
-      "fingerprint": "DEC020",
+      "fingerprint": "DEC0201741F58396D47354E0B7CEE9F7DB1AD45C94747C8D1EBE72EE8E5C4DCE",
       "origin": "AI",
       "ip": "Low",
       "security": "Low",
@@ -199,10 +199,10 @@ This updates:
 
 ### Step 5: Human Review & Signature
 
-A human reviewer inspects the unit and signs the human line:
+A human reviewer inspects the unit and signs the human line. Fingerprints have 64 characters. Here and below, they are shortened:
 
 ```csharp
-// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=1; Fingerprint=DEC020
+// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=1; Fingerprint=DEC020…
 // Hairs-Human:        EB
 public decimal CalculateTax(decimal amount) => amount * 0.2m;
 ```
@@ -210,12 +210,14 @@ public decimal CalculateTax(decimal amount) => amount * 0.2m;
 When `hairs assurance generate` runs next, it binds the signature to the current fingerprint:
 
 ```csharp
-// Hairs-Human:        EB; Fingerprint=DEC020
+// Hairs-Human:        EB; Fingerprint=DEC020…
 ```
 
-If the method body is later modified, the fingerprint changes, and HAIRS automatically flags the unit as `STALE`. The next `generate` rewrites the line to `STALE; Previous=EB@DEC020`.
+If the method body is later modified, the fingerprint changes, and HAIRS automatically flags the unit as `STALE`. The next `generate` rewrites the line to `STALE; Previous=EB@DEC020…`.
 
 Sign only after `generate` has filled in the machine fingerprint. An alias next to `Fingerprint=TBF` is refused, because nothing says which version was approved. If the code changes between `generate` and the signature, the signature becomes `STALE` instead of being bound.
+
+The line is only text, so anybody can write a name there. To find out who did, [list the reviewers](#who-wrote-a-signature).
 
 ### Step 6: Pruning Obsolete Annotations
 
@@ -252,6 +254,66 @@ The session file is local working state, and the only place where findings, ques
 
 The wizard signs only what was approved in its session. An alias that someone typed into the source by hand stays unbound until `assurance generate` runs.
 
+### Who Wrote a Signature
+
+With a list of reviewers in `hairs.config.json`, `assurance check` no longer accepts every name:
+
+```json
+"reviewers": [ "octocat", { "alias": "EB", "github": "example-account" } ]
+```
+
+Each entry is a GitHub account, or an alias with its account. For every signature, the check looks for the commit that wrote it and asks GitHub who signed that commit. If it was not the account of the reviewer, the check fails with `J13`. If the component has a [verification policy](#deterministic-verification), the commit with its current content has to be signed by the reviewer that the policy names.
+
+**Reviewers sign their commits.** GitHub explains how to [set up a key](https://docs.github.com/en/authentication/managing-commit-signature-verification). Choose one that asks for a password or a touch, because otherwise an AI agent on the same computer can sign as well. Then commit your decisions with:
+
+```bash
+git commit -S
+```
+
+**The check needs the whole history and the GitHub CLI.** In a workflow:
+
+```yaml
+permissions:
+  contents: read
+steps:
+  - uses: actions/checkout@v7
+    with:
+      fetch-depth: 0
+  - run: hairs assurance check --root .
+    env:
+      GH_TOKEN: ${{ github.token }}
+```
+
+If the history is incomplete or GitHub does not answer, the check fails. On a computer without a network, `--offline` leaves the question out, and the output says so.
+
+**What counts.** The commit has to write the decision. A commit that only moves a declaration, or completes the fingerprint behind an alias, does not count, whoever signs it. So `generate` can run in CI, and somebody else can rename a file.
+
+**What does not count:**
+- A commit that GitHub signed itself. That happens with an edit on the website, and if a merge squashes or rebases commits. It is no proof, because a program with the reviewer's token can do the same. Merge reviews with a merge commit.
+- A commit that nobody signed. If you have written signatures in such a commit, replace each of these lines by your alias alone, commit that with your key, and run `generate`.
+
+**What it does not find:**
+- Whether an account belongs to a person. List only people.
+- A signature on a copy. If two declarations have the same text, a signature for one of them is valid for the other.
+- A change of the list itself. In a pull request, the configuration comes from the pull request as well. `hairs supply-chain` lists the file, so a change needs a review.
+
+### Updating From Six Characters
+
+Until `0.1.0-preview.4`, a fingerprint had only the first six characters. Other code with the same six is found in seconds, so they do not prove what somebody signed. After the update, such a signature does not count for a release, and `assurance check` reports it. `migrate` completes it if the Git history shows that the code is still the one that was signed:
+
+```powershell
+hairs assurance migrate --root . --dry-run
+hairs assurance migrate --root .
+hairs assurance generate --root .
+```
+
+- It needs the whole history. In a shallow clone, run `git fetch --unshallow` first.
+- If somebody exchanged the code for other code with the same six characters, the line becomes `STALE`, and the output names it. Look closely at how that happened.
+- It leaves a signature alone that is not committed yet. Commit it and run `migrate` again.
+- If the component [lists its reviewers](#who-wrote-a-signature), each of them has to commit the result for their own signatures. Read the list before, because the commit confirms all of them.
+
+Everybody who works on a component has to update at the same time. An older version takes the whole fingerprint for another version of the code, and `generate` would then mark the signatures as `STALE`. A review session of the wizard has to be finalized with the version that prepared it.
+
 ### Migrating Broiler Annotations
 
 HAIRS was split from the Broiler project, whose annotations used other markers. In a component configured with `hairs.config.json`, rename them with:
@@ -261,7 +323,7 @@ hairs assurance migrate --root . --dry-run
 hairs assurance migrate --root .
 ```
 
-This changes `// Broiler-AI:`, `// Broiler-Human:` and `// Broiler-Falsified-If:` comments to their `// Hairs-*` form and keeps everything after the marker, signatures included. Text inside string literals is left alone. Run `hairs assurance generate` afterwards.
+This changes `// Broiler-AI:`, `// Broiler-Human:` and `// Broiler-Falsified-If:` comments to their `// Hairs-*` form and keeps everything after the marker, signatures included. It also [completes signatures with six characters](#updating-from-six-characters). Text inside string literals is left alone. Run `hairs assurance generate` afterwards.
 
 ### Configuration Reference
 
@@ -289,6 +351,7 @@ This changes `// Broiler-AI:`, `// Broiler-Human:` and `// Broiler-Falsified-If:
 | `regenerateCommand` | `hairs assurance generate` | The command that generated files tell readers to run. |
 | `manifestComment` | Built in | Replaces the manifest's `$comment` lines. |
 | `verificationPolicy` | None | Policy file that turns on [deterministic verification](#deterministic-verification). |
+| `reviewers` | None | Who may sign: GitHub accounts, or `{ "alias", "github" }`. Turns on the check of [who wrote a signature](#who-wrote-a-signature). |
 
 ---
 
@@ -403,7 +466,9 @@ lineage when multiple references appear to agree.
    of the LF version.
 5. Protect policy and reference changes through human-reviewed repository
    controls and run a trusted HAIRS build in CI. The reviewer field records
-   who approved the policy. Repository review authenticates that approval.
+   who approved the policy. If the configuration
+   [lists its reviewers](#who-wrote-a-signature), the check finds out whether
+   the approval comes from them. Otherwise, repository review has to do that.
    `hairs supply-chain` lists the policy, its catalogs and the files they pin,
    so each of them needs a current review. It finds them through the
    configuration in the component root, not through one that you pass to the
@@ -1489,7 +1554,7 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32PInvokeTests
 |---|---|---|
 | **J1** | Coverage | Relevant units without assurance blocks, or `EXEMPT=` in an assembly that is closed to it. |
 | **J2** | Grammar | Blocks that do not parse or belong to no declaration, values outside their vocabulary, `Spec=ADR-nnnn` without a matching record, criteria, exemption reasons or `Spec` values that claim a review, and type criteria that only repeat a member's. |
-| **J3** | Fingerprints | Units with placeholder `TBF` or mismatched AST fingerprints. |
+| **J3** | Fingerprints | Units with placeholder `TBF` or mismatched AST fingerprints, and fingerprints with [six characters](#updating-from-six-characters). |
 | **J4** | Human Decision | A reviewer named in a generated file but on no human line in the source, or a human line the generator refuses to rewrite. |
 | **J5** | Headers & Banners | Generated headers, reports, records or manifests that differ from what `generate` would write, and comments that imitate a generated header. |
 | **J6** | Directives | Preprocessor directives in covered files, if `forbidDirectives` is on. |
@@ -1498,6 +1563,7 @@ dotnet run --project tests/Hairs.Tests -- -class Hairs.Tests.Win32PInvokeTests
 | **J10** | Criteria | Missing `// Hairs-Falsified-If:` on High/Critical security units, or one below High if `criteriaBelowHigh` is `"refused"`. |
 | **J11** | Release | Units lacking applicable release evidence under `--release`. |
 | **J12** | References | Declarations that contradict their approved reference, a [verification policy](#scopes-and-results) that cannot be applied, and pinned files that are missing or have changed. |
+| **J13** | Reviewers | Signatures and policy approvals that do not come from [their reviewer](#who-wrote-a-signature), if the configuration lists `reviewers`. |
 | **IO** | Files | Covered files or artifacts that are not readable UTF-8, or that use unusual line breaks (U+0085, U+2028, U+2029). |
 
 There is no J8.
@@ -1541,7 +1607,7 @@ Tests that need the [pinned Windows metadata](#reproduce-the-pinned-winmd-valida
 | `hairs assurance insert` | `--root`, `--assessments`, `--dry-run`, `--json` |
 | `hairs assurance generate` | `--root`, `--dry-run`, `--adopt` |
 | `hairs assurance draft-catalog` | `--root`, `--catalog`, `--metadata`, `--metadata-version`, `--path`, `--dry-run`, `--configuration`, `--platform`, `--target-framework` |
-| `hairs assurance check` | `--root`, `--config`, `--release`, `--sources-only`, `--configuration`, `--platform`, `--target-framework`, `--annotation-prefix`, `--annotation-limit`, `--json` |
+| `hairs assurance check` | `--root`, `--config`, `--release`, `--sources-only`, `--offline`, `--configuration`, `--platform`, `--target-framework`, `--annotation-prefix`, `--annotation-limit`, `--json` |
 | `hairs assurance status` | `--root`, `--config`, `--configuration`, `--platform`, `--target-framework` |
 | `hairs assurance prune` | `--root`, `--dry-run`, `--json` |
 | `hairs assurance migrate` | `--root`, `--dry-run` |

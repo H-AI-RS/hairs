@@ -51,25 +51,26 @@ The pinned metadata also describes constants, COM interfaces, structs and callba
 - [x] **Structs and delegates on their own.** The new scopes `win32-struct` and `win32-delegate` compare those that are not part of an import or an interface. A struct can come from a buffer. A delegate can stand for a function that Windows calls, for a method behind a slot, or for a function that the code looks up. [How it works](workflow.md#compare-structs-and-delegates-with-windows) `draft-catalog` writes these entries as well. If a name fits several places, the falsification criterion often decides. HAIRS also compares the names of fields now, here and for imports and interfaces, because two fields of the same size can change places without a trace in the layout. The pilot has 57 structs and 54 delegates for Windows. 108 of them get an entry, and 107 match. Only the names show that the last one is wrong: `RawMouse` has the state of the mouse buttons at bytes 2 and 4, and Windows has it at 4 and 6, so whoever uses it reads other values. The remaining three are parts of a `VARIANT`, whose entries a person has to write.
 - [x] **Slot numbers.** Some code calls a COM method by its number, without an interface in C#. An entry for a constant or an enum can now name the interface and the method. [How it works](workflow.md#slot-numbers) `draft-catalog` finds the method by the name and by the comment, such as `ID2D1RenderTarget::SetTransform`. All 50 of the pilot's constants get an entry, and all of them match. The slots in the metadata were checked as well: [TerraFX](https://github.com/terrafx/terrafx.interop.windows) derives them from the Windows headers, and for all 3,462 interfaces that both have in full, no slot is different.
 
+### 3. Secure the signature
+
+The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD…`. Before this step, a machine could check neither half.
+
+- [x] **Bind it to the whole fingerprint.** HAIRS kept only six characters, and other code with the same six was found in three seconds. After `generate`, the old signature covered the new code, and the release gate passed. The fingerprint is the whole SHA-256 value now. `assurance migrate` completes older signatures if the Git history shows what was signed. It can do that for all 130 signatures of the pilot. [How it works](workflow.md#updating-from-six-characters)
+- [x] **Check who wrote it.** HAIRS accepted any valid alias, no matter whether the reviewer, someone else or an AI agent wrote it. A component can now list its reviewers. Then GitHub has to confirm that the account of the reviewer signed the commit that wrote the signature. The idea comes from [a check of the Broiler projects](https://github.com/Broiler-Platform/Broiler/blob/main/docs/human-review-identity.md). None of the pilot's 130 signatures would pass yet, because nobody signed their commits. [How it works](workflow.md#who-wrote-a-signature)
+
 ## Next
 
 | Step | Why it is here |
 |---|---|
-| [3. Secure the signature](#3-secure-the-signature) | The release gate relies on it |
 | [4. Catch what a review cannot show](#4-catch-what-a-review-cannot-show) | Mostly small checks that no reviewer can replace |
 | [5. Add other sources](#5-add-other-sources) | Needed for Linux, Android, tables and generated files |
 | [6. Take over rules that components enforce themselves](#6-take-over-rules-that-components-enforce-themselves) | Useful for all components, but already checked in some |
 | [7. Use test results](#7-use-test-results) | Needs a decision first |
 
-### 3. Secure the signature
-
-The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD`. A machine can check both halves.
-
-- [ ] **Bind it to a longer fingerprint.** Six characters are easy to match on purpose. In a test, a changed method with the same fingerprint was found in five seconds. After `generate`, the old signature covered the new code, and the release gate passed.
-- [ ] **Check who wrote it.** HAIRS accepts any valid alias, no matter whether the reviewer, someone else or an AI agent wrote it. The Broiler projects have [a check of their own](https://github.com/Broiler-Platform/Broiler/blob/main/docs/human-review-identity.md): the commit has to be signed, and its GitHub account has to match the alias. Bring this into HAIRS, so that every component can use it.
-
 ### 4. Catch what a review cannot show
 
+- [ ] **Who wrote a file review.** The records in `.hairs-review` name a reviewer as well, and nobody checks that yet. Ask who signed their commits, as for declarations. Before that, [the CLI has to write them](roadmap.md#4-record-file-reviews-from-the-cli).
+- [ ] **Reviewers without GitHub.** So far, only GitHub can say whose key signed a commit. With the public keys of the reviewers in the configuration, the check would work on other hosts, and without a network.
 - [ ] **Hidden characters.** Characters that change the reading direction, and letters that only look the same, make code [read differently from what it does](https://trojansource.codes). A test file with both passes `assurance check`.
 - [ ] **Versions that can move.** `uses: actions/checkout@v5` runs whatever the tag points to on that day, while the review of the workflow stays current. In 2025, attackers [moved the tags of a popular action](https://nvd.nist.gov/vuln/detail/CVE-2025-30066). Require commit hashes for actions and digests for container images. This repository uses tags in all seven places.
 - [ ] **Outside input in scripts.** A workflow that pastes `${{ github.event… }}` into a script lets that text run as code. The NuGet workflow of HAIRS does this with three inputs, which only people with write access can set.
@@ -111,7 +112,7 @@ The release gate trusts lines such as `// Hairs-Human: EB; Fingerprint=4A3BFD`. 
 
 ## Rules for a New Check
 
-1. It gives the same answer on every machine. It does not depend on the clock, the network, language settings or the order of files.
+1. It gives the same answer on every machine. It does not depend on the clock, the network, language settings or the order of files. The only exception is the question of who signed a commit, because only GitHub knows which key belongs to which account. Without an answer, that check fails.
 2. If it compares with a source, it names the version, the place and the hash. The source is official or derived from an official one (tier 1 or 2).
 3. It reports `incomplete` when it cannot decide, never `passed`. It reports `failed` only for a contradiction, because that stops the release.
 4. It comes with an example that it has to reject, because a check that never fails proves nothing.
