@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Hairs.Cli.Assurance;
 
@@ -85,6 +86,29 @@ internal sealed class TemporaryComponent : IDisposable
         var error = new StringWriter();
         int exit = AssuranceCommand.Run(args, output, error);
         return (exit, output.ToString(), error.ToString());
+    }
+
+    /// <summary>Runs Git here, without the settings of the machine that matter for a test.</summary>
+    public string Git(params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = Root, RedirectStandardOutput = true, RedirectStandardError = true };
+        string[] settings = ["user.name=Somebody", "user.email=somebody@example.invalid", "commit.gpgSign=false", "core.autocrlf=false", "init.defaultBranch=main"];
+        foreach (string argument in settings.SelectMany(static setting => new[] { "-c", setting }).Concat(arguments))
+            start.ArgumentList.Add(argument);
+
+        using System.Diagnostics.Process process = System.Diagnostics.Process.Start(start)!;
+        System.Threading.Tasks.Task<string> error = process.StandardError.ReadToEndAsync();
+        string output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0 ? output.Trim() : throw new InvalidOperationException($"git {string.Join(' ', arguments)}: {error.Result}");
+    }
+
+    /// <summary>Commits everything, and returns the ID of the commit.</summary>
+    public string Commit()
+    {
+        Git("add", "--all");
+        Git("commit", "-q", "--allow-empty", "-m", "a change");
+        return Git("rev-parse", "HEAD");
     }
 
     public void Dispose()

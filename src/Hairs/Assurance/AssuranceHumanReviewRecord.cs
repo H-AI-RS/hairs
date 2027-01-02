@@ -145,7 +145,7 @@ public static class AssuranceHumanReviewRecord
         record.Append(DecisionSection(units));
         record.Append(OutrunSection(units));
         record.Append(RequiredFirstSection(units));
-        record.Append(WhatThisRecordDoesNotSay(units));
+        record.Append(WhatThisRecordDoesNotSay(units, context.ChecksReviewers));
 
         return record.ToString();
     }
@@ -198,7 +198,7 @@ public static class AssuranceHumanReviewRecord
     // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=3; Fingerprint=5ADC21
     // Hairs-Falsified-If: a unit whose annotation states an EXEMPT reason is counted among the assessed units in the closing sentence
     // Hairs-Human:        PENDING
-    private static string WhatThisRecordDoesNotSay(IReadOnlyList<AssuranceCorpusUnit> units)
+    private static string WhatThisRecordDoesNotSay(IReadOnlyList<AssuranceCorpusUnit> units, bool checksReviewers)
     {
         AssuranceAnnotation[] assessed = [.. units
             .Where(static unit => unit.IsRelevant && unit.Annotation is { ExemptReason: null })
@@ -216,7 +216,9 @@ public static class AssuranceHumanReviewRecord
             "A fingerprint is SHA-256 over a declaration's token texts, and this file shows its first 12\n" +
             "characters where no human line states it. It answers whether a unit changed since a decision\n" +
             "was recorded against it, and nobody can prepare other code with the same one. It does not\n" +
-            "say who wrote the decision, so a forger with commit access can still write an alias.\n" +
+            (checksReviewers
+                ? "say who wrote the decision. The check asks GitHub for that: the reviewer has to have signed\nthe commit that wrote it.\n"
+                : "say who wrote the decision, so somebody with commit access can still write the alias of\nanother person.\n") +
             "\n" +
             "An assessment is a comment, so changing one moves no fingerprint anywhere, and nothing\n" +
             "mechanical checks that it is right; the check holds its values to their vocabularies and no\n" +

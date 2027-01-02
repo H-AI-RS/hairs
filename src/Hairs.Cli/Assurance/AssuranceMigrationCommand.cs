@@ -91,12 +91,14 @@ internal static partial class AssuranceCommand
             foreach (AssuranceCandidate candidate in AssuranceCandidates.Classify(lines, scanner.ScanFile(text, path)))
             {
                 string fingerprint = candidate.Unit.Fingerprint;
-                if (candidate.Annotation is not { Reviewer: { } reviewer } annotation ||
-                    SignatureHistory.SignedValue(annotation) is not { } signed ||
-                    !AssuranceVocabulary.IsShortFormOf(signed, fingerprint))
+                if (candidate.Annotation is not { } annotation ||
+                    SignatureHistory.SignatureOf(annotation, fingerprint) is not { IsWhole: false } signature)
                 {
                     continue;
                 }
+
+                string reviewer = signature.Reviewer;
+                string signed = fingerprint[..AssuranceVocabulary.ShortFingerprintWidth];
 
                 string where = Invariant($"{path}({candidate.Unit.DeclarationLine + 1}): {candidate.Unit.Name}");
                 IReadOnlyCollection<string> versions = History()?.VersionsOf(reviewer, signed) ?? [];
@@ -108,7 +110,7 @@ internal static partial class AssuranceCommand
                     continue;
                 }
 
-                string body = string.Join("; ", [reviewer, .. annotation.HumanAssessment, $"{AssuranceVocabulary.FingerprintField}={fingerprint}"]);
+                string body = $"{signature.Statement}; {AssuranceVocabulary.FingerprintField}={fingerprint}";
                 if (versions.Any(version => version != fingerprint))
                 {
                     outrun++;

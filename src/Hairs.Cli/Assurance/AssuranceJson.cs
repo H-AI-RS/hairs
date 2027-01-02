@@ -390,7 +390,7 @@ internal static class AssuranceJson
 
     public static string CheckReport(
         string component, bool release, bool sourcesOnly, IReadOnlyList<AssuranceViolation> violations,
-        DeterministicVerification? verification = null)
+        DeterministicVerification? verification = null, ReviewerCheck? reviewers = null)
     {
         return Write(writer =>
         {
@@ -400,6 +400,14 @@ internal static class AssuranceJson
             writer.WriteBoolean("release", release);
             writer.WriteBoolean("sourcesOnly", sourcesOnly);
             writer.WriteNumber("violationCount", violations.Count);
+
+            if (reviewers is not null)
+            {
+                writer.WriteStartObject("reviewers");
+                writer.WriteNumber("signatures", reviewers.Signatures);
+                writer.WriteNumber("confirmed", reviewers.Confirmed);
+                writer.WriteEndObject();
+            }
 
             if (verification is not null)
             {

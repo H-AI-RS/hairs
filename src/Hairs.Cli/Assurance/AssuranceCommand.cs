@@ -43,12 +43,14 @@ internal static partial class AssuranceCommand
     private static readonly string[] BuildOptions = ["--configuration", "--platform", "--target-framework"];
     private static readonly string[] CheckOptions =
         ["--root", "--config", .. BuildOptions, "--json", "--annotation-prefix", "--annotation-limit"];
-    private static readonly string[] CheckFlags = ["--release", "--sources-only"];
+    private static readonly string[] CheckFlags = ["--release", "--sources-only", "--offline"];
     private static readonly string[] StatusOptions = ["--root", "--config", .. BuildOptions];
     private static readonly string[] PruneOptions = ["--root", "--json"];
     private static readonly string[] PruneFlags = ["--dry-run"];
 
-    public static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error)
+    public static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error) => Run(args, output, error, GitHub.SignatureOf);
+
+    internal static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error, CommitLookup lookup)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -73,7 +75,7 @@ internal static partial class AssuranceCommand
                 "list" => List(Parse(args, ListOptions, ListFlags), output, error),
                 "insert" => Insert(Parse(args, InsertOptions, InsertFlags), output, error),
                 "generate" => Generate(Parse(args, GenerateOptions, GenerateFlags), output, error),
-                "check" => Check(Parse(args, CheckOptions, CheckFlags), output, error),
+                "check" => Check(Parse(args, CheckOptions, CheckFlags), output, error, lookup),
                 "status" => Status(Parse(args, StatusOptions, []), output, error),
                 "draft-catalog" => DraftCatalog(Parse(args, DraftOptions, ["--dry-run"]), output, error),
                 "prune" => Prune(Parse(args, PruneOptions, PruneFlags), output, error),
@@ -449,7 +451,7 @@ internal static partial class AssuranceCommand
           hairs assurance list   --root <dir> [--files <list>] [--strict] [--json <out>|-] [--all-units]
           hairs assurance insert --root <dir> --assessments <file.json> [--dry-run] [--json <out>|-]
           hairs assurance generate --root <dir> [--dry-run] [--adopt]
-          hairs assurance check  --root <dir> [--config <file>] [--release] [--sources-only] [--json <out>|-]
+          hairs assurance check  --root <dir> [--config <file>] [--release] [--sources-only] [--offline] [--json <out>|-]
                                  [--configuration <name>] [--platform <name>] [--target-framework <tfm>]
                                  [--annotation-prefix <path>] [--annotation-limit <n>]
           hairs assurance status --root <dir> [--config <file>]
@@ -483,7 +485,9 @@ internal static partial class AssuranceCommand
                 annotation rule the tree breaks, as ::error lines (J1-J7, J9, J10; J11 with
                 --release). With a verification policy it also compares declarations with their
                 approved references, and reports a contradiction and a policy that cannot be
-                applied (J12). --sources-only compares only the covered files and the manifest's
+                applied (J12). If the configuration lists reviewers, it asks GitHub, with its
+                tool gh, who signed the commit that wrote each signature (J13). That needs the
+                whole Git history, and --offline leaves it out. --sources-only compares only the covered files and the manifest's
                 arrays, for a component whose own tooling owns the prose. --config reads the
                 configuration from elsewhere, for a component that has none.
                 --configuration, --platform and --target-framework select the build that
@@ -513,8 +517,11 @@ internal static partial class AssuranceCommand
                 afterwards. Needs hairs.config.json at the root and refuses in external mode.
 
         migrate Renames legacy Broiler AI, Human and Falsified-If markers in covered C#
-                source comments. Preserves their payloads. Uses the component assurance
-                configuration and refuses in external mode.
+                source comments. Preserves their payloads. Completes signatures of older
+                versions, which have six characters of the fingerprint, if the Git history
+                shows that the code is the one that was signed, and marks them STALE if it is
+                not. Run generate afterwards. Uses the component assurance configuration and
+                refuses in external mode.
 
         Exit codes: 0 done, 1 something was refused, check found a violation, list could
         not read a covered file (or, with --strict, was named a path that is not one),

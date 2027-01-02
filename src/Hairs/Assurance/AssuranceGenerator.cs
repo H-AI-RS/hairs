@@ -164,6 +164,7 @@ public static class AssuranceGenerator
             NamedValuesWatched = config.NamedValues == AssuranceNamedValues.Watched,
             CriteriaBelowHighRefused = config.CriteriaBelowHigh == AssuranceCriteriaBelowHigh.Refused,
             HasVerificationPolicy = config.VerificationPolicy is not null,
+            ChecksReviewers = config.Reviewers.Count > 0,
         };
 
         var problems = new List<AssuranceViolation>();

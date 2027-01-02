@@ -59,6 +59,9 @@ public sealed record AssuranceSpdx(IReadOnlyList<string> Copyright, string Licen
 
 public sealed record AssuranceSpdxOverride(AssuranceGlob Glob, AssuranceSpdx Spdx);
 
+/// <summary>Somebody who may sign, and the GitHub account whose signature on a commit proves that it was them.</summary>
+public sealed record AssuranceReviewer(string Alias, string GitHub);
+
 public sealed record AssuranceArtefactPaths
 {
     public string Report { get; init; } = "CODE-ASSURANCE.md";
@@ -103,6 +106,9 @@ public sealed record AssuranceComponentConfig
     public string AdrDirectory { get; init; } = "docs/adr";
     public string? RegenerateCommand { get; init; }
     public string? VerificationPolicy { get; init; }
+
+    /// <summary>Who may sign. Empty if the component does not check who wrote a signature.</summary>
+    public IReadOnlyList<AssuranceReviewer> Reviewers { get; init; } = [];
     public IReadOnlyList<string>? ManifestComment { get; init; }
 
     public AssuranceSpdx? SpdxFor(string relativePath)
@@ -302,6 +308,10 @@ public sealed record AssuranceComponentConfig
                         config = config with { VerificationPolicy = RelativePath(value, path) };
                         break;
 
+                    case "reviewers":
+                        config = config with { Reviewers = ReviewerList(value, path) };
+                        break;
+
                     case "manifestComment":
                         config = config with { ManifestComment = CommentLines(value, path) };
                         break;
@@ -333,6 +343,54 @@ public sealed record AssuranceComponentConfig
 
         return projects;
     }
+
+    private static IReadOnlyList<AssuranceReviewer> ReviewerList(JsonElement value, string path)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+            throw Error(path, "must be an array with at least one reviewer");
+
+        var reviewers = new List<AssuranceReviewer>();
+        foreach (JsonElement entry in value.EnumerateArray())
+        {
+            string at = $"{path}[{reviewers.Count}]";
+            string? alias = entry.ValueKind == JsonValueKind.String ? entry.GetString() : null;
+            string? account = alias;
+            if (entry.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty property in entry.EnumerateObject())
+                {
+                    switch (property.Name)
+                    {
+                        case "alias":
+                            alias = RequiredString(property.Value, $"{at}.alias");
+                            break;
+                        case "github":
+                            account = RequiredString(property.Value, $"{at}.github");
+                            break;
+                        default:
+                            throw Error($"{at}.{property.Name}", "is not a property this schema defines");
+                    }
+                }
+            }
+
+            if (alias is null || account is null)
+                throw Error(at, "must be a GitHub account or {\"alias\", \"github\"}");
+            if (!AssuranceVocabulary.IsAlias(alias))
+                throw Error(at, $"has the alias '{alias}', which cannot stand on a human line");
+            if (!IsGitHubAccount(account))
+                throw Error(at, $"has '{account}', which is not the name of a GitHub account; write {{\"alias\": \"{alias}\", \"github\": \"<account>\"}}");
+            if (reviewers.Any(reviewer => string.Equals(reviewer.Alias, alias, StringComparison.Ordinal)))
+                throw Error(at, $"names {alias} a second time");
+
+            reviewers.Add(new AssuranceReviewer(alias, account));
+        }
+
+        return reviewers;
+    }
+
+    private static bool IsGitHubAccount(string value) =>
+        value.Length is > 0 and <= 39 && value[0] != '-' && value[^1] != '-' &&
+        value.All(static character => char.IsAsciiLetterOrDigit(character) || character == '-');
 
     private static IReadOnlyList<AssuranceExclusion> Exclusions(JsonElement value, string path)
     {

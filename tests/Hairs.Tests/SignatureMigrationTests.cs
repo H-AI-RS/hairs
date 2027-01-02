@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Hairs.Assurance;
@@ -139,14 +138,14 @@ public sealed class SignatureMigrationTests
     {
         using var component = Create();
         component.Write("src/Gate.cs", Gate("PENDING"));
-        Commit(component);
+        component.Commit();
         component.Write("src/Gate.cs", Gate(human, machine: machine));
-        Commit(component);
+        component.Commit();
 
         // A later version has other lines, another file name and another class, but the same method.
         File.Delete(component.PathOf("src/Gate.cs"));
         component.Write("src/Limits.cs", Gate(human, machine: machine).Replace("class Gate", "class Limits").Replace("&& size", "&&\n            size"));
-        Commit(component);
+        component.Commit();
 
         string before = component.Read("src/Limits.cs");
         (int exit, string output, string error) = component.Run("migrate", "--root", component.Root, "--dry-run");
@@ -177,24 +176,24 @@ public sealed class SignatureMigrationTests
         using var component = Create();
         component.Write("src/Gate.cs", Gate($"EB; Fingerprint={(when == "below a whole signature" ? Whole : Six)}"));
         component.Write("src/Other.cs", Gate("PENDING").Replace("Gate", "Other").Replace(Signed, "7"));
-        Commit(component);
+        component.Commit();
 
         string exchanged = Gate($"EB; Fingerprint={Six}", Prepared);
         if (when == "in a merge")
         {
-            Git(component, "checkout", "-q", "-b", "side");
+            component.Git("checkout", "-q", "-b", "side");
             component.Write("src/Third.cs", "namespace Probe;\n\npublic static class Third;\n");
-            Commit(component);
-            Git(component, "checkout", "-q", "-");
+            component.Commit();
+            component.Git("checkout", "-q", "-");
             component.Write("src/Fourth.cs", "namespace Probe;\n\npublic static class Fourth;\n");
-            Commit(component);
-            Git(component, "merge", "-q", "--no-commit", "side");
+            component.Commit();
+            component.Git("merge", "-q", "--no-commit", "side");
         }
 
         component.Write("src/Gate.cs", when == "with another signature"
             ? exchanged.Replace("public static class Gate", "// Hairs-AI: Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint=TBF\n// Hairs-Human: RV\npublic static class Gate")
             : exchanged);
-        Commit(component);
+        component.Commit();
 
         (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
 
@@ -209,17 +208,17 @@ public sealed class SignatureMigrationTests
     {
         using var component = Create();
         component.Write("src/Gate.cs", Gate("PENDING"));
-        Commit(component);
-        Git(component, "checkout", "-q", "-b", "side");
+        component.Commit();
+        component.Git("checkout", "-q", "-b", "side");
         component.Write("src/Third.cs", "namespace Probe;\n\npublic static class Third;\n");
-        Commit(component);
-        Git(component, "checkout", "-q", "-");
+        component.Commit();
+        component.Git("checkout", "-q", "-");
         component.Write("src/Fourth.cs", "namespace Probe;\n\npublic static class Fourth;\n");
-        Commit(component);
-        Git(component, "merge", "-q", "--no-commit", "side");
+        component.Commit();
+        component.Git("merge", "-q", "--no-commit", "side");
         component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
-        Commit(component);
-        Git(component, "config", "log.diffMerges", "off");
+        component.Commit();
+        component.Git("config", "log.diffMerges", "off");
 
         (int exit, _, string error) = component.Run("migrate", "--root", component.Root);
 
@@ -236,10 +235,10 @@ public sealed class SignatureMigrationTests
         string text = Gate($"EB; Fingerprint={Six}");
         repository.Write("old/notes.txt", text);
         repository.Write("old/Tür & \u6771 (1).cs", text);
-        Commit(repository);
-        Git(repository, "mv", "old/Tür & \u6771 (1).cs", "parts/Prüfung 1/src/Gate.cs");
-        Commit(repository);
-        Git(repository, "config", "diff.relative", "true");
+        repository.Commit();
+        repository.Git("mv", "old/Tür & \u6771 (1).cs", "parts/Prüfung 1/src/Gate.cs");
+        repository.Commit();
+        repository.Git("config", "diff.relative", "true");
 
         (int exit, _, string error) = repository.Run("migrate", "--root", repository.PathOf("parts/Prüfung 1"));
 
@@ -252,7 +251,7 @@ public sealed class SignatureMigrationTests
     {
         using var component = Create();
         component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", marker: "Broiler"));
-        Commit(component);
+        component.Commit();
 
         (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
 
@@ -267,7 +266,7 @@ public sealed class SignatureMigrationTests
     {
         using var component = Create();
         component.Write("src/Gate.cs", Gate("PENDING"));
-        Commit(component);
+        component.Commit();
         string text = Gate($"EB; Fingerprint={Six}");
         component.Write("src/Gate.cs", text);
 
@@ -280,7 +279,7 @@ public sealed class SignatureMigrationTests
 
         // The signature of somebody else does not help.
         component.Write("src/Gate.cs", Gate($"RV; Fingerprint={Six}"));
-        Commit(component);
+        component.Commit();
         component.Write("src/Gate.cs", text);
         Assert.Equal(1, component.Run("migrate", "--root", component.Root).Exit);
         Assert.Equal(text, component.Read("src/Gate.cs"));
@@ -297,10 +296,10 @@ public sealed class SignatureMigrationTests
         using var clone = new TemporaryComponent();
         if (shallow)
         {
-            Commit(origin);
+            origin.Commit();
             origin.Write("src/Other.cs", "namespace Probe;\n\npublic static class Other;\n");
-            Commit(origin);
-            Git(clone, "clone", "-q", "--depth", "1", new Uri(origin.Root).AbsoluteUri, "copy");
+            origin.Commit();
+            clone.Git("clone", "-q", "--depth", "1", new Uri(origin.Root).AbsoluteUri, "copy");
         }
 
         string root = shallow ? clone.PathOf("copy") : origin.Root;
@@ -308,7 +307,7 @@ public sealed class SignatureMigrationTests
 
         Assert.Equal(1, exit);
         Assert.Contains("1 signature with six characters cannot be completed. Only the whole Git history shows what was signed, but ", error);
-        Assert.Contains(shallow ? "but this clone is shallow. Run 'git fetch --unshallow'" : "but Git says: fatal: not a git repository", error);
+        Assert.Contains(shallow ? "but this clone is shallow. Run 'git fetch --unshallow'" : "but git says: fatal: not a git repository", error);
 
         // The markers do not depend on it.
         Assert.Contains("Migrated 2 tags in 1 files.", output);
@@ -390,27 +389,8 @@ public sealed class SignatureMigrationTests
         component.Write("hairs.config.json",
             """{"schema":1,"component":"Probe","projects":["src/Probe.csproj"],"spdx":{"copyright":["2026 HAIRS contributors"],"license":"Apache-2.0"}}""");
         if (repository)
-            Git(component, "init", "-q");
+            component.Git("init", "-q");
 
         return component;
-    }
-
-    private static void Commit(TemporaryComponent component)
-    {
-        Git(component, "add", "--all");
-        Git(component, "commit", "-q", "-m", "a change");
-    }
-
-    private static void Git(TemporaryComponent component, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = component.Root, RedirectStandardOutput = true, RedirectStandardError = true };
-        string[] settings = ["user.name=Somebody", "user.email=somebody@example.invalid", "commit.gpgSign=false", "core.autocrlf=false"];
-        foreach (string argument in settings.SelectMany(static setting => new[] { "-c", setting }).Concat(arguments))
-            start.ArgumentList.Add(argument);
-
-        using Process process = Process.Start(start)!;
-        string error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', arguments)}: {error}");
     }
 }

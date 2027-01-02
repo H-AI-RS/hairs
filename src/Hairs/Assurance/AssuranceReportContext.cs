@@ -69,6 +69,9 @@ public sealed record AssuranceReportContext(
     /// </summary>
     public bool HasVerificationPolicy { get; init; }
 
+    /// <summary>Whether the check asks who signed the commit of each decision.</summary>
+    public bool ChecksReviewers { get; init; }
+
     /// <summary>The generate command the tool names when the configuration names none.</summary>
     // Hairs-AI:           Origin=AI; IP=None; Security=None; Resources=0; Fingerprint=FA5716
     // Hairs-Human:        PENDING

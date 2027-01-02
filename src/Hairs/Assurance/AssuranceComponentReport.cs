@@ -237,7 +237,10 @@ public static class AssuranceComponentReport
         report.Append("is excluded because a token's text is its own characters and never the comments or whitespace\n");
         report.Append("around it, so `dotnet format` moves no fingerprint and an annotation is never part of what it\n");
         report.Append("describes. The value answers whether a unit changed since it was reviewed, and nobody can\n");
-        report.Append("prepare other code with the same one. It does not say who wrote the decision.\n");
+        report.Append("prepare other code with the same one. It does not say who wrote the decision");
+        report.Append(context.ChecksReviewers
+            ? ". The check asks\nGitHub for that: the reviewer has to have signed the commit that wrote it.\n"
+            : ", and the\ncheck does not either, because the configuration lists no reviewers.\n");
 
         return report.ToString();
     }
