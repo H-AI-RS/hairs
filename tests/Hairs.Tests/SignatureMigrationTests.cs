@@ -99,6 +99,9 @@ public sealed class SignatureMigrationTests
             ],
             found.Where(static violation => violation.Rule == "J3").Select(static violation => (violation.Message, violation.Remedy)));
 
+        // Such a line is out of date, but not unreadable.
+        Assert.DoesNotContain(found, static violation => violation.Rule == "J2" && violation.Message.Contains("IsAllowed"));
+
         AssurancePlan current = Replan(plan, Config());
         AssuranceArtefact manifest = current.Artefacts.Single(static artefact => artefact.Kind == AssuranceArtefactKind.Manifest);
         string older = current.UnitsAfter.Select(static unit => unit.Fingerprint)
@@ -117,6 +120,22 @@ public sealed class SignatureMigrationTests
         Assert.Contains(
             AssuranceChecks.Run(current, Config(), new AssuranceCheckOptions(Release: true)),
             static violation => violation.Rule == "J11" && violation.Message.Contains("Probe.Gate.IsAllowed(int) is HUMAN_APPROVED_PENDING_FINGERPRINT"));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Message_Shows_More_If_Two_Fingerprints_Begin_Alike()
+    {
+        string alike = Whole[..63] + (Whole[63] == '0' ? '1' : '0');
+        string[] found = [.. AssuranceChecks.Run(Plan(("x.cs", Gate($"EB; Fingerprint={alike}", machine: alike))), Config(), new AssuranceCheckOptions())
+            .Where(static violation => violation.Rule == "J3")
+            .Select(static violation => violation.Message)];
+
+        Assert.Equal(
+            [
+                $"x.cs(7): Probe.Gate.IsAllowed(int) records Fingerprint={alike} and the current code computes {Whole}",
+                $"x.cs(7): Probe.Gate.IsAllowed(int) approves Fingerprint={alike}, which is neither the current {Whole} nor preserved as Previous",
+            ],
+            found);
     }
 
     [Fact(Timeout = 600000)]
@@ -226,8 +245,10 @@ public sealed class SignatureMigrationTests
         Assert.Equal($"EB; Fingerprint={Whole}", Human(component.Read("src/Gate.cs")));
     }
 
-    [Fact(Timeout = 600000)]
-    public void A_Component_In_A_Subfolder_With_Unusual_Names_Is_Found()
+    [Theory(Timeout = 600000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Component_In_A_Subfolder_With_Unusual_Names_Is_Found(bool isExchanged)
     {
         using var repository = Create();
         repository.Write("parts/Prüfung 1/hairs.config.json", repository.Read("hairs.config.json"));
@@ -237,13 +258,17 @@ public sealed class SignatureMigrationTests
         repository.Write("old/Tür & \u6771 (1).cs", text);
         repository.Commit();
         repository.Git("mv", "old/Tür & \u6771 (1).cs", "parts/Prüfung 1/src/Gate.cs");
+        if (isExchanged)
+            repository.Write("parts/Prüfung 1/src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
         repository.Commit();
         repository.Git("config", "diff.relative", "true");
 
         (int exit, _, string error) = repository.Run("migrate", "--root", repository.PathOf("parts/Prüfung 1"));
 
-        Assert.Equal((0, string.Empty), (exit, error));
-        Assert.Equal($"EB; Fingerprint={Whole}", Human(repository.Read("parts/Prüfung 1/src/Gate.cs")));
+        if (isExchanged)
+            Assert.Contains("EB signed other code with the same six characters", error);
+        Assert.Equal(isExchanged ? 1 : 0, exit);
+        Assert.Equal(isExchanged ? $"STALE; Previous=EB@{Six}" : $"EB; Fingerprint={Whole}", Human(repository.Read("parts/Prüfung 1/src/Gate.cs")));
     }
 
     [Fact(Timeout = 600000)]
@@ -371,6 +396,8 @@ public sealed class SignatureMigrationTests
         }
 
         Assert.Equal(Session, component.Read(".hairs-wizard/session.json"));
+        component.Write(".hairs-wizard/session.json", Session.Replace("1", "3"));
+        Assert.Contains("unsupported review session format", Wizard(component, "--review").Error);
     }
 
     private static (int Exit, string Output, string Error) Wizard(TemporaryComponent component, string mode, string input = "")

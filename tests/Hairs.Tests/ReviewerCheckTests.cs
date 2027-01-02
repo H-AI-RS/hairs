@@ -237,6 +237,41 @@ public sealed class ReviewerCheckTests
     }
 
     [Fact(Timeout = 600000)]
+    public void A_Merge_Of_The_Reviewer_Does_Not_Confirm_What_It_Brings_In()
+    {
+        using TemporaryComponent component = Create();
+        component.Git("checkout", "-q", "-b", "side");
+        string forged = Commit(component, Code("EB; Fingerprint=<L>"), ByAgent);
+        component.Git("checkout", "-q", "-");
+        Commit(component, "namespace Probe;\n\npublic static class Fourth;\n", ByAgent, "src/Fourth.cs");
+        component.Git("merge", "-q", "-m", "merge", "side");
+        _gitHub[component.Git("rev-parse", "HEAD")] = ByReviewer;
+
+        Assert.Contains($"commit {forged[..7]} wrote the signature of EB, but the GitHub account claude signed that commit", Assert.Single(Check(component).Findings));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_Wizard_Leaves_The_Question_To_The_Check_After_The_Commit()
+    {
+        using TemporaryComponent component = Create();
+        Assert.Equal(0, Wizard("--prepare", string.Empty).Exit);
+        Wizard("--review", "d\nEB\n\na\nfine\n");
+
+        string output = Wizard("--finalize", string.Empty).Output;
+
+        Assert.Contains("1 newly signed", output);
+        Assert.Contains("Probe: not checked who wrote 1 signature (--offline).", output);
+        Assert.DoesNotContain("J13", output);
+
+        (int Exit, string Output) Wizard(string mode, string input)
+        {
+            using var reader = new StringReader(input);
+            using var writer = new StringWriter();
+            return (AssuranceCommand.RunWizard([mode, "--root", component.Root], reader, writer, TextWriter.Null), writer.ToString());
+        }
+    }
+
+    [Fact(Timeout = 600000)]
     public void Only_Listed_Reviewers_Can_Sign_And_One_Cause_Is_Reported_Once()
     {
         using TemporaryComponent component = Create();
@@ -258,7 +293,10 @@ public sealed class ReviewerCheckTests
         using TemporaryComponent component = Create();
         component.Write("src/Short.cs", Code("EB; Fingerprint=2D2700", name: "Short"));
         component.Write("src/Old.cs", Code($"EB; Fingerprint={Of("1")}", name: "Old"));
-        component.Write("src/Exempt.cs", "namespace Probe;\n\n// Hairs-AI: EXEMPT=a list of names\n// Hairs-Human: EB\npublic static class Exempt;\n");
+        string property = Fingerprint("class C { public static int Size { get; set; } }", ".Size");
+        component.Write("src/Exempt.cs", "namespace Probe;\n\n// Hairs-AI: EXEMPT=a list of names\n// Hairs-Human: EB\npublic static class Exempt\n{\n" +
+            $"    // Hairs-AI: Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint={property}\n    // Hairs-Human: EB; Fingerprint={property}\n" +
+            "    public static int Size { get; set; }\n}\n");
         component.Commit();
 
         (string count, string[] findings) = Check(component);
