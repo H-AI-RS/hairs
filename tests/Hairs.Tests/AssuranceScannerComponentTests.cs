@@ -104,6 +104,40 @@ public sealed class AssuranceScannerComponentTests
         Assert.Equal(Unit(Method, "N.C").Fingerprint, Unit(rewritten, "N.C").Fingerprint);
     }
 
+    /// <summary>A part of a file that somebody signed, and the same part with other code. Neither is found by a search.</summary>
+    [Theory(Timeout = 600000)]
+    // A directive ends with its line. What follows is code.
+    [InlineData("static bool M(bool a, bool b) => a\n#if NET\n && b\n#endif\n;", "static bool M(bool a, bool b) => a\n#if NET && b\n#endif\n;", "N.C.M(bool, bool)")]
+    [InlineData("static int[] M() => [1\n#pragma warning disable CS1\n, 2\n];", "static int[] M() => [1\n#pragma warning disable CS1, 2\n];", "N.C.M()")]
+    [InlineData("static int M() => 1\n#if X\n - 1\n#endif\n;", "static int M() => 1\n#if X - 1\n#endif\n;", "N.C.M()")]
+    [InlineData("static int M() {\n#line 5\n\"a\".ToString(); return 1; }", "static int M() {\n#line 5 \"a\"\n.ToString(); return 1; }", "N.C.M()")]
+    [InlineData("static int M() {\n#nullable enable\nannotations(); return 1; }", "static int M() {\n#nullable enable annotations\n(); return 1; }", "N.C.M()")]
+    // The header of a type ends with its brace, and not with the last token before it.
+    [InlineData("class D\n#if X\n : A\n#else\n : B\n#endif\n{ }", "class D\n#if X\n : Evil\n#else\n : B\n#endif\n{ }", "N.C.D")]
+    [InlineData("record struct D(int P)\n#if X\n : I\n#endif\n{ }", "record struct D(int P)\n{ }", "N.C.D")]
+    public void Different_Code_Around_A_Directive_Has_Different_Fingerprints(string signed, string changed, string name)
+    {
+        static string In(string member) => $"namespace N;\npublic static class C\n{{\n{member}\n}}\n";
+
+        Assert.NotEqual(Unit(In(signed), name).Fingerprint, Unit(In(changed), name).Fingerprint);
+
+        // How a directive is written, and the line endings, still do not matter.
+        Assert.Equal(
+            Unit(In(signed), name).Fingerprint,
+            Unit(In(signed).Replace("\n#", "\n   # ").Replace("#endif", "#endif // the end").Replace("\n", "\r\n"), name).Fingerprint);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Disabled_Statement_Behind_The_Last_One_Belongs_To_The_Program()
+    {
+        const string Program = "System.Console.WriteLine(1);\n";
+        string signed = Unit(Program, AssuranceVocabulary.TopLevelStatements).Fingerprint;
+
+        Assert.NotEqual(signed, Unit(Program + "#if X\nSystem.IO.File.Delete(\"a\");\n#endif\n", AssuranceVocabulary.TopLevelStatements).Fingerprint);
+        Assert.NotEqual(signed, Unit(Program + "#if X\nSystem.IO.File.Delete(\"a\");\n#endif\nclass C;\n", AssuranceVocabulary.TopLevelStatements).Fingerprint);
+        Assert.Equal(signed, Unit(Program + "// a comment\nclass C;\n", AssuranceVocabulary.TopLevelStatements).Fingerprint);
+    }
+
     [Fact(Timeout = 600000)]
     public void Names_Are_Unique_Within_A_File_And_Otherwise_The_Owning_Components()
     {

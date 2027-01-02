@@ -404,8 +404,10 @@ internal static class AssuranceJson
             if (reviewers is not null)
             {
                 writer.WriteStartObject("reviewers");
-                writer.WriteNumber("signatures", reviewers.Signatures);
+                writer.WriteNumber("signatures", reviewers.Results.Count);
                 writer.WriteNumber("confirmed", reviewers.Confirmed);
+                writer.WritePropertyName("results");
+                JsonSerializer.Serialize(writer, reviewers.Results, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 writer.WriteEndObject();
             }
 

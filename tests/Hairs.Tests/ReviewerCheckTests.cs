@@ -93,6 +93,16 @@ public sealed class ReviewerCheckTests
         return problem is null ? _gitHub : null;
     }
 
+    private const string Remedy = "Write PENDING there and commit it. Then EB has to sign again, in a signed commit.";
+
+    /// <summary>What the message tells a reviewer to do.</summary>
+    private void SignAgain(TemporaryComponent component, string file)
+    {
+        string signed = component.Read(file);
+        Commit(component, signed.Replace($"EB; Fingerprint={Of("4096")}", "PENDING"), ByAgent, file);
+        Commit(component, signed, ByReviewer, file);
+    }
+
     private static void AssertConfirmed((string Count, string[] Findings) result)
     {
         Assert.Empty(result.Findings);
@@ -100,9 +110,32 @@ public sealed class ReviewerCheckTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("EB; Fingerprint=<L>")]
     [InlineData("EB")]
     [InlineData("EB; Fingerprint=TBF")]
+    public void An_Alias_Alone_Does_Not_Say_For_Which_Code_It_Is(string human)
+    {
+        using TemporaryComponent component = Create();
+        string commit = Commit(component, Code(human), ByReviewer);
+        string expected = $"commit {commit[..7]} wrote the signature of EB, but only as an alias, which does not say for which code it is. {Remedy}";
+        Assert.EndsWith(expected, Assert.Single(Check(component).Findings));
+
+        // The generator completes it, and even the reviewer commits that.
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Commit(component, ByReviewer);
+        Assert.EndsWith(expected, Assert.Single(Check(component).Findings));
+
+        // Another alias does not help either.
+        string completed = component.Read("src/Gate.cs");
+        Commit(component, completed.Replace($"EB; Fingerprint={Of("4096")}", "EB"), ByReviewer);
+        Assert.EndsWith(expected, Assert.Single(Check(component).Findings));
+
+        Commit(component, completed, ByReviewer);
+        SignAgain(component, "src/Gate.cs");
+        AssertConfirmed(Check(component));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("EB; Fingerprint=<L>")]
     [InlineData("EB; Security=High; Fingerprint=<L>")]
     public void A_Signature_From_A_Commit_Of_The_Reviewer_Is_Confirmed(string human)
     {
@@ -153,7 +186,7 @@ public sealed class ReviewerCheckTests
         { "unsigned", "False", "eb-account", "nobody signed that commit." },
         { "unknown_key", "False", "eb-account", "GitHub cannot verify the signature of that commit (unknown_key)." },
         { "valid", "True", "claude", "the GitHub account claude signed that commit, and not eb-account." },
-        { "valid", "True", "web-flow", "GitHub itself signed that commit. That happens with an edit on the website, and if a merge squashes or rebases commits." },
+        { "valid", "True", "web-flow", "GitHub itself signed that commit. That happens with an edit on the website, and if a merge squashes commits." },
         { "no_user", "False", null, "GitHub cannot verify the signature of that commit (no_user)." },
     };
 
@@ -166,12 +199,11 @@ public sealed class ReviewerCheckTests
 
         (string count, string[] findings) = Check(component);
 
-        Assert.Equal($"src/Gate.cs(7): Probe.Gate.IsAllowed(int): commit {commit[..7]} wrote the signature of EB, but {expected} EB has to write it again in a signed commit.", Assert.Single(findings));
+        Assert.Equal($"src/Gate.cs(7): Probe.Gate.IsAllowed(int): commit {commit[..7]} wrote the signature of EB, but {expected} {Remedy}", Assert.Single(findings));
         Assert.Equal("Probe: the reviewers signed the commits of 0 out of 1 signatures.", count);
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("replaces the line with the alias")]
     [InlineData("takes it back and signs again")]
     [InlineData("completes an old signature with migrate")]
     public void A_Reviewer_Can_Confirm_What_An_Unsigned_Commit_Wrote(string how)
@@ -188,9 +220,7 @@ public sealed class ReviewerCheckTests
         }
         else
         {
-            if (how.StartsWith("takes"))
-                Commit(component, Code("PENDING"), ByReviewer);
-            Commit(component, Code(how.StartsWith("takes") ? "EB; Fingerprint=<L>" : "EB"), ByReviewer);
+            SignAgain(component, "src/Gate.cs");
         }
 
         AssertConfirmed(Check(component));
@@ -218,20 +248,131 @@ public sealed class ReviewerCheckTests
     }
 
     [Theory(Timeout = 600000)]
-    [InlineData("EB", true)]
-    [InlineData("EB; Fingerprint=<L>", false)]
-    public void What_A_Commit_Of_The_Reviewer_Only_Carries_Along_Does_Not_Count(string forged, bool generates)
+    [InlineData("EB", "only as an alias")]
+    [InlineData("EB; Fingerprint=<L>", "the GitHub account claude signed that commit")]
+    public void What_A_Commit_Of_The_Reviewer_Only_Carries_Along_Does_Not_Count(string forged, string expected)
     {
         using TemporaryComponent component = Create();
         string commit = Commit(component, Code(forged), ByAgent);
-        if (generates)
-            Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
 
         // The reviewer moves the file, and does not see what an agent wrote there.
         component.Git("mv", "src/Gate.cs", "src/Moved.cs");
         Commit(component, ByReviewer);
 
-        Assert.Contains($": commit {commit[..7]} wrote the signature of EB, but the GitHub account claude signed that commit", Assert.Single(Check(component).Findings));
+        Assert.Contains($": commit {commit[..7]} wrote the signature of EB, but {expected}", Assert.Single(Check(component).Findings));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("a copy", "the same line was in another file before.")]
+    [InlineData("a file of another kind", "the same line was in another file before.")]
+    [InlineData("other code", "the code below it was another one in that commit, or HAIRS cannot read it.")]
+    [InlineData("a file in Latin-1", "the code below it was another one in that commit, or HAIRS cannot read it.")]
+    [InlineData("code that is switched off", "the code below it was another one in that commit, or HAIRS cannot read it.")]
+    [InlineData("a file in UTF-16", null)]
+    [InlineData("the commit of somebody else", "somebody else is the author of that commit.")]
+    public void A_Line_That_Comes_From_Somewhere_Else_Is_Not_Confirmed(string from, string? expected)
+    {
+        using TemporaryComponent component = Create();
+        string signed = Code("EB; Fingerprint=<L>");
+        string first = Commit(component, from switch
+        {
+            "a file in Latin-1" or "a file in UTF-16" or "the commit of somebody else" => Code("PENDING"),
+            "other code" => Code($"EB; Fingerprint={Of("4096")}", "9999"),
+            "code that is switched off" => signed.Replace("    // Hairs-AI", "#if NEVER\n    // Hairs-AI").Replace("    }\n}\n", "    }\n#endif\n}\n"),
+            _ => Code("PENDING", "5"),
+        }, from is "other code" or "code that is switched off" ? ByReviewer : ByAgent);
+
+        switch (from)
+        {
+            case "a copy":
+                Commit(component, signed, ByAgent, "elsewhere/Other.cs");
+                first = Commit(component, signed, ByReviewer, "src/Copy.cs");
+                break;
+            case "a file of another kind":
+                Commit(component, signed, ByAgent, "src/Other.txt");
+                component.Git("mv", "src/Other.txt", "src/Copy.cs");
+                first = Commit(component, ByReviewer);
+                break;
+            case "other code" or "code that is switched off":
+                Commit(component, signed, ByAgent);
+                break;
+            case "a file in Latin-1" or "a file in UTF-16":
+                string text = signed.Replace("namespace", "// \u00FC\nnamespace");
+                component.WriteBytes("src/Gate.cs", from == "a file in Latin-1" ? Encoding.Latin1.GetBytes(text) : [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(text)]);
+                first = Commit(component, ByAgent);
+                Commit(component, text, ByReviewer);
+                break;
+            default:
+                component.Write("src/Gate.cs", signed);
+                component.Git("add", "--all");
+                component.Git("commit", "-q", "-m", "a change", "--author", "Agent <agent@example.invalid>");
+                first = component.Git("rev-parse", "HEAD");
+                _gitHub[first] = ByReviewer;
+                break;
+        }
+
+        string finding = Assert.Single(Check(component).Findings);
+        Assert.EndsWith(expected is null
+            ? ": no commit has the signature of EB for what is there now. It is not committed yet, or somebody else changed what EB approved."
+            : $": commit {first[..7]} wrote the signature of EB, but {expected} {Remedy}", finding);
+
+        SignAgain(component, finding[..finding.IndexOf('(')]);
+        AssertConfirmed(Check(component));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_Same_Code_In_Two_Places_Needs_One_Commit_Of_The_Reviewer()
+    {
+        using TemporaryComponent component = Create();
+        component.Write("src/Other.cs", Code("EB; Fingerprint=<L>", name: "Other"));
+        Commit(component, Code("EB; Fingerprint=<L>"), ByAgent);
+        Assert.Single(Check(component).Findings);
+
+        // The other line is still there, but the reviewer signs code that was there before, and does not copy anything.
+        SignAgain(component, "src/Gate.cs");
+
+        (string count, string[] findings) = Check(component);
+        Assert.Empty(findings);
+        Assert.Equal("Probe: the reviewers signed the commits of 2 out of 2 signatures.", count);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("nested brackets")]
+    [InlineData("a long sum")]
+    [InlineData("a large file")]
+    [InlineData("many declarations in one line")]
+    [InlineData("many signatures")]
+    [InlineData("an unusual name")]
+    [InlineData("a submodule in place of a file")]
+    public void No_Commit_Can_Make_The_History_Unreadable(string what)
+    {
+        static string Many(string text, int count) => string.Concat(Enumerable.Repeat(text, count));
+
+        using TemporaryComponent component = Create();
+        Commit(component, Code("EB; Fingerprint=<L>"), ByReviewer);
+        string name = what == "an unusual name" && !OperatingSystem.IsWindows() ? "src/Odd\n:1 2 3\t\u00FC\"\\.cs" : "src/Odd \u00FC.cs";
+        string member = what switch
+        {
+            "nested brackets" => $"int A = {Many("(", 60000)}1{Many(")", 60000)};",
+            "a long sum" => $"int A = {Many("1+", 400000)}1;",
+            "a large file" => $"int A; // {Many("x", 3000000)}",
+            "many declarations in one line" => Many("int A;", 20000),
+            "many signatures" => string.Concat(Enumerable.Range(0, 20000).Select(static number => $"// Hairs-Human: EB; Fingerprint=2D2700{number:X58}\n")) + "int A;",
+            _ => "int A;",
+        };
+        Commit(component, $"namespace Probe;\n\npublic class Odd\n{{\n// Hairs-AI: Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint={Of("7")}\n// Hairs-Human: EB\n{member}\n}}\n", ByAgent, name);
+        File.Delete(component.PathOf(name));
+        if (what.StartsWith("a submodule"))
+        {
+            component.Git("update-index", "--force-remove", name);
+            component.Git("update-index", "--add", "--cacheinfo", $"160000,{new string('1', 40)},{name}");
+            component.Git("commit", "-q", "-m", "a change");
+        }
+
+        Commit(component, ByAgent);
+
+        AssertConfirmed(Check(component));
     }
 
     [Fact(Timeout = 600000)]
@@ -256,12 +397,12 @@ public sealed class ReviewerCheckTests
         component.Git("merge", "-q", "--no-commit", "side");
         string merge = Commit(component, Code("EB; Fingerprint=<L>"), ByAgent);
 
-        Assert.EndsWith($": commit {merge[..7]} wrote the signature of EB, but that is a merge, and Git can put it above code from another branch. " +
-            "EB has to write it again in a signed commit.", Assert.Single(Check(component).Findings));
+        Assert.EndsWith($": commit {merge[..7]} wrote the signature of EB, but that is a merge, which can combine what different people wrote. " +
+            Remedy, Assert.Single(Check(component).Findings));
         _gitHub[merge] = ByReviewer;
         Assert.Single(Check(component).Findings);
 
-        Commit(component, Code("EB"), ByReviewer);
+        SignAgain(component, "src/Gate.cs");
         AssertConfirmed(Check(component));
     }
 
@@ -288,7 +429,7 @@ public sealed class ReviewerCheckTests
         Assert.Equal(isMoved ? 1 : 0, findings.Length);
         Assert.Contains(isMoved ? "EB" : "STALE", AssurancePlanOf(component));
         if (isMoved)
-            Assert.Contains("but that is a merge", findings[0]);
+            Assert.Contains("no commit has the signature of EB for what is there now", findings[0]);
 
         static string AssurancePlanOf(TemporaryComponent component)
         {
@@ -345,7 +486,7 @@ public sealed class ReviewerCheckTests
         if (isConfirmed)
             AssertConfirmed(result);
         else
-            Assert.EndsWith($": commit {withdrawn[..7]} took the signature of EB back, and EB has not written it again in a signed commit.", Assert.Single(result.Findings));
+            Assert.EndsWith($": commit {withdrawn[..7]} took the signature of EB back, and EB has not written it again in a signed commit. {Remedy}", Assert.Single(result.Findings));
     }
 
     [Fact(Timeout = 600000)]
@@ -498,14 +639,48 @@ public sealed class ReviewerCheckTests
     [InlineData("EB", "by somebody else")]
     [InlineData("EB", "changed since")]
     [InlineData("EB", "in a merge")]
+    [InlineData("EB", "by somebody else, and merged")]
+    [InlineData("EB", "by somebody else, and moved")]
+    [InlineData("EB", "by somebody else, and executable")]
+    [InlineData("EB", "taken over")]
     [InlineData("Nobody Known", "confirmed")]
     public void The_Approval_Of_A_Verification_Policy_Comes_From_Its_Reviewer_Too(string reviewer, string what)
     {
         using TemporaryComponent component = Create(more: ""","verificationPolicy":"verification.json" """);
         string policy = $$"""{"schema":1,"reviewer":"{{reviewer}}","rulesetVersion":"0","references":[{"file":"references.json"}]}""";
         component.Write("references.json", """{"schema":1,"reference":"R","version":"1","tier":1,"entries":[],"unrelated":[{"file":"src/Gate.cs","assembly":"Probe","subject":"x"}]}""");
-        string commit = Commit(component, policy, what == "by somebody else" ? ByAgent : ByReviewer, "verification.json");
+        string commit = Commit(component, policy, what.StartsWith("by somebody else") ? ByAgent : ByReviewer, "verification.json");
         Commit(component, Code("PENDING", "5"), ByAgent);
+        string file = "verification.json";
+        if (what.EndsWith("moved"))
+        {
+            file = "approved.json";
+            component.Git("mv", "verification.json", file);
+            component.Write("hairs.config.json", component.Read("hairs.config.json").Replace("verification.json", file));
+            Commit(component, ByReviewer);
+        }
+        else if (what.EndsWith("executable"))
+        {
+            component.Git("update-index", "--chmod=+x", file);
+            component.Git("commit", "-q", "-m", "a change");
+            _gitHub[component.Git("rev-parse", "HEAD")] = ByReviewer;
+        }
+        else if (what.EndsWith("merged"))
+        {
+            component.Git("checkout", "-q", "-b", "side", "HEAD~2");
+            Commit(component, "namespace Probe;\n\npublic static class Third;\n", ByAgent, "src/Third.cs");
+            component.Git("merge", "-q", "-m", "merge", "-");
+            _gitHub[component.Git("rev-parse", "HEAD")] = ByReviewer;
+        }
+        else if (what == "taken over")
+        {
+            component.Write(file, policy + "\n");
+            component.Git("add", "--all");
+            component.Git("commit", "-q", "-m", "a change", "--author", "Agent <agent@example.invalid>");
+            commit = component.Git("rev-parse", "HEAD");
+            _gitHub[commit] = ByReviewer;
+        }
+
         if (what == "changed since")
             component.Write("verification.json", policy + "\n");
         if (what == "in a merge")
@@ -521,8 +696,9 @@ public sealed class ReviewerCheckTests
         string? expected = (reviewer, what) switch
         {
             ("EB", "confirmed") => null,
-            ("EB", "in a merge") => $"verification.json: commit {component.Git("rev-parse", "HEAD")[..7]} wrote the approval of EB, but that is a merge, and Git can put it above code from another branch. EB has to write it again in a signed commit.",
-            ("EB", "by somebody else") => $"verification.json: commit {commit[..7]} wrote the approval of EB, but the GitHub account claude signed that commit, and not eb-account. EB has to write it again in a signed commit.",
+            ("EB", "in a merge") => $"verification.json: commit {component.Git("rev-parse", "HEAD")[..7]} wrote the approval of EB, but that is a merge, which can combine what different people wrote. EB has to write it again in a signed commit.",
+            ("EB", "taken over") => $"verification.json: commit {commit[..7]} wrote the approval of EB, but somebody else is the author of that commit. EB has to write it again in a signed commit.",
+            ("EB", _) when what.StartsWith("by somebody else") => $"{file}: commit {commit[..7]} wrote the approval of EB, but the GitHub account claude signed that commit, and not eb-account. EB has to write it again in a signed commit.",
             ("EB", _) => "verification.json: no commit has the approval of EB for what is there now. It is not committed yet, or somebody else changed what EB approved.",
             _ => "verification.json: Nobody Known is not one of the reviewers in hairs.config.json.",
         };
@@ -540,6 +716,9 @@ public sealed class ReviewerCheckTests
         {
             JsonElement reviewers = report.RootElement.GetProperty("reviewers");
             Assert.Equal((1, 1), (reviewers.GetProperty("signatures").GetInt32(), reviewers.GetProperty("confirmed").GetInt32()));
+            Assert.Equal(
+                $$"""[{"file":"src/Gate.cs","line":7,"unit":"Probe.Gate.IsAllowed(int)","reviewer":"EB","commit":"{{component.Git("rev-parse", "HEAD")}}","problem":null}]""",
+                JsonSerializer.Serialize(reviewers.GetProperty("results")));
         }
 
         component.Run("generate", "--root", component.Root);

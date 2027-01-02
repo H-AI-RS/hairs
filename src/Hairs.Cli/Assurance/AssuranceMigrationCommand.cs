@@ -41,7 +41,7 @@ internal static partial class AssuranceCommand
             SourceText text = SourceText.From(source!.Text);
             List<TextChange> changes = BroilerMarkerChanges(text, parseOptions);
             string renamed = changes.Count == 0 ? source.Text : text.WithChanges(changes).ToString();
-            string desired = signatures.Complete(renamed, file.RelativePath, error, out Action count);
+            string desired = signatures.Complete(renamed, file.RelativePath, output, error, out Action count);
             if (string.Equals(desired, source.Text, StringComparison.Ordinal))
             {
                 count();
@@ -82,7 +82,7 @@ internal static partial class AssuranceCommand
         /// <summary>How many signatures a person still has to look at.</summary>
         internal int Open => _outrun + _unknown;
 
-        internal string Complete(string text, string path, TextWriter error, out Action count)
+        internal string Complete(string text, string path, TextWriter output, TextWriter error, out Action count)
         {
             var lines = new AssuranceLines(text);
             int completed = 0;
@@ -92,16 +92,15 @@ internal static partial class AssuranceCommand
             {
                 string fingerprint = candidate.Unit.Fingerprint;
                 if (candidate.Annotation is not { } annotation ||
-                    SignatureHistory.SignatureOf(annotation, fingerprint) is not { IsWhole: false } signature)
+                    SignatureHistory.SignatureOf(annotation, fingerprint) is not { IsWhole: false, Version: not null } signature)
                 {
                     continue;
                 }
 
                 string reviewer = signature.Reviewer;
-                string signed = fingerprint[..AssuranceVocabulary.ShortFingerprintWidth];
-
+                string signed = signature.Meaning.Value;
                 string where = Invariant($"{path}({candidate.Unit.DeclarationLine + 1}): {candidate.Unit.Name}");
-                IReadOnlyCollection<string> versions = History()?.VersionsOf(reviewer, signed) ?? [];
+                IReadOnlyList<SignatureHistory.Version> versions = History()?.VersionsOf(reviewer, signed) ?? [];
                 if (versions.Count == 0)
                 {
                     unknown++;
@@ -110,16 +109,20 @@ internal static partial class AssuranceCommand
                     continue;
                 }
 
-                string body = $"{signature.Statement}; {AssuranceVocabulary.FingerprintField}={fingerprint}";
-                if (versions.Any(version => version != fingerprint))
+                string body = $"{signature.Meaning.Statement}; {AssuranceVocabulary.FingerprintField}={fingerprint}";
+                if (versions.FirstOrDefault(version => version.Fingerprint != fingerprint) is { } other)
                 {
                     outrun++;
-                    error.WriteLine($"{where}: {reviewer} signed other code with the same six characters. It needs a new review.");
+                    error.WriteLine(other.Fingerprint is null
+                        ? $"{where}: nobody can tell which code {reviewer} signed in commit {other.Commit[..7]}. It needs a new review."
+                        : $"{where}: {reviewer} signed other code with the same six characters in commit {other.Commit[..7]}. It needs a new review.");
                     body = $"{AssuranceVocabulary.Stale}; Previous={reviewer}@{signed}";
                 }
                 else
                 {
                     completed++;
+                    output.WriteLine($"  {where}: {signature.Meaning.Statement}, since commit {versions[0].Commit[..7]} by " +
+                        DeterministicVerification.Visible(versions[0].Author));
                 }
 
                 lines.Replace(annotation.HumanLine,

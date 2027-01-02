@@ -182,7 +182,7 @@ internal static partial class AssuranceCommand
         }
 
         if (reviewers is not null)
-            annotations.WriteLine(Invariant($"{component}: the reviewers signed the commits of {reviewers.Confirmed} out of {reviewers.Signatures} signatures."));
+            annotations.WriteLine(Invariant($"{component}: the reviewers signed the commits of {reviewers.Confirmed} out of {reviewers.Results.Count} signatures."));
         else if (config.Reviewers.Count > 0)
             annotations.WriteLine($"{component}: not checked who wrote {Plural(ReviewerCheck.SignaturesOf(plan).Count, "signature")} (--offline).");
 

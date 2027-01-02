@@ -272,7 +272,8 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
     /// the statements are the entry point the compiler generates, so they are
     /// one unit: its extent runs from the first statement to the last, its
     /// block goes above the first, and its fingerprint covers all of them,
-    /// local functions included, because those are statements too.
+    /// local functions included, because those are statements too. So are the
+    /// statements behind the last one that a directive disables.
     /// </summary>
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=4; Fingerprint=93C0F6
     // Hairs-Falsified-If: editing a local function declared among a file's top-level statements leaves the top-level unit's fingerprint unchanged
@@ -289,7 +290,10 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
             last.EndLinePosition.Line,
             IsExempt: false,
             nameof(AssuranceExemption.None),
-            Hash(StreamOf(statements.SelectMany(static statement => statement.DescendantTokens()), includeFirstLeading: false)))
+            Hash(StreamOf(
+                statements.SelectMany(static statement => statement.DescendantTokens()),
+                statements[^1].GetLastToken(includeZeroWidth: true).GetNextToken(includeZeroWidth: true).LeadingTrivia,
+                includeFirstLeading: false)))
         {
             Kind = "top-level statements",
             DeclarationColumn = first.StartLinePosition.Character,
@@ -438,7 +442,9 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
     ///
     /// Two kinds of trivia are code and are in it: a preprocessor directive, and
     /// the disabled text a directive leaves behind, tokenized the same way, so
-    /// rewrapping it moves nothing and rewriting it moves the value. Without
+    /// rewrapping it moves nothing and rewriting it moves the value. A directive
+    /// ends with its line, so the line break is in it: otherwise
+    /// <c>#if A</c> above <c>&amp;&amp; B</c> would read like <c>#if A &amp;&amp; B</c>. Without
     /// them the <c>#else</c> branch of a method compiled under the other
     /// configuration could be rewritten under an approval. For a declaration,
     /// the trivia before its first token is not its own (a block or a region
@@ -451,7 +457,9 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
     {
         ArgumentNullException.ThrowIfNull(declaration);
 
-        return StreamOf(Tokens(declaration), includeFirstLeading: declaration is CompilationUnitSyntax);
+        // A type contributes only its header, and a directive behind that belongs to the brace.
+        SyntaxTriviaList behind = declaration is TypeDeclarationSyntax type ? type.OpenBraceToken.LeadingTrivia : default;
+        return StreamOf(Tokens(declaration), behind, includeFirstLeading: declaration is CompilationUnitSyntax);
     }
 
     /// <summary>
@@ -481,12 +489,13 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
     /// <summary>
     /// The token texts joined by one space, each preceded by the code its
     /// leading trivia hides (directives and disabled text), except the first
-    /// token's unless <paramref name="includeFirstLeading"/>.
+    /// token's unless <paramref name="includeFirstLeading"/>, and followed by
+    /// what the trivia <paramref name="behind"/> them hides.
     /// </summary>
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=4; Fingerprint=76B8D7
     // Hairs-Falsified-If: a directive or disabled text in the leading trivia of a declaration's second or later token is left out of its stream
     // Hairs-Human:        PENDING
-    private static string StreamOf(IEnumerable<SyntaxToken> tokens, bool includeFirstLeading)
+    private static string StreamOf(IEnumerable<SyntaxToken> tokens, SyntaxTriviaList behind, bool includeFirstLeading)
     {
         var parts = new List<string>();
         bool first = true;
@@ -500,12 +509,13 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
             parts.Add(Normalized(token.Text));
         }
 
+        parts.AddRange(HiddenCode(behind));
         return string.Join(" ", parts);
     }
 
     /// <summary>
-    /// The code a stretch of trivia carries: each directive's tokens, and the
-    /// tokens of each run of disabled text. Comments, whitespace and a
+    /// The code a stretch of trivia carries: each directive's tokens and the end of
+    /// its line, and the tokens of each run of disabled text. Comments, whitespace and a
     /// directive's message text are not code and are not here.
     /// </summary>
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=4; Fingerprint=3C5CFB
@@ -516,10 +526,11 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
         foreach (SyntaxTrivia item in trivia)
         {
             IEnumerable<SyntaxToken> tokens;
+            bool isDirective = false;
             if (item.IsKind(SyntaxKind.DisabledTextTrivia))
                 tokens = SyntaxFactory.ParseTokens(item.ToFullString());
-            else if (item.GetStructure() is DirectiveTriviaSyntax directive)
-                tokens = directive.DescendantTokens();
+            else if (isDirective = item.GetStructure() is DirectiveTriviaSyntax)
+                tokens = item.GetStructure()!.DescendantTokens();
             else
                 continue;
 
@@ -528,6 +539,9 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
                 if (token.Text.Length > 0)
                     yield return Normalized(token.Text);
             }
+
+            if (isDirective)
+                yield return "\n";
         }
     }
 

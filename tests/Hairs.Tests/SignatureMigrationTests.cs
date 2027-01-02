@@ -217,9 +217,81 @@ public sealed class SignatureMigrationTests
         (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
 
         Assert.Equal(1, exit);
-        Assert.Contains("Probe.Gate.IsAllowed(int): EB signed other code with the same six characters. It needs a new review.", error);
+        Assert.Contains("Probe.Gate.IsAllowed(int): EB signed other code with the same six characters in commit ", error);
         Assert.Contains("Completed 0 signatures with the Git history. To review again: 1. Not committed yet: 0.", output);
         Assert.Contains($"// Hairs-Human:        STALE; Previous=EB@{Six}", component.Read("src/Gate.cs"));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("in Latin-1")]
+    [InlineData("in UTF-16")]
+    [InlineData("below an unusual line break")]
+    [InlineData("in code that is switched off")]
+    [InlineData("above code that had changed already")]
+    [InlineData("in a file that is too large")]
+    public void A_Signature_That_Nobody_Can_Read_Any_More_Needs_A_New_Review(string where)
+    {
+        using var component = Create();
+        string signed = Gate($"EB; Fingerprint={Six}");
+        string text = where switch
+        {
+            "in Latin-1" or "in UTF-16" => "// \u00FC\n" + signed,
+            "below an unusual line break" => signed.Replace("namespace Probe;\n", "namespace Probe; // a\u2028// b\n"),
+            "in code that is switched off" => signed.Replace("    // Hairs-AI", "#if NEVER\n    // Hairs-AI").Replace("    }\n}\n", "    }\n#endif\n}\n"),
+            "above code that had changed already" => Gate($"EB; Fingerprint={Six}", "5"),
+            _ => signed + "// " + new string('x', 3000000),
+        };
+        component.WriteBytes("src/Gate.cs", where switch
+        {
+            "in Latin-1" => System.Text.Encoding.Latin1.GetBytes(text),
+            "in UTF-16" => [0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes(text)],
+            _ => System.Text.Encoding.UTF8.GetBytes(text),
+        });
+        string commit = component.Commit();
+
+        // The next commit repairs the file, and exchanges the code.
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
+        component.Commit();
+
+        (int exit, _, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"Probe.Gate.IsAllowed(int): nobody can tell which code EB signed in commit {commit[..7]}. It needs a new review.", error);
+        Assert.Equal($"STALE; Previous=EB@{Six}", Human(component.Read("src/Gate.cs")));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_First_Commit_Counts_Whatever_The_Settings_Of_Git_Are()
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
+        component.Commit();
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
+        component.Git("mv", "src/Gate.cs", "src/New.cs");
+        component.Commit();
+        component.Git("config", "log.showRoot", "false");
+        component.Git("config", "log.follow", "true");
+
+        Assert.Equal(1, component.Run("migrate", "--root", component.Root).Exit);
+        Assert.Equal($"STALE; Previous=EB@{Six}", Human(component.Read("src/New.cs")));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Each_Completed_Signature_Is_Shown_With_Its_First_Commit_And_Its_Author()
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate($"EB; Security=High; Fingerprint={Six}"));
+        component.Write("src/Text.cs", $"namespace Probe;\n\npublic static class Text\n{{\n    public const string Line = \"// Hairs-Human: EB; Fingerprint={Whole}\";\n}}\n");
+        component.Git("add", "--all");
+        component.Git("commit", "-q", "-m", "a change", "--author", "J\u00F6rg\u202E <j@example.invalid>");
+        string commit = component.Git("rev-parse", "HEAD");
+        component.Write("src/Gate.cs", "// moved down\n" + component.Read("src/Gate.cs"));
+        component.Commit();
+
+        (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal((0, string.Empty), (exit, error));
+        Assert.StartsWith($"  src/Gate.cs(8): Probe.Gate.IsAllowed(int): EB; Security=High, since commit {commit[..7]} by J\\u00F6rg\\u202E", output);
     }
 
     [Fact(Timeout = 600000)]

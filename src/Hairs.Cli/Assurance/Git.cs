@@ -16,7 +16,8 @@ namespace Hairs.Cli.Assurance;
 internal static class Git
 {
     // The settings of a user must not change what the output says.
-    private static readonly string[] Settings = ["log.diffMerges=separate", "log.showSignature=false", "diff.relative=false"];
+    private static readonly string[] Settings =
+        ["log.diffMerges=separate", "log.follow=false", "log.showRoot=true", "log.showSignature=false", "diff.relative=false"];
 
     /// <summary>Output of Git in which a name can have any bytes. What comes back from here goes back to Git unchanged.</summary>
     internal static string Text(byte[] output) => Encoding.Latin1.GetString(output);
@@ -24,6 +25,10 @@ internal static class Git
     /// <summary>What a command writes, or null and the reason.</summary>
     internal static byte[]? Run(string directory, out string? problem, params string[] arguments) =>
         Run("git", directory, out problem, [.. Global(), .. arguments]);
+
+    /// <summary>The lines with <paramref name="text"/> in any file of a commit.</summary>
+    internal static byte[] Find(string directory, string commit, string text) =>
+        Run(directory, out _, "grep", "-a", "-h", "-F", "--no-color", "--no-recurse-submodules", "-e", text, commit, "--", ":(top)") ?? [];
 
     /// <summary>What a program writes, or null and the reason.</summary>
     internal static byte[]? Run(string program, string directory, out string? problem, string[] arguments)
@@ -82,27 +87,17 @@ internal static class Git
         /// <summary>Why something could not be read, although the repository should have it.</summary>
         internal string? Problem { get; private set; }
 
-        /// <summary>The content of a file, such as <c>commit:path</c>, or null if the commit does not have it.</summary>
-        internal byte[]? Read(string name, out string id)
+        /// <summary>The content with this ID, or null if it is no file.</summary>
+        internal byte[]? Read(string id)
         {
-            id = string.Empty;
             if (Problem is not null)
                 return null;
 
-            if (name.Contains('\n'))
-            {
-                Problem = "the name of a file in the history has a line break";
-                return null;
-            }
-
             try
             {
-                _process.StandardInput.BaseStream.Write(Encoding.Latin1.GetBytes(name + "\n"));
+                _process.StandardInput.BaseStream.Write(Encoding.ASCII.GetBytes(id + "\n"));
                 _process.StandardInput.BaseStream.Flush();
                 string header = Header();
-                if (header.EndsWith(" missing", StringComparison.Ordinal))
-                    return null;
-
                 string[] parts = header.Split(' ');
                 if (parts.Length != 3 || !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int size))
                     throw new IOException($"an unexpected answer '{header}'");
@@ -110,7 +105,6 @@ internal static class Git
                 byte[] content = new byte[size];
                 _output.ReadExactly(content);
                 _output.ReadByte();
-                id = parts[0];
                 return parts[1] == "blob" ? content : null;
             }
             catch (IOException exception)
