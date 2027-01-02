@@ -69,6 +69,7 @@ The tests have to pass before a merge, but HAIRS does not check itself yet.
 - [ ] Replace the `Hairs.` name prefix that `SourceInventory` uses to recognize components in nested checkouts. It only fits this repository.
 - [ ] Remove the `d:\Broiler` path from `launchSettings.json`.
 - [ ] Correct the J6 message. It says that no fingerprint records a directive, but the scanner includes directives inside a declaration.
+- [ ] Report a file with code that nests too deeply. 60 KB of nested type arguments end every command with a stack overflow.
 
 ### 6. Verify more without judgement
 

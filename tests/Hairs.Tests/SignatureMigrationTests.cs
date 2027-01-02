@@ -245,19 +245,17 @@ public sealed class SignatureMigrationTests
             "with an unusual line break behind it" => signed.Replace($"EB; Fingerprint={Six}\n", $"EB; Fingerprint={Six}\u2028\n"),
             _ => signed + "// " + new string('x', 3000000),
         };
-        component.WriteBytes("src/Gate.cs", where switch
+        string first = where.EndsWith("another name") ? "src/Old.cs" : "src/Gate.cs";
+        component.WriteBytes(first, where switch
         {
             "in Latin-1" => System.Text.Encoding.Latin1.GetBytes(text),
             "in UTF-16" or "in UTF-16, in a file with another name" => [0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes(text)],
             _ => System.Text.Encoding.UTF8.GetBytes(text),
         });
-        if (where.EndsWith("another name"))
-            component.Git("mv", "-f", "-k", "src/Gate.cs", "src/Old.cs");
-
         string commit = component.Commit();
-        File.Delete(component.PathOf("src/Old.cs"));
 
         // The next commit repairs the file, and exchanges the code.
+        File.Delete(component.PathOf(first));
         component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
         component.Commit();
 

@@ -477,8 +477,8 @@ public sealed class ReviewerCheckTests
     [Fact(Timeout = 600000)]
     public void A_File_That_Keeps_The_Parser_Busy_Ends_A_Signature_And_Not_The_Check()
     {
-        // The parser tries both meanings of each question mark, so every level doubles its time.
-        string busy = Enumerable.Range(0, 21).Aggregate("b", static (inner, _) => $"a?[{inner}]:b");
+        // The parser tries both meanings of each question mark, so every level more than doubles its time. This takes minutes.
+        string busy = Enumerable.Range(0, 23).Aggregate("b", static (inner, _) => $"a?[{inner}]:b");
         using TemporaryComponent component = Create();
         string signed = Code("EB; Fingerprint=<L>");
         Commit(component, signed, ByReviewer);
