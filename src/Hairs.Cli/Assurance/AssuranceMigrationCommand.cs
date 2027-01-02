@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Hairs.Assurance;
 using Hairs.Language.CSharp;
 using Microsoft.CodeAnalysis;
@@ -21,10 +22,12 @@ internal static partial class AssuranceCommand
         ComponentSourceSet sources = ComponentSources.Discover(root, config);
         CSharpParseOptions parseOptions = CSharpAssuranceScanner.OptionsFor(
             config.PreprocessorSymbols ?? CSharpAssuranceScanner.DefaultPreprocessorSymbols);
+        CSharpAssuranceFileScanner scanner = ScannerFor(config);
         bool dryRun = options.Has("--dry-run");
         int tags = 0;
         int files = 0;
         int failures = 0;
+        var signatures = new SignatureMigration(root, scanner, parseOptions);
 
         foreach (ComponentSourceFile file in sources.Files)
         {
@@ -37,23 +40,131 @@ internal static partial class AssuranceCommand
 
             SourceText text = SourceText.From(source!.Text);
             List<TextChange> changes = BroilerMarkerChanges(text, parseOptions);
-            if (changes.Count == 0)
+            string renamed = changes.Count == 0 ? source.Text : text.WithChanges(changes).ToString();
+            string desired = signatures.Complete(renamed, file.RelativePath, error, out Action count);
+            if (string.Equals(desired, source.Text, StringComparison.Ordinal))
+            {
+                count();
                 continue;
+            }
 
-            if (!dryRun && !source.TryWrite(file.FullPath, text.WithChanges(changes).ToString(), out problem, atomic: true))
+            if (!dryRun && !source.TryWrite(file.FullPath, desired, out problem, atomic: true))
             {
                 error.WriteLine($"{file.RelativePath}: {problem}");
                 failures++;
                 continue;
             }
 
+            count();
             tags += changes.Count;
-            files++;
+            files += changes.Count == 0 ? 0 : 1;
         }
 
         string verb = dryRun ? "Would migrate" : "Migrated";
         output.WriteLine(Invariant($"{verb} {tags} tags in {files} files. {failures} files failed."));
-        return failures == 0 ? Done : Refused;
+        signatures.Report(output, error, dryRun);
+        return failures == 0 && signatures.Open == 0 ? Done : Refused;
+    }
+
+    /// <summary>
+    /// Replaces the six characters in the signatures of older versions by the whole fingerprint, if the Git history
+    /// shows that the code is the one that was signed. Otherwise nobody knows what the reviewer approved.
+    /// </summary>
+    private sealed class SignatureMigration(string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions)
+    {
+        private SignatureHistory? _history;
+        private string? _problem;
+        private bool _read;
+        private int _completed;
+        private int _outrun;
+        private int _unknown;
+
+        /// <summary>How many signatures a person still has to look at.</summary>
+        internal int Open => _outrun + _unknown;
+
+        internal string Complete(string text, string path, TextWriter error, out Action count)
+        {
+            var lines = new AssuranceLines(text);
+            int completed = 0;
+            int outrun = 0;
+            int unknown = 0;
+            foreach (AssuranceCandidate candidate in AssuranceCandidates.Classify(lines, scanner.ScanFile(text, path)))
+            {
+                string fingerprint = candidate.Unit.Fingerprint;
+                if (candidate.Annotation is not { Reviewer: { } reviewer } annotation ||
+                    SignatureHistory.SignedValue(annotation) is not { } signed ||
+                    !AssuranceVocabulary.IsShortFormOf(signed, fingerprint))
+                {
+                    continue;
+                }
+
+                string where = Invariant($"{path}({candidate.Unit.DeclarationLine + 1}): {candidate.Unit.Name}");
+                IReadOnlyCollection<string> versions = History()?.VersionsOf(reviewer, signed) ?? [];
+                if (versions.Count == 0)
+                {
+                    unknown++;
+                    if (_history is not null)
+                        error.WriteLine($"{where}: no commit has this signature of {reviewer}. Commit it, and run this again.");
+                    continue;
+                }
+
+                string body = string.Join("; ", [reviewer, .. annotation.HumanAssessment, $"{AssuranceVocabulary.FingerprintField}={fingerprint}"]);
+                if (versions.Any(version => version != fingerprint))
+                {
+                    outrun++;
+                    error.WriteLine($"{where}: {reviewer} signed other code with the same six characters. It needs a new review.");
+                    body = $"{AssuranceVocabulary.Stale}; Previous={reviewer}@{signed}";
+                }
+                else
+                {
+                    completed++;
+                }
+
+                lines.Replace(annotation.HumanLine,
+                    AssuranceAnnotation.RenderHumanLine(AssuranceLines.IndentOf(lines[annotation.HumanLine]), body));
+            }
+
+            count = () =>
+            {
+                _completed += completed;
+                _outrun += outrun;
+                _unknown += unknown;
+            };
+            return completed + outrun == 0 ? text : lines.Render();
+        }
+
+        internal void Report(TextWriter output, TextWriter error, bool dryRun)
+        {
+            if (_completed + Open == 0)
+                return;
+
+            if (_problem is not null)
+            {
+                error.WriteLine($"hairs assurance: {Plural(_unknown, "signature")} with six characters cannot be completed. " +
+                    $"Only the whole Git history shows what was signed, but {_problem}.");
+                return;
+            }
+
+            output.WriteLine(Invariant($"{(dryRun ? "Would complete" : "Completed")} {Plural(_completed, "signature")} with the Git history. ") +
+                Invariant($"To review again: {_outrun}. Not committed yet: {_unknown}."));
+        }
+
+        private SignatureHistory? History()
+        {
+            if (!_read)
+                _history = SignatureHistory.Read(root, scanner, parseOptions, out _problem);
+
+            _read = true;
+            return _history;
+        }
+    }
+
+    /// <summary>A source text with the markers of Broiler renamed.</summary>
+    internal static string WithHairsMarkers(string text, CSharpParseOptions parseOptions)
+    {
+        SourceText source = SourceText.From(text);
+        List<TextChange> changes = BroilerMarkerChanges(source, parseOptions);
+        return changes.Count == 0 ? text : source.WithChanges(changes).ToString();
     }
 
     private static List<TextChange> BroilerMarkerChanges(SourceText text, CSharpParseOptions parseOptions)

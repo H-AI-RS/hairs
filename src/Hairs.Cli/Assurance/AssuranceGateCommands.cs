@@ -110,8 +110,18 @@ internal static partial class AssuranceCommand
             error.WriteLine($"hairs assurance: {failure}");
 
         output.WriteLine(Invariant($"{changes.Count - failed.Count} written, {failed.Count} failed."));
+        if (ShortSignatures(plan.UnitsAfter) is > 0 and var shortened)
+        {
+            output.WriteLine($"{Plural(shortened, "signature")} with six characters. Run " +
+                $"'{AssuranceReportContext.Sibling(plan.Context.GenerateCommand, "migrate")}' to complete what the Git history proves.");
+        }
+
         return failed.Count == 0 ? Done : Refused;
     }
+
+    /// <summary>The signatures that an older version bound to six characters.</summary>
+    private static int ShortSignatures(IEnumerable<AssuranceCorpusUnit> units) => units.Count(static unit =>
+        unit.IsRelevant && AssuranceVocabulary.IsShortFormOf(unit.Annotation?.HumanFingerprint, unit.Fingerprint));
 
     private static int Check(Options options, TextWriter output, TextWriter error)
     {
@@ -204,7 +214,9 @@ internal static partial class AssuranceCommand
             Invariant($"{units.Count} code units, {summary.Relevant} relevant, {summary.Exempt} exempt"));
         output.WriteLine($"  Annotated:       {Portion(summary.Annotated, summary.Relevant)}");
         output.WriteLine($"  Human-reviewed:  {Portion(summary.Verified, summary.Relevant)}");
-        output.WriteLine(Invariant($"  Human line:      {pending} PENDING, {stale} STALE"));
+        int shortened = ShortSignatures(units);
+        output.WriteLine(Invariant($"  Human line:      {pending} PENDING, {stale} STALE") +
+            (shortened == 0 ? string.Empty : Invariant($", {shortened} signed with six characters ('migrate' completes them)")));
         output.WriteLine("  States:          " + string.Join(", ", AssuranceVocabulary.States.Select(state =>
             Invariant($"{AssuranceStateMachine.Name(state)} {units.Count(unit => unit.State == state)}"))));
         output.WriteLine("  Security:        " + string.Join(", ", AssuranceVocabulary.SecurityRiskValues.Select(value =>

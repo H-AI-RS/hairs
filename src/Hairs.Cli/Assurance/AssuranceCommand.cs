@@ -189,7 +189,7 @@ internal static partial class AssuranceCommand
                             : $"{candidate.Reason}: {candidate.Detail}";
 
                 output.WriteLine(
-                    $"  {where,-9} {unit.Kind,-12} {unit.Fingerprint}  {unit.Name}  [{AssuranceStateMachine.Name(candidate.State)}] {status}");
+                    $"  {where,-9} {unit.Kind,-12} {AssuranceVocabulary.Shown(unit.Fingerprint)}  {unit.Name}  [{AssuranceStateMachine.Name(candidate.State)}] {status}");
             }
         }
 

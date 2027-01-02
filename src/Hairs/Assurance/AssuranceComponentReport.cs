@@ -233,12 +233,11 @@ public static class AssuranceComponentReport
             report.Append("the check. They can depend on the machine, so this file does not repeat them.\n\n");
         }
 
-        report.Append("The fingerprint is six hex characters - 24 bits - of SHA-256 over the declaration's token\n");
-        report.Append("texts, joined by single spaces. Trivia is excluded because a token's text is its own\n");
-        report.Append("characters and never the comments or whitespace around it, so `dotnet format` moves no\n");
-        report.Append("fingerprint and an annotation is never part of what it describes. The value answers whether a\n");
-        report.Append("unit changed since it was reviewed. It is not a collision-free identifier across units and it\n");
-        report.Append("is not a cryptographic commitment.\n");
+        report.Append("The fingerprint is SHA-256 over the declaration's token texts, joined by single spaces. Trivia\n");
+        report.Append("is excluded because a token's text is its own characters and never the comments or whitespace\n");
+        report.Append("around it, so `dotnet format` moves no fingerprint and an annotation is never part of what it\n");
+        report.Append("describes. The value answers whether a unit changed since it was reviewed, and nobody can\n");
+        report.Append("prepare other code with the same one. It does not say who wrote the decision.\n");
 
         return report.ToString();
     }

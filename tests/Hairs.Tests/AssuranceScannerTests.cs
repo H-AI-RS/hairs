@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Hairs.Assurance;
 using Hairs.Language.CSharp;
 
@@ -20,12 +22,12 @@ public sealed class AssuranceScannerTests
         IReadOnlyList<AssuranceScannedUnit> units = new CSharpAssuranceScanner()
             .Scan(AssuranceFixture.Descriptor, "ArtifactDescriptor.cs");
 
-        Assert.Equal("B53BCB", Fingerprint(units, "Hairs.Core.ArtifactDescriptor"));
-        Assert.Equal("4A3BFD", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.IsWellFormed"));
-        Assert.Equal(
+        Assert.StartsWith("B53BCB", Fingerprint(units, "Hairs.Core.ArtifactDescriptor"));
+        Assert.StartsWith("4A3BFD", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.IsWellFormed"));
+        Assert.StartsWith(
             "7A6D21",
             Fingerprint(units, "Hairs.Core.ArtifactDescriptor.Equals(ArtifactDescriptor)"));
-        Assert.Equal(
+        Assert.StartsWith(
             "74B2DC",
             Fingerprint(
                 units,
@@ -38,20 +40,20 @@ public sealed class AssuranceScannerTests
         IReadOnlyList<AssuranceScannedUnit> units = new CSharpAssuranceScanner()
             .Scan(AssuranceFixture.Descriptor, "ArtifactDescriptor.cs");
 
-        Assert.Equal(
+        Assert.StartsWith(
             "052A4A",
             Fingerprint(
                 units,
                 "Hairs.Core.ArtifactDescriptor.ArtifactDescriptor(ProfileId, uint, " +
                 "FeatureManifestId, LimitVector, CallerIdentity)"));
-        Assert.Equal("19C70B", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.ProfileId"));
-        Assert.Equal("551767", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.FormatVersion"));
-        Assert.Equal("798D3A", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.FeatureManifestId"));
-        Assert.Equal("E84955", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.RequestedLimits"));
-        Assert.Equal("AC3713", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.CallerIdentity"));
-        Assert.Equal("241477", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.Equals(object?)"));
-        Assert.Equal("464772", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.GetHashCode()"));
-        Assert.Equal(
+        Assert.StartsWith("19C70B", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.ProfileId"));
+        Assert.StartsWith("551767", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.FormatVersion"));
+        Assert.StartsWith("798D3A", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.FeatureManifestId"));
+        Assert.StartsWith("E84955", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.RequestedLimits"));
+        Assert.StartsWith("AC3713", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.CallerIdentity"));
+        Assert.StartsWith("241477", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.Equals(object?)"));
+        Assert.StartsWith("464772", Fingerprint(units, "Hairs.Core.ArtifactDescriptor.GetHashCode()"));
+        Assert.StartsWith(
             "E67251",
             Fingerprint(
                 units,
@@ -61,12 +63,26 @@ public sealed class AssuranceScannerTests
     [Fact(Timeout = 600000)]
     public void The_File_Fingerprint_Is_The_One_The_Manifest_Records()
     {
-        Assert.Equal(
+        Assert.StartsWith(
             "427D7F",
             CSharpAssuranceScanner.FingerprintOfFile(AssuranceFixture.Descriptor, "ArtifactDescriptor.cs"));
-        Assert.Equal(
+        Assert.StartsWith(
             "427D7F",
             new CSharpAssuranceFileScanner().ScanFile(AssuranceFixture.Descriptor, "ArtifactDescriptor.cs").FileFingerprint);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Fingerprint_Is_The_Whole_Hash_Of_The_Tokens()
+    {
+        const string Tokens = "public static bool operator != ( ArtifactDescriptor left , ArtifactDescriptor right ) => ! left . Equals ( right ) ;";
+        IReadOnlyList<AssuranceScannedUnit> units = new CSharpAssuranceScanner()
+            .Scan(AssuranceFixture.Descriptor, "ArtifactDescriptor.cs");
+
+        Assert.Equal(
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Tokens))),
+            Fingerprint(units, "Hairs.Core.ArtifactDescriptor.operator !=(ArtifactDescriptor, ArtifactDescriptor)"));
+        Assert.All(units, static unit => Assert.Equal(AssuranceVocabulary.FingerprintWidth, unit.Fingerprint.Length));
+        Assert.Equal(64, AssuranceVocabulary.FingerprintWidth);
     }
 
     [Fact(Timeout = 600000)]
@@ -162,8 +178,8 @@ public sealed class AssuranceScannerTests
 
         IReadOnlyList<AssuranceScannedUnit> after = scanner.Scan(edited, "x.cs");
 
-        Assert.Equal("B53BCB", Fingerprint(after, "Hairs.Core.ArtifactDescriptor"));
-        Assert.NotEqual("4A3BFD", Fingerprint(after, "Hairs.Core.ArtifactDescriptor.IsWellFormed"));
+        Assert.StartsWith("B53BCB", Fingerprint(after, "Hairs.Core.ArtifactDescriptor"));
+        Assert.False(Fingerprint(after, "Hairs.Core.ArtifactDescriptor.IsWellFormed").StartsWith("4A3BFD", StringComparison.Ordinal));
     }
 
     [Fact(Timeout = 600000)]

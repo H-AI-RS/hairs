@@ -105,7 +105,7 @@ internal static partial class AssuranceCommand
 
             foreach (var (_, unit) in group)
             {
-                output.WriteLine($"Signed {unit.Where} [{unit.Fingerprint}]");
+                output.WriteLine($"Signed {unit.Where} [{AssuranceVocabulary.Shown(unit.Fingerprint)}]");
                 signed++;
             }
         }

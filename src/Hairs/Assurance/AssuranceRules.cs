@@ -229,9 +229,9 @@ public static partial class AssuranceRules
                 "CS" => TryParseScore(field.Value, out _) ? null : "is not an integer 0 to 10",
                 "CL" => TryParseScore(field.Value, out _) ? null : "is not an integer 0 to 10",
                 "Fingerprint" => string.Equals(field.Value, AssuranceVocabulary.ToBeFilled, StringComparison.Ordinal) ||
-                    AssuranceVocabulary.IsWellFormedFingerprint(field.Value)
+                    AssuranceVocabulary.IsWellFormedFingerprint(field.Value) || AssuranceVocabulary.IsShortFingerprint(field.Value)
                     ? null
-                    : $"is neither {AssuranceVocabulary.ToBeFilled} nor six uppercase hex characters",
+                    : $"is neither {AssuranceVocabulary.ToBeFilled} nor {AssuranceVocabulary.FingerprintWidth} uppercase hex characters",
                 "Spec" => field.Value.Length == 0 ? "is empty" : null,
                 _ => "is not a field this system defines",
             };

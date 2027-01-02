@@ -23,6 +23,9 @@ internal static partial class AssuranceCommand
 
     private const string WizardSessionPath = ".hairs-wizard/session.json";
 
+    /// <summary>Version 2 has whole fingerprints, and version 1 had six characters of them.</summary>
+    private const int WizardSchema = 2;
+
     private sealed record WizardQueueEntry(string File, string Unit, int Line, string Fingerprint, string State)
     {
         public WizardDecision? Decision { get; init; }
@@ -162,7 +165,7 @@ internal static partial class AssuranceCommand
         }
 
         queue = WizardQueue(baseline.UnitsBefore);
-        var session = new WizardSession(1, ComponentName(root, config), WizardConfigurationHash(config),
+        var session = new WizardSession(WizardSchema, ComponentName(root, config), WizardConfigurationHash(config),
             [.. queue.Select(WizardEntry)]);
         SaveWizardSession(root, sessionPath, session);
         output.WriteLine($"Saved {queue.Length} queued declarations to {WizardSessionPath}.");

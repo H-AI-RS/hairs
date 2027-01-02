@@ -349,13 +349,17 @@ public sealed class AssuranceInsertTests
         AssuranceInsertFileResult result = Apply(
             Source,
             Assess(Source, "N.C.Run()", index: 0) with { Unit = "N.C.Walk()" },
-            Assess(Source, "N.C.Run()", index: 1) with { Fingerprint = "000000" });
+            Assess(Source, "N.C.Run()", index: 1) with { Fingerprint = new string('0', 64) },
+            Assess(Source, "N.C.Run()", index: 2) with { Fingerprint = "000000" });
 
         Assert.Contains("no code unit in this file has that name", result.Entries[0].Message, StringComparison.Ordinal);
         Assert.Contains(
-            $"the assessed fingerprint 000000 is stale: the unit now computes {Fingerprint(Source, "N.C.Run()")}",
+            $"the assessed fingerprint 000000000000 is stale: the unit now computes {Fingerprint(Source, "N.C.Run()")[..12]}. ",
             result.Entries[1].Message,
             StringComparison.Ordinal);
+        Assert.Equal(
+            "fingerprint '000000' is not 64 uppercase hex characters; 'assurance list --json' prints the one to give",
+            result.Entries[2].Message);
         Assert.Equal(Source, result.Text);
     }
 

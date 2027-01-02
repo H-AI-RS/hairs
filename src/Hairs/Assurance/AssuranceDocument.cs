@@ -215,7 +215,7 @@ public sealed class AssuranceDocument
         if (!string.Equals(annotation.Reviewer, name, StringComparison.Ordinal))
             return name;
 
-        if (unit.State != AssuranceUnitState.Stale)
+        if (unit.State != AssuranceUnitState.Stale && !AssuranceVocabulary.IsShortFingerprint(annotation.HumanFingerprint))
             return annotation.HumanBody;
 
         var builder = new StringBuilder(name);

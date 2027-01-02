@@ -1,0 +1,416 @@
+// SPDX-FileCopyrightText: 2026 HAIRS contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using Hairs.Assurance;
+using Hairs.Cli.Assurance;
+using static Hairs.Tests.AssurancePlanning;
+
+namespace Hairs.Tests;
+
+/// <summary>
+/// Signatures of older versions with six characters of the fingerprint: what they still count for, and how
+/// <c>assurance migrate</c> completes them with the Git history.
+/// </summary>
+public sealed class SignatureMigrationTests
+{
+    /// <summary>Code that somebody signed, and other code with the same six characters. Finding it took three seconds.</summary>
+    private const string Signed = "4096", Prepared = "1075799247", Six = "2D2700";
+
+    private const string SecondMethod = "public static int Twice(int size) { return size * 2; }";
+
+    private static readonly string Whole = Fingerprint(Gate("PENDING"), ".IsAllowed(int)");
+
+    private static readonly string Second = Fingerprint($"class C {{ {SecondMethod} }}", ".Twice(int)");
+
+    private static string Gate(string human, string limit = Signed, string machine = Six, string marker = "Hairs") =>
+        "namespace Probe;\n" +
+        "\n" +
+        "public static class Gate\n" +
+        "{\n" +
+        $"    // {marker}-AI:           Origin=AI; IP=Low; Security=Low; Resources=1; Fingerprint={machine}\n" +
+        $"    // {marker}-Human:        {human}\n" +
+        "    public static bool IsAllowed(int size)\n" +
+        "    {\n" +
+        $"        return size > 0 && size < {limit};\n" +
+        "    }\n" +
+        "}\n";
+
+    private static string Human(string text) => LineWith(text, "// Hairs-Human:").Trim()["// Hairs-Human:".Length..].Trim();
+
+    [Fact(Timeout = 600000)]
+    public void Six_Characters_Do_Not_Tell_Prepared_Code_Apart_And_The_Whole_Fingerprint_Does()
+    {
+        string prepared = Fingerprint(Gate("PENDING", Prepared), ".IsAllowed(int)");
+
+        Assert.StartsWith(Six, Whole);
+        Assert.StartsWith(Six, prepared);
+        Assert.NotEqual(Whole, prepared);
+        Assert.Equal(AssuranceUnitState.Stale, After(Plan(("x.cs", Gate($"EB; Fingerprint={Whole}", Prepared))), ".IsAllowed(int)").State);
+    }
+
+    [Theory(Timeout = 600000)]
+    // A signature of this version.
+    [InlineData("EB; Fingerprint=<whole>", "<whole>", "EB; Fingerprint=<whole>", AssuranceUnitState.Verified)]
+    [InlineData("EB", "<whole>", "EB; Fingerprint=<whole>", AssuranceUnitState.Verified)]
+    // One of an older version stays what it is: it fits, but that proves nothing.
+    [InlineData("EB; Fingerprint=2D2700", "2D2700", "EB; Fingerprint=2D2700", AssuranceUnitState.HumanApprovedPendingFingerprint)]
+    [InlineData("EB; Security=High; Fingerprint=2D2700", "<whole>", "EB; Security=High; Fingerprint=2D2700", AssuranceUnitState.HumanApprovedPendingFingerprint)]
+    // The reviewer saw six characters in the machine line. The next generation must not turn them into more.
+    [InlineData("EB", "2D2700", "EB; Fingerprint=2D2700", AssuranceUnitState.HumanApprovedPendingFingerprint)]
+    [InlineData("EB; Fingerprint=TBF; CS=1", "2D2700", "EB; CS=1; Fingerprint=2D2700", AssuranceUnitState.HumanApprovedPendingFingerprint)]
+    // The code has changed since.
+    [InlineData("EB; Fingerprint=112233", "112233", "STALE; Previous=EB@112233", AssuranceUnitState.Stale)]
+    [InlineData("EB", "112233", "STALE; Previous=EB@112233", AssuranceUnitState.Stale)]
+    [InlineData("EB; Fingerprint=2D27", "2D2700", "STALE; Previous=EB@2D27", AssuranceUnitState.Stale)]
+    [InlineData("EB; Fingerprint=2d2700", "2D2700", "STALE; Previous=EB@2d2700", AssuranceUnitState.Stale)]
+    [InlineData("EB; Fingerprint=2D27000", "2D2700", "STALE; Previous=EB@2D27000", AssuranceUnitState.Stale)]
+    public void The_Generator_Keeps_What_Was_Signed(string human, string machine, string expected, AssuranceUnitState state)
+    {
+        string text = Gate(human.Replace("<whole>", Whole), machine: machine.Replace("<whole>", Whole));
+        AssurancePlan plan = Plan(("x.cs", text));
+        AssurancePlan again = Replan(plan, Config());
+
+        Assert.Equal(expected.Replace("<whole>", Whole), Human(Desired(plan, "x.cs")));
+        Assert.EndsWith($"Fingerprint={Whole}", LineWith(Desired(plan, "x.cs"), "// Hairs-AI:"));
+        Assert.Equal(state, After(plan, ".IsAllowed(int)").State);
+        Assert.Equal(state, After(again, ".IsAllowed(int)").State);
+        Assert.Empty(again.Changes);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_Check_Reports_Each_Short_Signature_And_Everything_Else_Of_An_Older_Version_Once()
+    {
+        string text = Gate($"EB; Fingerprint={Six}");
+        string two = Gate("PENDING").Replace("Gate", "Other").Replace("}\n}\n", "}\n\n" +
+            $"    // Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=1; Fingerprint={Second[..6]}\n" +
+            $"    // Hairs-Human:        PENDING\n    {SecondMethod}\n}}\n");
+        AssurancePlan plan = Plan(("x.cs", text), ("y.cs", two));
+        AssuranceViolation[] found = [.. AssuranceChecks.Run(plan, Config(), new AssuranceCheckOptions())];
+
+        Assert.Equal(
+            [
+                ("x.cs has 1 machine line with a fingerprint of six characters, as older versions of HAIRS wrote it", "hairs assurance generate"),
+                ("x.cs(7): Probe.Gate.IsAllowed(int) approves Fingerprint=2D2700, which has only six characters. Other code with the " +
+                    "same six is easy to find, so they do not show which version was approved", "hairs assurance migrate"),
+                ("y.cs has 2 machine lines with a fingerprint of six characters, as older versions of HAIRS wrote it", "hairs assurance generate"),
+            ],
+            found.Where(static violation => violation.Rule == "J3").Select(static violation => (violation.Message, violation.Remedy)));
+
+        AssurancePlan current = Replan(plan, Config());
+        AssuranceArtefact manifest = current.Artefacts.Single(static artefact => artefact.Kind == AssuranceArtefactKind.Manifest);
+        string older = current.UnitsAfter.Select(static unit => unit.Fingerprint)
+            .Concat(current.Files.Select(static file => file.FileFingerprint))
+            .Aggregate(manifest.Current, static (json, whole) => json.Replace(whole, whole[..6]));
+
+        AssuranceViolation once = Assert.Single(AssuranceManifest.Violations(
+            manifest.RelativePath,
+            current.Files.Select(static file => new AssuranceManifestFile(file.Source.RelativePath, file.FileFingerprint)),
+            current.UnitsAfter,
+            older,
+            "hairs assurance generate"));
+        Assert.Equal("hairs.manifest.json has fingerprints of six characters, as older versions of HAIRS wrote them", once.Message);
+
+        // For a release, such a signature does not count.
+        Assert.Contains(
+            AssuranceChecks.Run(current, Config(), new AssuranceCheckOptions(Release: true)),
+            static violation => violation.Rule == "J11" && violation.Message.Contains("Probe.Gate.IsAllowed(int) is HUMAN_APPROVED_PENDING_FINGERPRINT"));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Signing_Again_Leaves_The_Short_Fingerprint_Behind()
+    {
+        AssuranceDocument document = AssuranceDocument.Read(Gate($"EB; Security=High; Fingerprint={Six}"));
+        AssuranceUnit unit = document.Units.Single(static unit => unit.Annotation is not null);
+
+        Assert.Equal("EB; Security=High", AssuranceDocument.ApprovalBody(unit, "EB"));
+        Assert.Equal("RV", AssuranceDocument.ApprovalBody(unit, "RV"));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("EB; Fingerprint=2D2700", "2D2700")]
+    [InlineData("EB; Security=High; CS=3; Fingerprint=2D2700", "2D2700")]
+    [InlineData("EB", "2D2700")]
+    [InlineData("EB; Fingerprint=TBF", "2D2700")]
+    public void A_Signature_In_The_History_Is_Completed(string human, string machine)
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate("PENDING"));
+        Commit(component);
+        component.Write("src/Gate.cs", Gate(human, machine: machine));
+        Commit(component);
+
+        // A later version has other lines, another file name and another class, but the same method.
+        File.Delete(component.PathOf("src/Gate.cs"));
+        component.Write("src/Limits.cs", Gate(human, machine: machine).Replace("class Gate", "class Limits").Replace("&& size", "&&\n            size"));
+        Commit(component);
+
+        string before = component.Read("src/Limits.cs");
+        (int exit, string output, string error) = component.Run("migrate", "--root", component.Root, "--dry-run");
+        Assert.Equal((0, string.Empty), (exit, error));
+        Assert.Contains("Would complete 1 signature with the Git history. To review again: 0. Not committed yet: 0.", output);
+        Assert.Equal(before, component.Read("src/Limits.cs"));
+
+        (exit, output, error) = component.Run("migrate", "--root", component.Root);
+        Assert.Equal((0, string.Empty), (exit, error));
+        Assert.Contains("Completed 1 signature with the Git history.", output);
+        string body = string.Join("; ", human.Split("; ").Where(static part => !part.StartsWith("Fingerprint", StringComparison.Ordinal)));
+        Assert.Equal($"{body}; Fingerprint={Whole}", Human(component.Read("src/Limits.cs")));
+        Assert.Equal(before.Replace(human, $"{body}; Fingerprint={Whole}"), component.Read("src/Limits.cs"));
+
+        // Nothing is left to do, and the signature counts.
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Assert.Contains("Human-reviewed:  1 of 2", component.Run("status", "--root", component.Root).Output);
+        Assert.DoesNotContain("signature", component.Run("migrate", "--root", component.Root).Output);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("later")]
+    [InlineData("with another signature")]
+    [InlineData("in a merge")]
+    [InlineData("below a whole signature")]
+    public void Exchanged_Code_Needs_A_New_Review(string when)
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={(when == "below a whole signature" ? Whole : Six)}"));
+        component.Write("src/Other.cs", Gate("PENDING").Replace("Gate", "Other").Replace(Signed, "7"));
+        Commit(component);
+
+        string exchanged = Gate($"EB; Fingerprint={Six}", Prepared);
+        if (when == "in a merge")
+        {
+            Git(component, "checkout", "-q", "-b", "side");
+            component.Write("src/Third.cs", "namespace Probe;\n\npublic static class Third;\n");
+            Commit(component);
+            Git(component, "checkout", "-q", "-");
+            component.Write("src/Fourth.cs", "namespace Probe;\n\npublic static class Fourth;\n");
+            Commit(component);
+            Git(component, "merge", "-q", "--no-commit", "side");
+        }
+
+        component.Write("src/Gate.cs", when == "with another signature"
+            ? exchanged.Replace("public static class Gate", "// Hairs-AI: Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint=TBF\n// Hairs-Human: RV\npublic static class Gate")
+            : exchanged);
+        Commit(component);
+
+        (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("Probe.Gate.IsAllowed(int): EB signed other code with the same six characters. It needs a new review.", error);
+        Assert.Contains("Completed 0 signatures with the Git history. To review again: 1. Not committed yet: 0.", output);
+        Assert.Contains($"// Hairs-Human:        STALE; Previous=EB@{Six}", component.Read("src/Gate.cs"));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Signature_That_Came_With_A_Merge_Is_Found()
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate("PENDING"));
+        Commit(component);
+        Git(component, "checkout", "-q", "-b", "side");
+        component.Write("src/Third.cs", "namespace Probe;\n\npublic static class Third;\n");
+        Commit(component);
+        Git(component, "checkout", "-q", "-");
+        component.Write("src/Fourth.cs", "namespace Probe;\n\npublic static class Fourth;\n");
+        Commit(component);
+        Git(component, "merge", "-q", "--no-commit", "side");
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
+        Commit(component);
+        Git(component, "config", "log.diffMerges", "off");
+
+        (int exit, _, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal((0, string.Empty), (exit, error));
+        Assert.Equal($"EB; Fingerprint={Whole}", Human(component.Read("src/Gate.cs")));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Component_In_A_Subfolder_With_Unusual_Names_Is_Found()
+    {
+        using var repository = Create();
+        repository.Write("parts/Prüfung 1/hairs.config.json", repository.Read("hairs.config.json"));
+        repository.Project("parts/Prüfung 1/src/Probe.csproj");
+        string text = Gate($"EB; Fingerprint={Six}");
+        repository.Write("old/notes.txt", text);
+        repository.Write("old/Tür & \u6771 (1).cs", text);
+        Commit(repository);
+        Git(repository, "mv", "old/Tür & \u6771 (1).cs", "parts/Prüfung 1/src/Gate.cs");
+        Commit(repository);
+        Git(repository, "config", "diff.relative", "true");
+
+        (int exit, _, string error) = repository.Run("migrate", "--root", repository.PathOf("parts/Prüfung 1"));
+
+        Assert.Equal((0, string.Empty), (exit, error));
+        Assert.Equal($"EB; Fingerprint={Whole}", Human(repository.Read("parts/Prüfung 1/src/Gate.cs")));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_Markers_Of_Broiler_Count_In_The_History_And_Are_Renamed()
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", marker: "Broiler"));
+        Commit(component);
+
+        (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal((0, string.Empty), (exit, error));
+        Assert.Contains("Migrated 2 tags in 1 files. 0 files failed.", output);
+        Assert.Contains("Completed 1 signature with the Git history.", output);
+        Assert.Equal(Gate($"EB; Fingerprint={Whole}"), component.Read("src/Gate.cs"));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Signature_That_Nobody_Committed_Stays_As_It_Is()
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate("PENDING"));
+        Commit(component);
+        string text = Gate($"EB; Fingerprint={Six}");
+        component.Write("src/Gate.cs", text);
+
+        (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("src/Gate.cs(7): Probe.Gate.IsAllowed(int): no commit has this signature of EB. Commit it, and run this again.", error);
+        Assert.Contains("Completed 0 signatures with the Git history. To review again: 0. Not committed yet: 1.", output);
+        Assert.Equal(text, component.Read("src/Gate.cs"));
+
+        // The signature of somebody else does not help.
+        component.Write("src/Gate.cs", Gate($"RV; Fingerprint={Six}"));
+        Commit(component);
+        component.Write("src/Gate.cs", text);
+        Assert.Equal(1, component.Run("migrate", "--root", component.Root).Exit);
+        Assert.Equal(text, component.Read("src/Gate.cs"));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Without_The_Complete_History_Nothing_Is_Proven(bool shallow)
+    {
+        using var origin = Create(repository: shallow);
+        string text = Gate($"EB; Fingerprint={Six}", marker: "Broiler");
+        origin.Write("src/Gate.cs", text);
+        using var clone = new TemporaryComponent();
+        if (shallow)
+        {
+            Commit(origin);
+            origin.Write("src/Other.cs", "namespace Probe;\n\npublic static class Other;\n");
+            Commit(origin);
+            Git(clone, "clone", "-q", "--depth", "1", new Uri(origin.Root).AbsoluteUri, "copy");
+        }
+
+        string root = shallow ? clone.PathOf("copy") : origin.Root;
+        (int exit, string output, string error) = origin.Run("migrate", "--root", root);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("1 signature with six characters cannot be completed. Only the whole Git history shows what was signed, but ", error);
+        Assert.Contains(shallow ? "but this clone is shallow. Run 'git fetch --unshallow'" : "but Git says: fatal: not a git repository", error);
+
+        // The markers do not depend on it.
+        Assert.Contains("Migrated 2 tags in 1 files.", output);
+        Assert.Equal(Gate($"EB; Fingerprint={Six}"), File.ReadAllText(Path.Combine(root, "src", "Gate.cs")));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Without_Short_Signatures_No_History_Is_Needed()
+    {
+        using var component = Create(repository: false);
+        string text = Gate($"EB; Fingerprint={Whole}").Replace("public static class Gate",
+            $"// Hairs-AI: Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint={Six}\n// Hairs-Human: STALE; Previous=EB@{Six}\npublic static class Gate");
+        component.Write("src/Gate.cs", text);
+
+        (int exit, string output, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal((0, $"Migrated 0 tags in 0 files. 0 files failed.{Environment.NewLine}", string.Empty), (exit, output, error));
+        Assert.Equal(text, component.Read("src/Gate.cs"));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Generate_And_Status_Say_That_Signatures_Are_Left()
+    {
+        using var component = Create(repository: false);
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
+
+        Assert.Contains("1 signature with six characters. Run 'hairs assurance migrate' to complete what the Git history proves.",
+            component.Run("generate", "--root", component.Root).Output);
+        Assert.Contains("Human line:      0 PENDING, 0 STALE, 1 signed with six characters ('migrate' completes them)",
+            component.Run("status", "--root", component.Root).Output);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void The_Wizard_Asks_Again_And_Writes_The_Whole_Fingerprint()
+    {
+        using var component = Create(repository: false);
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
+
+        Assert.Equal(0, Wizard(component, "--prepare").Exit);
+        Assert.Equal($"EB; Fingerprint={Six}", Human(component.Read("src/Gate.cs")));
+
+        string review = Wizard(component, "--review", "d\nEB\n\na\nread it again\n").Output;
+        Assert.Contains($"Probe.Gate.IsAllowed(int) [HUMAN_APPROVED_PENDING_FINGERPRINT, {Whole[..12]}]", review);
+        Assert.Contains($"[{Whole[..12]}]", Wizard(component, "--finalize").Output);
+        Assert.Equal($"EB; Fingerprint={Whole}", Human(component.Read("src/Gate.cs")));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void A_Session_Of_An_Older_Version_Is_Not_Continued()
+    {
+        using var component = Create(repository: false);
+        component.Write("src/Gate.cs", Gate("PENDING"));
+        const string Session = """{"Schema":1,"Component":"Probe","ConfigurationHash":"","Queue":[]}""";
+        component.Write(".hairs-wizard/session.json", Session);
+
+        foreach (string mode in new[] { "--prepare", "--review", "--finalize" })
+        {
+            (int exit, _, string error) = Wizard(component, mode);
+            Assert.Equal(2, exit);
+            Assert.Contains("an older version of HAIRS prepared this session, with fingerprints of six characters; finalize it with that version", error);
+        }
+
+        Assert.Equal(Session, component.Read(".hairs-wizard/session.json"));
+    }
+
+    private static (int Exit, string Output, string Error) Wizard(TemporaryComponent component, string mode, string input = "")
+    {
+        using var reader = new StringReader(input);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exit = AssuranceCommand.RunWizard([mode, "--root", component.Root], reader, output, error);
+        return (exit, output.ToString(), error.ToString());
+    }
+
+    private static TemporaryComponent Create(bool repository = true)
+    {
+        var component = new TemporaryComponent();
+        component.Project("src/Probe.csproj");
+        component.Write("hairs.config.json",
+            """{"schema":1,"component":"Probe","projects":["src/Probe.csproj"],"spdx":{"copyright":["2026 HAIRS contributors"],"license":"Apache-2.0"}}""");
+        if (repository)
+            Git(component, "init", "-q");
+
+        return component;
+    }
+
+    private static void Commit(TemporaryComponent component)
+    {
+        Git(component, "add", "--all");
+        Git(component, "commit", "-q", "-m", "a change");
+    }
+
+    private static void Git(TemporaryComponent component, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = component.Root, RedirectStandardOutput = true, RedirectStandardError = true };
+        string[] settings = ["user.name=Somebody", "user.email=somebody@example.invalid", "commit.gpgSign=false", "core.autocrlf=false"];
+        foreach (string argument in settings.SelectMany(static setting => new[] { "-c", setting }).Concat(arguments))
+            start.ArgumentList.Add(argument);
+
+        using Process process = Process.Start(start)!;
+        string error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', arguments)}: {error}");
+    }
+}

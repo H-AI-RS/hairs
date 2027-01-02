@@ -67,8 +67,12 @@ public static class AssuranceStateMachine
         if (currentFingerprint is null)
             return AssuranceUnitState.Unknown;
 
-        return string.Equals(approved, currentFingerprint, StringComparison.Ordinal)
-            ? AssuranceUnitState.Verified
+        if (string.Equals(approved, currentFingerprint, StringComparison.Ordinal))
+            return AssuranceUnitState.Verified;
+
+        // Six characters fit this version, but they would fit a prepared one as well.
+        return AssuranceVocabulary.IsShortFormOf(approved, currentFingerprint)
+            ? AssuranceUnitState.HumanApprovedPendingFingerprint
             : AssuranceUnitState.Stale;
     }
 

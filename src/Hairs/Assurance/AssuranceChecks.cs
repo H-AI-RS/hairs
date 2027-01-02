@@ -49,7 +49,7 @@ public sealed record AssuranceCheckOptions(bool Release = false, bool SourcesOnl
 /// <list type="table">
 /// <item><term>J1</term><description>A relevant unit carries no block; an <c>EXEMPT=</c> in a closed assembly.</description></item>
 /// <item><term>J2</term><description>A block that does not parse or is attached to nothing; a value outside its vocabulary; a malformed criterion; a <c>Spec=ADR-nnnn</c> naming no record.</description></item>
-/// <item><term>J3</term><description>A recorded fingerprint that is the placeholder or not the current one; an approval of a version that is neither current nor preserved.</description></item>
+/// <item><term>J3</term><description>A recorded fingerprint that is the placeholder or not the current one; an approval of a version that is neither current nor preserved; a fingerprint with only six characters.</description></item>
 /// <item><term>J4</term><description>A name in a generated artefact that no source human line carries; a line the generator refused to rewrite.</description></item>
 /// <item><term>J5</term><description>A generated artefact that is not what the generator would write; a second banner; a summary line below the header; a header the generator refused to replace.</description></item>
 /// <item><term>J6</term><description>A preprocessor directive, when the configuration forbids them.</description></item>
@@ -139,7 +139,8 @@ public static class AssuranceChecks
             if (options.AdrRecords is { } records)
                 violations.AddRange(SpecViolations(units, records, config.AdrDirectory));
 
-            violations.AddRange(FingerprintViolations(units).Select(violation => violation with { Remedy = generate }));
+            violations.AddRange(FingerprintViolations(units, AssuranceReportContext.Sibling(generate, "migrate"))
+                .Select(violation => violation with { Remedy = violation.Remedy ?? generate }));
 
             if (AssuranceHeader.DuplicateBanners(path, file.Source.Text) is { } duplicate)
                 violations.Add(duplicate);
@@ -312,8 +313,17 @@ public static class AssuranceChecks
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=ABAE2C
     // Hairs-Falsified-If: a block whose recorded fingerprint differs from the one the unit's current tokens compute produces no J3 violation
     // Hairs-Human:        PENDING
-    private static IEnumerable<AssuranceViolation> FingerprintViolations(IEnumerable<AssuranceCorpusUnit> units)
+    private static IEnumerable<AssuranceViolation> FingerprintViolations(IReadOnlyList<AssuranceCorpusUnit> units, string migrate)
     {
+        AssuranceCorpusUnit[] older = [.. units.Where(static unit =>
+            AssuranceVocabulary.IsShortFormOf(unit.Annotation?.RecordedFingerprint, unit.Fingerprint))];
+        if (older.Length > 0)
+        {
+            yield return new AssuranceViolation("J3", older[0].File, older[0].Line,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"{older[0].File} has {older.Length} machine {(older.Length == 1 ? "line" : "lines")} with a fingerprint of six characters, as older versions of HAIRS wrote it"));
+        }
+
         foreach (AssuranceCorpusUnit unit in units)
         {
             if (unit.Annotation is not { } annotation)
@@ -328,10 +338,12 @@ public static class AssuranceChecks
                         $"{unit.Where} still records the placeholder {AssuranceVocabulary.ToBeFilled}, " +
                         "so no recorded fingerprint binds anything");
                 }
-                else if (!string.Equals(recorded, unit.Fingerprint, StringComparison.Ordinal))
+                else if (!string.Equals(recorded, unit.Fingerprint, StringComparison.Ordinal) &&
+                    !AssuranceVocabulary.IsShortFormOf(recorded, unit.Fingerprint))
                 {
                     yield return At("J3", unit,
-                        $"{unit.Where} records Fingerprint={recorded} and the current code computes {unit.Fingerprint}");
+                        $"{unit.Where} records Fingerprint={AssuranceVocabulary.Shown(recorded, unit.Fingerprint)} and the " +
+                        $"current code computes {AssuranceVocabulary.Shown(unit.Fingerprint, recorded)}");
                 }
             }
 
@@ -344,9 +356,20 @@ public static class AssuranceChecks
                 continue;
             }
 
+            if (AssuranceVocabulary.IsShortFormOf(approved, unit.Fingerprint))
+            {
+                yield return At("J3", unit,
+                    $"{unit.Where} approves Fingerprint={approved}, which has only six characters. Other code with the " +
+                    "same six is easy to find, so they do not show which version was approved") with
+                {
+                    Remedy = migrate,
+                };
+                continue;
+            }
+
             yield return At("J3", unit,
-                $"{unit.Where} approves Fingerprint={approved}, which is neither the current {unit.Fingerprint} " +
-                "nor preserved as Previous");
+                $"{unit.Where} approves Fingerprint={AssuranceVocabulary.Shown(approved, unit.Fingerprint)}, which is neither the " +
+                $"current {AssuranceVocabulary.Shown(unit.Fingerprint, approved)} nor preserved as Previous");
         }
     }
 

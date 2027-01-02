@@ -402,7 +402,7 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
 
     /// <summary>
     /// The fingerprint of one declaration: SHA-256 over its token texts joined by
-    /// a single space, uppercase hex, first six characters.
+    /// a single space, uppercase hex.
     ///
     /// <see cref="SyntaxToken.Text"/> and not <c>ToFullString</c>, which is the
     /// whole mechanism. Text is a token's own characters and never the trivia
@@ -432,7 +432,7 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
     /// <summary>
     /// The exact string a fingerprint is taken over.
     ///
-    /// Exposed because a reviewer told only that six hex characters moved has
+    /// Exposed because a reviewer told only that a hash moved has
     /// been told nothing they can act on. What changed is answerable from this,
     /// and a pane that can show it is worth more than one that cannot.
     ///
@@ -474,13 +474,9 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
     }
 
     // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=3; Fingerprint=992CC1
-    // Hairs-Falsified-If: an edited declaration found by trying on average about 17 million token-level variants, such as a changed numeric literal, hashes to the same six characters as the original, so the decision recorded against that value still applies
+    // Hairs-Falsified-If: an edited declaration that somebody finds by trying variants gets the same value as the original, for example because only a part of the SHA-256 hash is kept, so the decision recorded against that value still applies
     // Hairs-Human:        PENDING
-    private static string Hash(string stream)
-    {
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(stream));
-        return Convert.ToHexString(digest)[..AssuranceVocabulary.FingerprintWidth];
-    }
+    private static string Hash(string stream) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stream)));
 
     /// <summary>
     /// The token texts joined by one space, each preceded by the code its
