@@ -116,9 +116,9 @@ internal static partial class AssuranceCommand
         string[] checkArguments = ["check", "--root", root, "--offline",
             .. BuildOptions.Where(option => options.Value(option) is not null).SelectMany(option => new[] { option, options.Value(option)! })];
         output.WriteLine("Assurance check");
-        int check = Check(Parse(checkArguments, CheckOptions, CheckFlags), output, error, GitHub.SignatureOf);
+        int check = Check(Parse(checkArguments, CheckOptions, CheckFlags), output, error, GitHub.SignaturesOf);
         output.WriteLine("Release check");
-        int release = Check(Parse([.. checkArguments, "--release"], CheckOptions, CheckFlags), output, error, GitHub.SignatureOf);
+        int release = Check(Parse([.. checkArguments, "--release"], CheckOptions, CheckFlags), output, error, GitHub.SignaturesOf);
         output.WriteLine($"{signed} newly signed, {alreadySigned} already signed, {invalid} to review again, {failed} files failed.");
         WizardReviewSummary([.. session.Queue], output);
         // A constant that matches its reference needs no signature, but somebody may still have found something.

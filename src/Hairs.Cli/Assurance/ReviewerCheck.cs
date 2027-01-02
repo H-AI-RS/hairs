@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Threading.Tasks;
 using Hairs.Assurance;
 using Hairs.Language.CSharp;
 using Microsoft.CodeAnalysis.CSharp;
@@ -37,7 +35,7 @@ internal sealed record ReviewerCheck(int Signatures, int Confirmed, IReadOnlyLis
     {
         IReadOnlyList<(AssuranceCorpusUnit Unit, Signature Signature)> signed = SignaturesOf(plan);
         var findings = new List<(AssuranceCorpusUnit? Unit, string Why)>();
-        var written = new List<(AssuranceCorpusUnit? Unit, string Alias, IReadOnlyList<string> Commits)>();
+        var written = new List<(AssuranceCorpusUnit? Unit, string Alias, IReadOnlyList<Origin> Origins, Func<Origin, string?> Withdrawal)>();
 
         AssuranceViolation Unknown(string problem) => new(Rule, null, null,
             $"Nobody can tell who wrote {Count(signed.Count, "signature")}, because {problem}.");
@@ -50,44 +48,50 @@ internal sealed record ReviewerCheck(int Signatures, int Confirmed, IReadOnlyLis
                 return new ReviewerCheck(signed.Count, 0, [Unknown(problem!)]);
 
             written.AddRange(signed.Select(pair =>
-                ((AssuranceCorpusUnit?)pair.Unit, pair.Signature.Reviewer, history.CommitsOf(pair.Signature))));
+                ((AssuranceCorpusUnit?)pair.Unit, pair.Signature.Reviewer, history.OriginsOf(pair.Signature),
+                    (Func<Origin, string?>)(origin => history.WithdrawalAfter(pair.Signature, origin)))));
         }
 
         if (config.VerificationPolicy is { } policy && policyReviewer is not null)
         {
-            if (LastChange(root, policy, out string? problem) is not { } commits)
+            if (LastChange(root, policy, out string? problem) is not { } origins)
                 return new ReviewerCheck(signed.Count, 0, [Unknown(problem!)]);
 
-            written.Add((null, policyReviewer, commits));
+            written.Add((null, policyReviewer, origins, static _ => null));
         }
 
         Dictionary<string, string> accounts = config.Reviewers.ToDictionary(static reviewer => reviewer.Alias, static reviewer => reviewer.GitHub, StringComparer.Ordinal);
-        string[] asked = [.. written.Where(entry => accounts.ContainsKey(entry.Alias)).SelectMany(static entry => entry.Commits).Distinct(StringComparer.Ordinal)];
-        var answers = new ConcurrentDictionary<string, CommitSignature>(StringComparer.Ordinal);
-        string? failure = null;
-        Parallel.ForEach(asked, new ParallelOptions { MaxDegreeOfParallelism = 8 }, (commit, state) =>
-        {
-            if (lookup(root, commit, out string? problem) is { } answer)
-            {
-                answers[commit] = answer;
-                return;
-            }
+        string[] asked = [.. written
+            .Where(entry => accounts.ContainsKey(entry.Alias))
+            .SelectMany(static entry => entry.Origins)
+            .Where(static origin => !origin.IsMerge)
+            .OrderByDescending(static origin => origin.Position)
+            .Select(static origin => origin.Commit)
+            .Distinct(StringComparer.Ordinal)];
+        if (lookup(root, asked, out string? failure) is not { } answers)
+            return new ReviewerCheck(signed.Count, 0, [Unknown(failure!)]);
 
-            failure = problem;
-            state.Stop();
-        });
-        if (failure is not null)
-            return new ReviewerCheck(signed.Count, 0, [Unknown(failure)]);
-
-        foreach ((AssuranceCorpusUnit? unit, string alias, IReadOnlyList<string> commits) in written)
+        foreach ((AssuranceCorpusUnit? unit, string alias, IReadOnlyList<Origin> origins, Func<Origin, string?> withdrawal) in written)
         {
             string what = unit is null ? "the approval" : "the signature";
             if (!accounts.TryGetValue(alias, out string? account))
                 findings.Add((unit, $"{alias} is not one of the reviewers in {AssuranceComponentConfig.FileName}."));
-            else if (commits.Count == 0)
+            else if (origins.Count == 0)
                 findings.Add((unit, $"no commit has {what} of {alias} for what is there now. It is not committed yet, or somebody else changed what {alias} approved."));
-            else if (!commits.Any(commit => answers[commit] is { IsVerified: true } answer && string.Equals(answer.Account, account, StringComparison.OrdinalIgnoreCase)))
-                findings.Add((unit, $"commit {commits[^1][..7]} wrote {what} of {alias}, but {Objection(answers[commits[^1]], account)} {alias} has to write it again in a signed commit."));
+            else if (origins.Where(origin => !origin.IsMerge && answers[origin.Commit] is { IsVerified: true } answer &&
+                string.Equals(answer.Account, account, StringComparison.OrdinalIgnoreCase)).Select(withdrawal).ToArray() is { Length: > 0 } confirmed)
+            {
+                if (confirmed.All(static commit => commit is not null))
+                    findings.Add((unit, $"commit {confirmed[^1]![..7]} took {what} of {alias} back, and {alias} has not written it again in a signed commit."));
+            }
+            else
+            {
+                Origin origin = origins[^1];
+                string objection = origin.IsMerge
+                    ? "that is a merge, and Git can put it above code from another branch."
+                    : Objection(answers[origin.Commit], account);
+                findings.Add((unit, $"commit {origin.Commit[..7]} wrote {what} of {alias}, but {objection} {alias} has to write it again in a signed commit."));
+            }
         }
 
         int refused = findings.Count(static finding => finding.Unit is not null);
@@ -111,14 +115,15 @@ internal sealed record ReviewerCheck(int Signatures, int Confirmed, IReadOnlyLis
         string.Create(CultureInfo.InvariantCulture, $"{count} {noun}{(count == 1 ? string.Empty : "s")}");
 
     /// <summary>The commit with the current content of a file, or none if it is not committed yet.</summary>
-    private static IReadOnlyList<string>? LastChange(string root, string path, out string? problem)
+    private static IReadOnlyList<Origin>? LastChange(string root, string path, out string? problem)
     {
         if (Git.Run(root, out problem, "diff", "--name-only", "--no-ext-diff", "HEAD", "--", path) is not { } changed ||
-            Git.Run(root, out problem, "log", "-1", "--format=%H", "HEAD", "--", path) is not { } commit)
+            Git.Run(root, out problem, "log", "-1", "--format=%H %P", "HEAD", "--", path) is not { } log)
         {
             return null;
         }
 
-        return changed.Length > 0 || commit.Length == 0 ? [] : [Git.Text(commit).Trim()];
+        string[] ids = Git.Text(log).Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        return changed.Length > 0 || ids.Length == 0 ? [] : [new Origin(ids[0], ids.Length > 2, int.MaxValue)];
     }
 }

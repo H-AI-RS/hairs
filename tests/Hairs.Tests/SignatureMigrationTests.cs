@@ -223,6 +223,30 @@ public sealed class SignatureMigrationTests
     }
 
     [Fact(Timeout = 600000)]
+    public void A_Merge_Cannot_Hide_What_Was_Signed()
+    {
+        using var component = Create();
+        component.Write("src/Gate.cs", Gate("PENDING"));
+        component.Commit();
+        component.Git("checkout", "-q", "-b", "side");
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
+        component.Commit();
+        component.Git("checkout", "-q", "-");
+        component.Write("src/Gate.cs", Gate($"EB; Fingerprint={Six}"));
+        component.Commit();
+
+        // The result has the files of one branch, so Git leaves the other one out of the history of these files.
+        component.Git("checkout", "-q", "side");
+        component.Git("merge", "-q", "-s", "ours", "-m", "merge", "-");
+
+        (int exit, _, string error) = component.Run("migrate", "--root", component.Root);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("EB signed other code with the same six characters", error);
+        Assert.Equal($"STALE; Previous=EB@{Six}", Human(component.Read("src/Gate.cs")));
+    }
+
+    [Fact(Timeout = 600000)]
     public void A_Signature_That_Came_With_A_Merge_Is_Found()
     {
         using var component = Create();
@@ -255,9 +279,9 @@ public sealed class SignatureMigrationTests
         repository.Project("parts/Prüfung 1/src/Probe.csproj");
         string text = Gate($"EB; Fingerprint={Six}");
         repository.Write("old/notes.txt", text);
-        repository.Write("old/Tür & \u6771 (1).cs", text);
+        repository.Write("old/Tür & \u6771 (1).CS", text);
         repository.Commit();
-        repository.Git("mv", "old/Tür & \u6771 (1).cs", "parts/Prüfung 1/src/Gate.cs");
+        repository.Git("mv", "old/Tür & \u6771 (1).CS", "parts/Prüfung 1/src/Gate.cs");
         if (isExchanged)
             repository.Write("parts/Prüfung 1/src/Gate.cs", Gate($"EB; Fingerprint={Six}", Prepared));
         repository.Commit();

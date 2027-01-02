@@ -207,7 +207,7 @@ A human reviewer inspects the unit and signs the human line. Fingerprints have 6
 public decimal CalculateTax(decimal amount) => amount * 0.2m;
 ```
 
-When `hairs assurance generate` runs next, it binds the signature to the current fingerprint:
+Then run `hairs assurance generate`, and commit both changes together. It binds the signature to the current fingerprint:
 
 ```csharp
 // Hairs-Human:        EB; Fingerprint=DEC020…
@@ -286,11 +286,16 @@ steps:
 
 If the history is incomplete or GitHub does not answer, the check fails. On a computer without a network, `--offline` leaves the question out, and the output says so.
 
-**What counts.** The commit has to write the decision. A commit that only moves a declaration, or completes the fingerprint behind an alias, does not count, whoever signs it. So `generate` can run in CI, and somebody else can rename a file.
+**Commit the whole fingerprint.** The wizard writes it. If you wrote only your alias, run `generate` before you commit. Otherwise, a later merge or rebase can put your alias above other code.
+
+**What counts.** The commit has to write the decision. A commit that only moves a declaration, or completes the fingerprint behind an alias, does not count, whoever signs it. So somebody else can rename a file, and the signatures in it stay valid.
 
 **What does not count:**
-- A commit that GitHub signed itself. That happens with an edit on the website, and if a merge squashes or rebases commits. It is no proof, because a program with the reviewer's token can do the same. Merge reviews with a merge commit.
+- A commit that GitHub signed itself. That happens with an edit on the website, and if a merge squashes or rebases commits. It is no proof, because a program with the reviewer's token can do the same. Use a merge commit for pull requests with signatures.
+- A merge commit, even one of the reviewer. Git can combine a signature from one branch with code from another one.
 - A commit that nobody signed. If you have written signatures in such a commit, replace each of these lines by your alias alone, commit that with your key, and run `generate`.
+
+If you squash, rebase or cherry-pick commits of other people yourself, the new commits are yours. They confirm every signature in your name that they contain.
 
 **What it does not find:**
 - Whether an account belongs to a person. List only people.
@@ -310,7 +315,7 @@ hairs assurance generate --root .
 - It needs the whole history. In a shallow clone, run `git fetch --unshallow` first.
 - If somebody exchanged the code for other code with the same six characters, the line becomes `STALE`, and the output names it. Look closely at how that happened.
 - It leaves a signature alone that is not committed yet. Commit it and run `migrate` again.
-- If the component [lists its reviewers](#who-wrote-a-signature), each of them has to commit the result for their own signatures. Read the list before, because the commit confirms all of them.
+- If the component [lists its reviewers](#who-wrote-a-signature), each of them has to commit the result for their own signatures, even if they signed the older commits. Read the changes before, because the commit confirms all of them.
 
 Everybody who works on a component has to update at the same time. An older version takes the whole fingerprint for another version of the code, and `generate` would then mark the signatures as `STALE`. A review session of the wizard has to be finalized with the version that prepared it.
 

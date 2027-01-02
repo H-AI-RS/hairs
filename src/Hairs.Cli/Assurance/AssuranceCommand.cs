@@ -48,7 +48,7 @@ internal static partial class AssuranceCommand
     private static readonly string[] PruneOptions = ["--root", "--json"];
     private static readonly string[] PruneFlags = ["--dry-run"];
 
-    public static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error) => Run(args, output, error, GitHub.SignatureOf);
+    public static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error) => Run(args, output, error, GitHub.SignaturesOf);
 
     internal static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error, CommitLookup lookup)
     {

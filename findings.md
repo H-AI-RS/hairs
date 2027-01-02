@@ -62,7 +62,7 @@ Deterministic checks add evidence without widening what automation may decide:
 A signature says that one person has approved one version of a declaration. Both halves need more than a line of text:
 - **The fingerprint is the whole SHA-256 value.** A shorter one stops somebody who searches for other code below an existing signature, but not somebody who prepares two versions in advance and shows the reviewer only the harmless one. That takes far fewer attempts.
 - **An older signature is never completed on trust.** The Git history has to show that the code is the one that was signed. Otherwise a person decides again.
-- **The commit has to write the decision.** What a commit only carries along says nothing about the person who signs it.
+- **The commit has to write the decision.** What a commit only carries along says nothing about the person who signs it. A merge does not count either, because Git can combine a signature from one branch with code from another one.
 - **A signature of GitHub itself does not count.** It looks the same whether the reviewer edits a line on the website or a program does it with their token.
 - **No answer is no confirmation.** If the history is incomplete or GitHub does not answer, the check fails.
 - **HAIRS never sees a token.** It asks with the GitHub CLI, which knows how to log in.
