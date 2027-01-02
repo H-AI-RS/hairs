@@ -32,7 +32,7 @@ internal sealed class SignatureHistory : IDisposable
     /// Code can nest as deep as the file is long. Each byte needs up to 500 bytes of stack then, and a thread cannot have
     /// more than 2 GB. Larger files count as unreadable.
     /// </summary>
-    private const int MostBytes = 2 << 20, StackPerByte = 750, LeastStack = 16 << 20;
+    private const int MostBytes = 2 << 20, StackPerByte = 750, UsualStack = 1 << 20;
 
     /// <summary>What Git writes as the mode of a submodule.</summary>
     private const string Submodule = "160000";
@@ -131,7 +131,7 @@ internal sealed class SignatureHistory : IDisposable
     /// <summary>A signature as it stands in a text.</summary>
     /// <param name="Stands">
     /// Whether it has a comment of its own, as HAIRS writes it, and is not a part of a string or of another comment. In a
-    /// file that HAIRS cannot read, nobody can tell, so every one counts.
+    /// file that is no text for HAIRS, nobody can tell, so every one counts.
     /// </param>
     private readonly record struct Line(Signature Signature, bool Stands);
 
@@ -231,11 +231,13 @@ internal sealed class SignatureHistory : IDisposable
             if (versions.Count > 1)
                 continue;
 
-            string?[] signed = group.Key.IsWhole ? [group.Key.Meaning.Value]
-                : CodeOf(id) is { } code ? [.. code.Signatures.Where(signature => signature.Meaning == group.Key.Meaning && signature.IsAlone == group.Key.IsAlone).Select(static signature => signature.Version)]
-                : [null];
-            if (!group.Key.IsWhole && signed.Length < group.Count())
-                signed = [.. signed, null];
+            List<string?> signed = [.. (CodeOf(id)?.Signatures ?? [])
+                .Where(signature => signature.Meaning == group.Key.Meaning && signature.IsAlone == group.Key.IsAlone)
+                .Select(static signature => signature.Version)];
+
+            // Nobody can tell what a line is for that has no declaration below it, or if HAIRS cannot read the file.
+            if (signed.Count < group.Count())
+                signed.Add(null);
 
             foreach (string? fingerprint in signed.Where(fingerprint => versions.TrueForAll(version => version.Fingerprint != fingerprint)).Distinct())
                 versions.Add(new Version(fingerprint, commit, author));
@@ -294,7 +296,7 @@ internal sealed class SignatureHistory : IDisposable
         if (origin.Change.Parents is not [{ } parent, ..] || origin.Files.Any(file => CodeOf(file.Before)?.Declared.Contains(meaning.Value) == true))
             return false;
 
-        if (trace.Origins[0] != origin || trace.Removals.Exists(removal => removal.Position < origin.Position))
+        if (trace.Origins[0] != origin)
             return true;
 
         if (!_anywhere.TryGetValue(parent, out HashSet<Meaning>? lines))
@@ -302,7 +304,7 @@ internal sealed class SignatureHistory : IDisposable
             byte[]? found = Git.Ask(_root, out _, out string? problem,
                 "grep", "-a", "-h", "-F", "--no-color", "--no-recurse-submodules", "-e", "-AI:", "-e", "-Human:", parent, "--", ":(top)");
             Problem = problem;
-            _anywhere[parent] = lines = [.. LinesIn(TextOf(found ?? [], out _), isReadable: true).Select(static line => line.Signature.Meaning)];
+            _anywhere[parent] = lines = [.. LinesIn(TextOf(found ?? [], out _), isText: true).Select(static line => line.Signature.Meaning)];
         }
 
         return lines.Contains(meaning);
@@ -436,16 +438,15 @@ internal sealed class SignatureHistory : IDisposable
     {
         if (!_lines.TryGetValue(id, out IReadOnlyList<Line>? lines))
         {
-            byte[] bytes = BytesOf(id);
-            string text = TextOf(bytes, out bool isText);
-            _lines[id] = lines = [.. LinesIn(text, isReadable: isText && bytes.Length <= MostBytes)];
+            string text = TextOf(BytesOf(id), out bool isText);
+            _lines[id] = lines = [.. LinesIn(text, isText)];
         }
 
         return lines;
     }
 
     /// <summary>The signatures in a text, wherever they stand: also in a string, in a region that a directive disables, or in a file of another kind.</summary>
-    private IEnumerable<Line> LinesIn(string text, bool isReadable)
+    private IEnumerable<Line> LinesIn(string text, bool isText)
     {
         const string Field = AssuranceVocabulary.FingerprintField + "=";
         string? machine = null;
@@ -465,7 +466,7 @@ internal sealed class SignatureHistory : IDisposable
                 SignatureOf(parts[0], parts.Skip(1).Where(static part => !part.StartsWith(Field, StringComparison.Ordinal)), value, above) is { } signature &&
                 _matters(signature))
             {
-                yield return new Line(signature, !isReadable || HasItsOwnComment(text, match.Index));
+                yield return new Line(signature, !isText || HasItsOwnComment(text, match.Index));
             }
         }
     }
@@ -516,7 +517,7 @@ internal sealed class SignatureHistory : IDisposable
         {
             byte[] bytes = BytesOf(id);
             _code[id] = code = bytes.Length <= MostBytes && AssuranceSourceText.TryDecode(bytes, out AssuranceSourceText? source, out _)
-                ? InTime(bytes.Length * StackPerByte, () => CodeIn(source!.Text))
+                ? InTime(UsualStack + (bytes.Length * StackPerByte), () => CodeIn(source!.Text))
                 : null;
         }
 
@@ -563,7 +564,7 @@ internal sealed class SignatureHistory : IDisposable
             {
                 // Somebody has committed this. Whatever is wrong with it, HAIRS cannot read it.
             }
-        }, Math.Max(stack, LeastStack)) { IsBackground = true };
+        }, stack) { IsBackground = true };
         thread.Start();
         if (thread.Join(_patience))
             return result;

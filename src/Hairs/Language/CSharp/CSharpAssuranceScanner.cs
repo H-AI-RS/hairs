@@ -581,7 +581,7 @@ public sealed class CSharpAssuranceScanner : IAssuranceUnitScanner
         {
             if (item.IsKind(SyntaxKind.MultiLineCommentTrivia) || item.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia))
             {
-                if (item.ToFullString() is { Length: < 4 } || !item.ToFullString().EndsWith("*/", StringComparison.Ordinal))
+                if (!item.ToFullString().EndsWith("*/", StringComparison.Ordinal))
                     yield return "/*";
                 continue;
             }

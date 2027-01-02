@@ -68,9 +68,6 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
             .OrderByDescending(static origin => origin.Position)
             .Select(static origin => origin.Commit)
             .Distinct(StringComparer.Ordinal)];
-        if (history.Problem is { } incomplete)
-            return Unknown(config, signed, incomplete);
-
         if (lookup(root, commits, out string? failure) is not { } answers)
             return Unknown(config, signed, failure!);
 
@@ -79,7 +76,7 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
             (string? commit, string? problem) = Judge(history, claim, accounts.GetValueOrDefault(claim.Alias), answers);
             return (claim, commit, problem);
         })];
-        return history.Problem is { } unread ? Unknown(config, signed, unread) : new ReviewerCheck(
+        return history.Problem is { } incomplete ? Unknown(config, signed, incomplete) : new ReviewerCheck(
             [.. judged.Where(static one => one.Claim.Unit is not null).Select(static one => ResultFor(one.Claim.Unit!, one.Claim.Alias, one.Commit, one.Problem))],
             [.. judged.Where(static one => one.Problem is not null)
                 .GroupBy(static one => (IsUnit: one.Claim.Unit is not null, one.Problem))

@@ -312,7 +312,7 @@ public sealed class ReviewerCheckTests
                 first = Commit(component, ByReviewer);
                 break;
             case "a line with an unusual end":
-                Commit(component, signed.Replace(Of("4096") + "\n", Of("4096") + "\u2028\n"), ByAgent, "src/Other.txt");
+                Commit(component, signed.Replace(Of("4096") + "\n", Of("4096") + "\u2028int rest = 1; // and; more\n"), ByAgent, "src/Other.txt");
                 first = Commit(component, signed, ByReviewer, "src/Copy.cs");
                 break;
             case "a string in a program that writes the file":
@@ -389,6 +389,31 @@ public sealed class ReviewerCheckTests
     }
 
     [Fact(Timeout = 600000)]
+    public void An_Alias_Without_A_Machine_Line_Is_For_No_Code()
+    {
+        // It is left over, and has nothing to do with the declaration above it.
+        static string WithRest(string text) => text.Replace("    }\n}\n", "    }\n    // Hairs-Human: EB\n}\n");
+
+        using TemporaryComponent component = Create();
+        Commit(component, WithRest(Code("PENDING")), ByAgent);
+        Commit(component, WithRest(Code("EB; Fingerprint=<L>")), ByReviewer);
+
+        AssertConfirmed(Check(component));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void One_Of_Two_Equal_Declarations_Can_Have_The_Alias_Alone()
+    {
+        using TemporaryComponent component = Create();
+        component.Write("src/Other.cs", Code("EB", name: "Other"));
+        Commit(component, Code("EB; Fingerprint=<L>"), ByReviewer);
+
+        (string count, string[] findings) = Check(component);
+        Assert.Empty(findings);
+        Assert.Equal("Probe: the reviewers signed the commits of 2 out of 2 signatures.", count);
+    }
+
+    [Fact(Timeout = 600000)]
     public void The_Same_Code_In_Two_Places_Needs_One_Commit_Of_The_Reviewer()
     {
         using TemporaryComponent component = Create();
@@ -422,16 +447,31 @@ public sealed class ReviewerCheckTests
         Assert.Contains($"commit {commit[..7]} took the signature of EB back", Assert.Single(Check(component).Findings));
     }
 
-    [Fact(Timeout = 600000)]
-    public void A_Name_Is_Found_Even_If_The_File_Has_A_Wrong_Byte()
+    [Theory(Timeout = 600000)]
+    [InlineData("notes.txt", "the same line was there before, in another file or in an older commit.")]
+    [InlineData("src/Copy.cs", "the GitHub account claude signed that commit")]
+    public void A_Name_Is_Found_Even_If_The_File_Has_A_Wrong_Byte(string file, string expected)
     {
         using TemporaryComponent component = Create("""[{"alias": "J\u00F6rg", "github": "eb-account"}]""");
         string signed = Code("J\u00F6rg; Fingerprint=<L>");
-        component.WriteBytes("notes.txt", [0xFC, (byte)'\n', .. Encoding.UTF8.GetBytes(signed)]);
+        component.WriteBytes(file, [.. "// Hairs-Human: "u8, 0xFC, (byte)'\n', .. Encoding.UTF8.GetBytes(signed)]);
         Commit(component, ByAgent);
         Commit(component, signed, ByReviewer, "src/Copy.cs");
 
-        Assert.Contains("the same line was there before, in another file or in an older commit.", Assert.Single(Check(component).Findings));
+        Assert.Contains(expected, Assert.Single(Check(component).Findings));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Code_That_Nests_Without_Brackets_Is_Read()
+    {
+        // It needs far more stack than usual. The next commit takes it out, so only the history has it.
+        string deep = $"    public static {string.Concat(Enumerable.Repeat("L<", 5000))}int{new string('>', 5000)} Deep;\n";
+        using TemporaryComponent component = Create();
+        string signed = Code("EB; Fingerprint=<L>");
+        Commit(component, signed.Replace("    // Hairs-AI", deep + "    // Hairs-AI"), ByReviewer);
+        Commit(component, signed, ByAgent);
+
+        AssertConfirmed(Check(component));
     }
 
     [Fact(Timeout = 600000)]
@@ -442,10 +482,10 @@ public sealed class ReviewerCheckTests
         using TemporaryComponent component = Create();
         string signed = Code("EB; Fingerprint=<L>");
         Commit(component, signed, ByReviewer);
-        string commit = Commit(component, Code("PENDING").Replace("    // Hairs-AI", $"    public static object Busy = {busy};\n    // Hairs-AI"), ByAgent);
+        string commit = Commit(component, Code("PENDING", "5").Replace("    // Hairs-AI", $"    public static object Busy = {busy};\n    // Hairs-AI"), ByAgent);
         Commit(component, signed, ByAgent);
 
-        // Nobody can tell whether the code was still there.
+        // The code was another one, but nobody waits long enough to find out.
         Assert.Contains($"commit {commit[..7]} took the signature of EB back", Assert.Single(Check(component).Findings));
 
         // A new signature does not depend on that file any more.
@@ -560,6 +600,7 @@ public sealed class ReviewerCheckTests
     [InlineData("the reviewer takes it back in a file that nobody can read", false)]
     [InlineData("the reviewer takes it back and keeps the line as a comment", false)]
     [InlineData("the reviewer takes it back and moves the code", false)]
+    [InlineData("the reviewer takes it back and leaves it in code that is switched off", false)]
     [InlineData("the reviewer changes the assessment", false)]
     [InlineData("the code changes and comes back", true)]
     [InlineData("an older branch brings it back", false)]
@@ -577,7 +618,7 @@ public sealed class ReviewerCheckTests
         }
         else
         {
-            Commit(component, Code("EB; Fingerprint=<L>"), ByReviewer);
+            Commit(component, WithCopy(Code("EB; Fingerprint=<L>")), ByReviewer);
         }
 
         component.Git("branch", "older");
@@ -597,7 +638,7 @@ public sealed class ReviewerCheckTests
             Commit(component, ByReviewer);
         }
         else
-            Commit(component, Code(what.EndsWith("assessment") ? "EB; Security=High; Fingerprint=<L>" : "PENDING"), ByReviewer);
+            Commit(component, WithCopy(Code(what.EndsWith("assessment") ? "EB; Security=High; Fingerprint=<L>" : "PENDING")), ByReviewer);
 
         string withdrawn = component.Git("rev-parse", "HEAD");
         if (what.EndsWith("signs again"))
@@ -619,6 +660,9 @@ public sealed class ReviewerCheckTests
             AssertConfirmed(result);
         else
             Assert.EndsWith($": commit {withdrawn[..7]} took the signature of EB back, and no signed commit of EB has it since. {Remedy}", Assert.Single(result.Findings));
+
+        string WithCopy(string text) => !what.EndsWith("switched off") ? text
+            : text.Replace("    }\n}\n", $"    }}\n#if NEVER\n    // Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=1; Fingerprint={Of("4096")}\n    // Hairs-Human:        EB; Fingerprint={Of("4096")}\n#endif\n}}\n");
     }
 
     [Fact(Timeout = 600000)]
@@ -669,6 +713,31 @@ public sealed class ReviewerCheckTests
         Commit(component, Code("EB; Fingerprint=<L>"), ByAgent);
         Assert.Single(Check(component).Findings);
         component.Git("merge", "-q", "-m", "merge", "side");
+
+        AssertConfirmed(Check(component));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Another_Branch_Does_Not_Take_Back_What_The_Reviewer_Signed_Again(bool isMergedIntoMain)
+    {
+        using TemporaryComponent component = Create();
+        string signed = Code("EB; Fingerprint=<L>");
+        Commit(component, signed, ByAgent);
+        component.Git("checkout", "-q", "-b", "side");
+
+        // With the same content in the same second, it would be the same commit as the one on the other branch.
+        component.Write("src/Third.cs", "namespace Probe;\n\npublic static class Third;\n");
+        Commit(component, Code("PENDING"), ByAgent);
+        component.Git("checkout", "-q", "-");
+        SignAgain(component, "src/Gate.cs");
+
+        // Git lists the commits of both branches one after the other, and the order depends on who merges whom.
+        if (!isMergedIntoMain)
+            component.Git("checkout", "-q", "side");
+        component.Git("merge", "-q", "--no-commit", isMergedIntoMain ? "side" : "-");
+        Commit(component, signed, ByAgent);
 
         AssertConfirmed(Check(component));
     }
