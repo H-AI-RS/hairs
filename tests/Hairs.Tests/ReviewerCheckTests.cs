@@ -123,6 +123,28 @@ public sealed class ReviewerCheckTests
         AssertConfirmed(Check(component));
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("EB; Fingerprint=<L>", 0)]
+    [InlineData("PENDING", 1)]
+    public void A_Component_With_Reviewers_Can_Pass_The_Release_Check(string human, int expected)
+    {
+        using TemporaryComponent component = Create();
+        string type = Fingerprint(Code("PENDING"), "Probe.Gate");
+        Commit(component, Code(human).Replace("public static class Gate",
+            $"// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint={type}\n" +
+            $"// Hairs-Human:        EB; Fingerprint={type}\npublic static class Gate"), ByReviewer);
+        Assert.Equal(0, component.Run("generate", "--root", component.Root).Exit);
+        Commit(component, ByAgent);
+
+        using var output = new StringWriter();
+        int exit = AssuranceCommand.Run(["check", "--root", component.Root, "--release"], output, TextWriter.Null, LookUp);
+
+        string[] lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(expected == 0 ? "Probe: no violations (release)." : "Probe: 1 violation (release): J11 1.", lines[^1]);
+        Assert.Equal($"Probe: the reviewers signed the commits of {2 - expected} out of {2 - expected} signatures.", lines[^2]);
+        Assert.Equal(expected, exit);
+    }
+
     public static TheoryData<string, string, string?, string> Objections => new()
     {
         { "unsigned", "False", "eb-account", "nobody signed that commit." },
@@ -387,8 +409,8 @@ public sealed class ReviewerCheckTests
         }
 
         component.Run("generate", "--root", component.Root);
-        Assert.Contains("the reviewer has to have signed\nthe commit that wrote it.", component.Read("HUMAN_REVIEW.md"));
-        Assert.Contains("The check asks\nGitHub for that: the reviewer has to have signed the commit that wrote it.", component.Read("CODE-ASSURANCE.md"));
+        Assert.Contains("The check asks GitHub whose key signed the commit with the decision.", component.Read("HUMAN_REVIEW.md"));
+        Assert.Contains("The check asks\nGitHub whose key signed the commit with the decision.", component.Read("CODE-ASSURANCE.md"));
 
         component.Write("hairs.config.json", component.Read("hairs.config.json").Replace($",\"reviewers\":{Reviewers}", string.Empty));
         using var quiet = new StringWriter();

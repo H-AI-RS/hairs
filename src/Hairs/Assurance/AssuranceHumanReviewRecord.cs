@@ -217,7 +217,7 @@ public static class AssuranceHumanReviewRecord
             "characters where no human line states it. It answers whether a unit changed since a decision\n" +
             "was recorded against it, and nobody can prepare other code with the same one. It does not\n" +
             (checksReviewers
-                ? "say who wrote the decision. The check asks GitHub for that: the reviewer has to have signed\nthe commit that wrote it.\n"
+                ? "say who wrote the decision. The check asks GitHub whose key signed the commit with the decision.\n"
                 : "say who wrote the decision, so somebody with commit access can still write the alias of\nanother person.\n") +
             "\n" +
             "An assessment is a comment, so changing one moves no fingerprint anywhere, and nothing\n" +
