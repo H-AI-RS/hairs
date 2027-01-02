@@ -51,6 +51,7 @@ internal sealed class SignatureHistory
     private readonly string _root;
     private readonly CSharpAssuranceFileScanner _scanner;
     private readonly CSharpParseOptions _parseOptions;
+    private readonly Func<Signature, bool> _matters;
     private readonly Git.Objects _objects;
     private readonly Dictionary<string, FileVersion> _files = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Reviewer, string Short), List<Version>> _versions = [];
@@ -59,8 +60,9 @@ internal sealed class SignatureHistory
     private readonly Dictionary<string, HashSet<string>> _declared = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<Meaning>> _inParent = new(StringComparer.Ordinal);
 
-    private SignatureHistory(string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, Git.Objects objects) =>
-        (_root, _scanner, _parseOptions, _objects) = (root, scanner, parseOptions, objects);
+    private SignatureHistory(
+        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, Func<Signature, bool> matters, Git.Objects objects) =>
+        (_root, _scanner, _parseOptions, _matters, _objects) = (root, scanner, parseOptions, matters, objects);
 
     /// <summary>Why an answer of this object cannot be used, for example because this clone does not have all files.</summary>
     internal string? Problem { get; private set; }
@@ -196,14 +198,17 @@ internal sealed class SignatureHistory
     /// up to the current commit. It fails if the history is not complete, because its first commit then looks as if all
     /// signatures came with it.
     /// </summary>
+    /// <param name="matters">
+    /// Selects the signatures that somebody asks about. The others are left out, because one commit can bring millions.
+    /// </param>
     internal static SignatureHistory? Read(
-        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, out string? problem)
+        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, Func<Signature, bool> matters, out string? problem)
     {
         if (ChangesOf(root, out problem, "--text", $"-G{Signed}", "HEAD", "--", ":(top,icase)*.cs") is not { } changes)
             return null;
 
         using var objects = new Git.Objects(root);
-        var history = new SignatureHistory(root, scanner, parseOptions, objects);
+        var history = new SignatureHistory(root, scanner, parseOptions, matters, objects);
         OnThread(UsualStack, () =>
         {
             for (int position = 0; position < changes.Count; position++)
@@ -428,7 +433,8 @@ internal sealed class SignatureHistory
     private IEnumerable<Signature> SignaturesInCode(string text, string id) =>
         AssuranceCandidates.Classify(new AssuranceLines(text), _scanner.ScanFile(text, id))
             .Select(static candidate => SignatureOf(candidate.Annotation, candidate.Unit.Fingerprint))
-            .OfType<Signature>();
+            .OfType<Signature>()
+            .Where(_matters);
 
     /// <summary>Whether a file has this version of a declaration, or null if HAIRS cannot read the file.</summary>
     private bool? Declares(string id, string fingerprint)
@@ -454,10 +460,10 @@ internal sealed class SignatureHistory
     /// The signatures in a text, wherever they stand: in code that HAIRS cannot read, in a region that a directive
     /// disables, or in a file of another kind.
     /// </summary>
-    private static IEnumerable<Signature> SignaturesInText(string text)
+    private IEnumerable<Signature> SignaturesInText(string text)
     {
         string? machine = null;
-        foreach (Match match in Line.Matches(text))
+        for (Match match = Line.Match(text); match.Success; match = match.NextMatch())
         {
             string body = match.Groups["body"].Value;
             if (match.Groups["kind"].Value == "AI")
@@ -474,7 +480,7 @@ internal sealed class SignatureHistory
             string? written = parts.FirstOrDefault(static part => part.StartsWith(field, StringComparison.Ordinal))?[field.Length..];
             Signature? signature = SignatureOf(parts[0], parts.Skip(1).Where(static part => !part.StartsWith(field, StringComparison.Ordinal)), written, machine);
             machine = null;
-            if (signature is { } found)
+            if (signature is { } found && _matters(found))
                 yield return found;
         }
     }

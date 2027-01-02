@@ -27,8 +27,7 @@ internal static partial class AssuranceCommand
         int tags = 0;
         int files = 0;
         int failures = 0;
-        var signatures = new SignatureMigration(root, scanner, parseOptions);
-
+        var documents = new List<MigrationDocument>();
         foreach (ComponentSourceFile file in sources.Files)
         {
             if (!AssuranceSourceText.TryRead(file.FullPath, out AssuranceSourceText? source, out string? problem))
@@ -41,23 +40,30 @@ internal static partial class AssuranceCommand
             SourceText text = SourceText.From(source!.Text);
             List<TextChange> changes = BroilerMarkerChanges(text, parseOptions);
             string renamed = changes.Count == 0 ? source.Text : text.WithChanges(changes).ToString();
-            string desired = signatures.Complete(renamed, file.RelativePath, output, error, out Action count);
-            if (string.Equals(desired, source.Text, StringComparison.Ordinal))
+            documents.Add(new MigrationDocument(file, source, changes.Count, renamed,
+                [.. AssuranceCandidates.Classify(new AssuranceLines(renamed), scanner.ScanFile(renamed, file.RelativePath))]));
+        }
+
+        var signatures = new SignatureMigration(root, scanner, parseOptions, documents.SelectMany(static document => document.Candidates));
+        foreach (MigrationDocument document in documents)
+        {
+            string desired = signatures.Complete(document, output, error, out Action count);
+            if (string.Equals(desired, document.Source.Text, StringComparison.Ordinal))
             {
                 count();
                 continue;
             }
 
-            if (!dryRun && !source.TryWrite(file.FullPath, desired, out problem, atomic: true))
+            if (!dryRun && !document.Source.TryWrite(document.File.FullPath, desired, out string? problem, atomic: true))
             {
-                error.WriteLine($"{file.RelativePath}: {problem}");
+                error.WriteLine($"{document.File.RelativePath}: {problem}");
                 failures++;
                 continue;
             }
 
             count();
-            tags += changes.Count;
-            files += changes.Count == 0 ? 0 : 1;
+            tags += document.Tags;
+            files += document.Tags == 0 ? 0 : 1;
         }
 
         string verb = dryRun ? "Would migrate" : "Migrated";
@@ -66,12 +72,21 @@ internal static partial class AssuranceCommand
         return failures == 0 && signatures.Open == 0 ? Done : Refused;
     }
 
+    /// <param name="Tags">How many markers of Broiler the file has.</param>
+    /// <param name="Text">The file with those markers renamed.</param>
+    private sealed record MigrationDocument(
+        ComponentSourceFile File, AssuranceSourceText Source, int Tags, string Text, IReadOnlyList<AssuranceCandidate> Candidates);
+
     /// <summary>
     /// Replaces the six characters in the signatures of older versions by the whole fingerprint, if the Git history
     /// shows that the code is the one that was signed. Otherwise nobody knows what the reviewer approved.
     /// </summary>
-    private sealed class SignatureMigration(string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions)
+    /// <param name="candidates">All declarations of the component.</param>
+    private sealed class SignatureMigration(
+        string root, CSharpAssuranceFileScanner scanner, CSharpParseOptions parseOptions, IEnumerable<AssuranceCandidate> candidates)
     {
+        private readonly HashSet<(string Reviewer, string Signed)> _asked =
+            [.. candidates.Select(ShortSignatureOf).OfType<SignatureHistory.Signature>().Select(static signature => (signature.Reviewer, signature.Meaning.Value))];
         private SignatureHistory? _history;
         private string? _problem;
         private bool _read;
@@ -82,24 +97,25 @@ internal static partial class AssuranceCommand
         /// <summary>How many signatures a person still has to look at.</summary>
         internal int Open => _outrun + _unknown;
 
-        internal string Complete(string text, string path, TextWriter output, TextWriter error, out Action count)
+        private static SignatureHistory.Signature? ShortSignatureOf(AssuranceCandidate candidate) =>
+            SignatureHistory.SignatureOf(candidate.Annotation, candidate.Unit.Fingerprint) is { IsWhole: false, Version: not null } signature ? signature : null;
+
+        internal string Complete(MigrationDocument document, TextWriter output, TextWriter error, out Action count)
         {
-            var lines = new AssuranceLines(text);
+            var lines = new AssuranceLines(document.Text);
             int completed = 0;
             int outrun = 0;
             int unknown = 0;
-            foreach (AssuranceCandidate candidate in AssuranceCandidates.Classify(lines, scanner.ScanFile(text, path)))
+            foreach (AssuranceCandidate candidate in document.Candidates)
             {
-                string fingerprint = candidate.Unit.Fingerprint;
-                if (candidate.Annotation is not { } annotation ||
-                    SignatureHistory.SignatureOf(annotation, fingerprint) is not { IsWhole: false, Version: not null } signature)
-                {
+                if (ShortSignatureOf(candidate) is not { } signature)
                     continue;
-                }
 
+                int line = candidate.Annotation!.HumanLine;
+                string fingerprint = candidate.Unit.Fingerprint;
                 string reviewer = signature.Reviewer;
                 string signed = signature.Meaning.Value;
-                string where = Invariant($"{path}({candidate.Unit.DeclarationLine + 1}): {candidate.Unit.Name}");
+                string where = Invariant($"{document.File.RelativePath}({candidate.Unit.DeclarationLine + 1}): {candidate.Unit.Name}");
                 IReadOnlyList<SignatureHistory.Version> versions = History()?.VersionsOf(reviewer, signed) ?? [];
                 if (versions.Count == 0)
                 {
@@ -125,8 +141,7 @@ internal static partial class AssuranceCommand
                         DeterministicVerification.Visible(versions[0].Author));
                 }
 
-                lines.Replace(annotation.HumanLine,
-                    AssuranceAnnotation.RenderHumanLine(AssuranceLines.IndentOf(lines[annotation.HumanLine]), body));
+                lines.Replace(line, AssuranceAnnotation.RenderHumanLine(AssuranceLines.IndentOf(lines[line]), body));
             }
 
             count = () =>
@@ -135,7 +150,7 @@ internal static partial class AssuranceCommand
                 _outrun += outrun;
                 _unknown += unknown;
             };
-            return completed + outrun == 0 ? text : lines.Render();
+            return completed + outrun == 0 ? document.Text : lines.Render();
         }
 
         internal void Report(TextWriter output, TextWriter error, bool dryRun)
@@ -157,7 +172,8 @@ internal static partial class AssuranceCommand
         private SignatureHistory? History()
         {
             if (!_read)
-                _history = SignatureHistory.Read(root, scanner, parseOptions, out _problem);
+                _history = SignatureHistory.Read(root, scanner, parseOptions, signature => _asked.Contains(
+                    (signature.Reviewer, signature.Meaning.Value[..AssuranceVocabulary.ShortFingerprintWidth])), out _problem);
 
             _read = true;
             return _history;

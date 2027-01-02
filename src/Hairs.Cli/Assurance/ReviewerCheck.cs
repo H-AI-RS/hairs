@@ -48,7 +48,8 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
         {
             CSharpParseOptions parseOptions = CSharpAssuranceScanner.OptionsFor(
                 config.PreprocessorSymbols ?? CSharpAssuranceScanner.DefaultPreprocessorSymbols);
-            history = Read(root, AssuranceCommand.ScannerFor(config), parseOptions, out string? problem);
+            HashSet<Meaning> asked = [.. signed.Select(static pair => pair.Signature.Meaning)];
+            history = Read(root, AssuranceCommand.ScannerFor(config), parseOptions, signature => asked.Contains(signature.Meaning), out string? problem);
             if (history is null)
                 return Unknown(config, signed, problem!);
 
@@ -65,14 +66,14 @@ internal sealed record ReviewerCheck(IReadOnlyList<ReviewerCheck.Result> Results
         }
 
         Dictionary<string, string> accounts = config.Reviewers.ToDictionary(static reviewer => reviewer.Alias, static reviewer => reviewer.GitHub, StringComparer.Ordinal);
-        string[] asked = [.. claims
+        string[] commits = [.. claims
             .Where(claim => accounts.ContainsKey(claim.Alias))
             .SelectMany(static claim => claim.Trace.Origins)
             .Where(static origin => origin.Doubt is Doubt.None or Doubt.OtherAuthor)
             .OrderByDescending(static origin => origin.Position)
             .Select(static origin => origin.Commit)
             .Distinct(StringComparer.Ordinal)];
-        if (lookup(root, asked, out string? failure) is not { } answers)
+        if (lookup(root, commits, out string? failure) is not { } answers)
             return Unknown(config, signed, failure!);
 
         List<(Claim Claim, string? Commit, string? Problem)> judged = [.. claims.Select(claim =>
