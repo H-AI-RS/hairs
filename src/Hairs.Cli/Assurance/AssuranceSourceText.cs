@@ -72,6 +72,15 @@ internal sealed class AssuranceSourceText
             return false;
         }
 
+        return TryDecode(bytes, out source, out problem);
+    }
+
+    /// <summary>Decodes <paramref name="bytes"/> as UTF-8, or explains why they cannot be rewritten safely.</summary>
+    internal static bool TryDecode(byte[] bytes, out AssuranceSourceText? source, out string? problem)
+    {
+        source = null;
+        problem = null;
+
         bool bom = bytes.AsSpan().StartsWith(Utf8Bom);
         if (!bom && (bytes.AsSpan().StartsWith(Utf16LittleEndianBom) || bytes.AsSpan().StartsWith(Utf16BigEndianBom)))
         {

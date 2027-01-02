@@ -233,9 +233,9 @@ The [configuration reference](workflow.md#configuration-reference) lists every p
 Above relevant C# declarations (classes, structs, methods, properties), HAIRS records:
 
 ```csharp
-// Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=4A3BFD
+// Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=4A3BFD…
 // Hairs-Falsified-If: an unauthorized user can read protected memory
-// Hairs-Human:        EB; Fingerprint=4A3BFD
+// Hairs-Human:        EB; Fingerprint=4A3BFD…
 public void Execute(Request request)
 {
     // ...
@@ -246,8 +246,8 @@ public void Execute(Request request)
 - `IP`: `None`, `Low`, `Medium`, `High`, `Unknown`.
 - `Security`: `None`, `Low`, `Medium`, `High`, `Critical` (`High` and `Critical` require `// Hairs-Falsified-If:`).
 - `Resources`: Resource impact rating 0–10.
-- `Fingerprint`: Deterministic 6-character hex hash computed by Roslyn AST parsing.
-- `// Hairs-Human:`: The human reviewer's signature, bound to the structural fingerprint upon review.
+- `Fingerprint`: SHA-256 of the declaration's tokens, 64 hexadecimal characters (shortened here).
+- `// Hairs-Human:`: The human reviewer's signature, bound to the structural fingerprint upon review. HAIRS can [check who wrote it](workflow.md#who-wrote-a-signature).
 
 ---
 

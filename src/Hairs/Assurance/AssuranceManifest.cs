@@ -253,6 +253,7 @@ public static class AssuranceManifest
                 violations.Add(Whole($"{manifestPath} carries more than one entry for {entry.Name} in {entry.File}"));
         }
 
+        bool older = false;
         foreach (((string File, string Name) key, (AssuranceManifestEntry entry, int line)) in expected.OrderBy(static pair => pair.Key, KeyOrder.Instance))
         {
             if (!recorded.TryGetValue(key, out AssuranceManifestEntry? found))
@@ -263,11 +264,16 @@ public static class AssuranceManifest
                 continue;
             }
 
-            if (!string.Equals(found.Fingerprint, entry.Fingerprint, StringComparison.Ordinal))
+            if (AssuranceVocabulary.IsShortFormOf(found.Fingerprint, entry.Fingerprint))
+            {
+                older = true;
+            }
+            else if (!string.Equals(found.Fingerprint, entry.Fingerprint, StringComparison.Ordinal))
             {
                 violations.Add(AtUnit(entry.File, line,
                     $"{entry.File}: {entry.Name} is recorded in {manifestPath} as " +
-                    $"{found.Fingerprint} and the current code computes {entry.Fingerprint}"));
+                    $"{AssuranceVocabulary.Shown(found.Fingerprint, entry.Fingerprint)} and the current code computes " +
+                    AssuranceVocabulary.Shown(entry.Fingerprint, found.Fingerprint)));
             }
 
             if (!string.Equals(found.Exemption, entry.Exemption, StringComparison.Ordinal) || found.Exempt != entry.Exempt)
@@ -288,13 +294,16 @@ public static class AssuranceManifest
             }
         }
 
-        foreach ((string? file, string message) in FileViolations(manifestPath, files, manifestText)
+        foreach ((string? file, string message) in FileViolations(manifestPath, files, manifestText, ref older)
             .Concat(AssuranceManifestExclusions.Violations(manifestPath, excluded ?? [], manifestText)))
         {
             violations.Add(file is null
                 ? Whole(message)
                 : new AssuranceViolation("J7", file, null, message) { Remedy = remedy });
         }
+
+        if (older)
+            violations.Add(Whole($"{manifestPath} has fingerprints of six characters, as older versions of HAIRS wrote them"));
 
         violations.AddRange(ShapeViolations(manifestPath, manifestText, excluded is { Count: > 0 }).Select(Whole));
         return violations;
@@ -392,7 +401,7 @@ public static class AssuranceManifest
     // Hairs-Falsified-If: a covered file whose recorded file fingerprint differs from the one it computes now produces no message
     // Hairs-Human:        PENDING
     private static List<(string? File, string Message)> FileViolations(
-        string manifestPath, IEnumerable<AssuranceManifestFile> files, string manifestText)
+        string manifestPath, IEnumerable<AssuranceManifestFile> files, string manifestText, ref bool older)
     {
         var found = new List<(string?, string)>();
         var expected = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -422,11 +431,16 @@ public static class AssuranceManifest
                 continue;
             }
 
-            if (!string.Equals(recordedFingerprint, fingerprint, StringComparison.Ordinal))
+            if (AssuranceVocabulary.IsShortFormOf(recordedFingerprint, fingerprint))
+            {
+                older = true;
+            }
+            else if (!string.Equals(recordedFingerprint, fingerprint, StringComparison.Ordinal))
             {
                 found.Add((file,
-                    $"{file} is recorded in {manifestPath} as file fingerprint {recordedFingerprint} and the " +
-                    $"current file computes {fingerprint}"));
+                    $"{file} is recorded in {manifestPath} as file fingerprint " +
+                    $"{AssuranceVocabulary.Shown(recordedFingerprint, fingerprint)} and the current file computes " +
+                    AssuranceVocabulary.Shown(fingerprint, recordedFingerprint)));
             }
         }
 

@@ -73,7 +73,7 @@ public sealed class AssuranceRulesTests
                 "Resources=11 is not an integer 0 to 10",
                 "CS=12 is not an integer 0 to 10",
                 "CL=-1 is not an integer 0 to 10",
-                "Fingerprint=abc123 is neither TBF nor six uppercase hex characters",
+                "Fingerprint=abc123 is neither TBF nor 64 uppercase hex characters",
                 "Spec= is empty",
                 "Extra=1 is not a field this system defines",
             ],

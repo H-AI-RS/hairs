@@ -34,12 +34,12 @@ public sealed class AssuranceDocumentTests
 namespace Sample;
 
 /// <summary>A thing.</summary>
-// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint=AAAAAA
+// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 // Hairs-Human:        PENDING
 public sealed class Thing
 {
     /// <summary>Does the work.</summary>
-    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=BBBBBB
+    // Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
     // Hairs-Falsified-If: the caller can observe a partially applied change
     // Hairs-Human:        PENDING
     public int Work(int value)
@@ -69,7 +69,7 @@ public sealed class Thing
         Assert.Equal("AI", annotation.Field("Origin"));
         Assert.Equal("High", annotation.Field("Security"));
         Assert.Equal("2", annotation.Field("Resources"));
-        Assert.Equal("BBBBBB", annotation.RecordedFingerprint);
+        Assert.Equal("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", annotation.RecordedFingerprint);
         Assert.Equal("the caller can observe a partially applied change", annotation.Criterion);
         Assert.True(annotation.HumanIsPending);
         Assert.Null(annotation.Reviewer);
@@ -199,7 +199,7 @@ public sealed class Thing
     {
         string assessed = Source.Replace(
             "    // Hairs-Human:        PENDING",
-            "    // Hairs-Human:        EB; Security=Critical; Fingerprint=BBBBBB",
+            "    // Hairs-Human:        EB; Security=Critical; Fingerprint=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
             StringComparison.Ordinal);
 
         AssuranceDocument document = AssuranceDocument.Read(assessed);
@@ -207,10 +207,10 @@ public sealed class Thing
         AssuranceAnnotation annotation = unit.Annotation!;
 
         Assert.Equal("EB", annotation.Reviewer);
-        Assert.Equal("BBBBBB", annotation.HumanFingerprint);
+        Assert.Equal("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", annotation.HumanFingerprint);
         Assert.Equal(["Security=Critical"], annotation.HumanAssessment);
 
-        Assert.Equal("EB; Security=Critical; Fingerprint=BBBBBB", AssuranceDocument.ApprovalBody(unit, "EB"));
+        Assert.Equal("EB; Security=Critical; Fingerprint=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", AssuranceDocument.ApprovalBody(unit, "EB"));
         Assert.Equal("RV", AssuranceDocument.ApprovalBody(unit, "RV"));
     }
 
@@ -219,7 +219,7 @@ public sealed class Thing
     {
         string assessed = Source.Replace(
             "    // Hairs-Human:        PENDING",
-            "    // Hairs-Human:        EB; Fingerprint=BBBBBB",
+            "    // Hairs-Human:        EB; Fingerprint=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
             StringComparison.Ordinal);
 
         AssuranceDocument document = AssuranceDocument.Read(assessed);
@@ -260,7 +260,7 @@ public sealed class Thing
     public void A_Block_Without_A_Human_Line_Is_Not_An_Annotation()
     {
         AssuranceDocument document = AssuranceDocument.Read(
-            "// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint=AAAAAA\n" +
+            "// Hairs-AI:           Origin=AI; IP=Low; Security=Low; Resources=0; Fingerprint=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n" +
             "public sealed class Thing\n{\n}\n");
 
         Assert.Empty(document.Units);

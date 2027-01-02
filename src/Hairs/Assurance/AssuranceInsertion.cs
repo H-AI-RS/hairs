@@ -158,7 +158,7 @@ public static class AssuranceInsertion
             problems.AddRange(AssuranceRules.ExemptionReasonProblems(reason));
 
             if (entry.Fingerprint is not null && !AssuranceVocabulary.IsWellFormedFingerprint(entry.Fingerprint))
-                problems.Add($"fingerprint '{entry.Fingerprint}' is not six uppercase hex characters");
+                problems.Add(NoFingerprint(entry.Fingerprint));
 
             return problems;
         }
@@ -166,7 +166,7 @@ public static class AssuranceInsertion
         if (entry.Fingerprint is null)
             problems.Add("has no fingerprint; give the one 'assurance list' printed for the version assessed");
         else if (!AssuranceVocabulary.IsWellFormedFingerprint(entry.Fingerprint))
-            problems.Add($"fingerprint '{entry.Fingerprint}' is not six uppercase hex characters");
+            problems.Add(NoFingerprint(entry.Fingerprint));
 
         Closed("origin", entry.Origin, AssuranceVocabulary.OriginValues, problems);
         Closed("ip", entry.Ip, AssuranceVocabulary.IpRiskValues, problems);
@@ -227,6 +227,10 @@ public static class AssuranceInsertion
 
         return problems;
     }
+
+    private static string NoFingerprint(string value) =>
+        $"fingerprint '{value}' is not {AssuranceVocabulary.FingerprintWidth.ToString(CultureInfo.InvariantCulture)} uppercase hex " +
+        "characters; 'assurance list --json' prints the one to give";
 
     /// <summary>
     /// The lines of the block for a valid entry, at <paramref name="indent"/>.
@@ -512,9 +516,10 @@ public static class AssuranceInsertion
 
         if (matching.Count == 0)
         {
-            string current = string.Join(", ", named.Select(index => candidates[index].Unit.Fingerprint));
+            string current = string.Join(", ", named.Select(index =>
+                AssuranceVocabulary.Shown(candidates[index].Unit.Fingerprint, entry.Fingerprint)));
             return (null,
-                $"the assessed fingerprint {entry.Fingerprint} is stale: the unit now computes {current}. " +
+                $"the assessed fingerprint {AssuranceVocabulary.Shown(entry.Fingerprint)} is stale: the unit now computes {current}. " +
                 "The code changed after it was assessed; list it again and reassess");
         }
 

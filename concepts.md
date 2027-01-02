@@ -45,8 +45,9 @@ Some facts need no judgement. Whether a file has changed, or whether a constant 
 | A COM interface has the ID, the methods and the order that Windows uses | Pinned Windows metadata | A contradiction fails `assurance check`. A match does not replace a signature. |
 | An imported function has the parameters that Windows expects, and so do the structs and callbacks behind it | Pinned Windows metadata, or a C# declaration that a person approved | A contradiction fails `assurance check`. A match does not replace a signature. |
 | A struct has its fields where Windows has them, and a delegate has the parameters of the function that it stands for | Pinned Windows metadata | A contradiction fails `assurance check`. A match does not replace a signature. |
+| A signature comes from its reviewer | The account that signed the commit, as GitHub knows it | `assurance check` fails |
 
-The first four are always on. The others need a [verification policy](workflow.md#deterministic-verification), in which a person approves the rules, the references and the verifier once. Even then, a match counts for a release only for a constant assessed `None` or `Low` for both security and IP.
+The first four are always on. The last one needs a [list of reviewers](workflow.md#who-wrote-a-signature). The others need a [verification policy](workflow.md#deterministic-verification), in which a person approves the rules, the references and the verifier once. Even then, a match counts for a release only for a constant assessed `None` or `Low` for both security and IP.
 
 A contradiction stops the check whoever has signed the declaration, because a signature cannot make a wrong value right. If HAIRS cannot judge a difference, it says so and leaves the decision to a person. If the policy cannot be applied, the check fails as well, because otherwise nobody would notice that nothing is compared.
 
@@ -109,14 +110,17 @@ For existing and future reviews, this means:
 
 ### Unit Structural Fingerprints
 
-Code declarations use 6-character uppercase hexadecimal fingerprints computed by Roslyn AST parsing:
-- Hashes meaningful language tokens, identifiers, operators, types, and bodies with SHA-256 and keeps the first six hex characters.
+Code declarations use SHA-256 fingerprints computed by Roslyn AST parsing, written as 64 uppercase hexadecimal characters:
+- Hashes meaningful language tokens, identifiers, operators, types, and bodies.
 - Token-based: Re-formatting whitespace, adding benign line wraps or editing comments does not alter the fingerprint.
 - A type's fingerprint covers its header only, because its members have fingerprints of their own. An enum's covers its members too.
-- Directives (`#if`, `#else`, `#endif`) and conditional blocks inside a declaration are tracked, including the branch that is not compiled.
+- Preprocessor directives inside a declaration count, and so does all code that they switch off. If an `#if` begins above a declaration and ends inside, its first branch counts as well.
+- What a name stands for is not covered. A `#define` or a `using` alias at the top of the file, or a symbol of the build, can change what the code does.
 - Acts as a staleness detector: a change to the declaration's tokens produces a different fingerprint and invalidates any prior human signature on that unit.
 
-Six hex characters are 24 bits. That is enough to notice that a unit changed, but it is not a cryptographic commitment: it does not stop someone with commit access who searches for a matching edit. Finding one takes seconds ([roadmap](deterministic-verification-roadmap.md#3-secure-the-signature)).
+Nobody can prepare other code with the same fingerprint, so a signature stays with the code it was made for. Until `0.1.0-preview.4`, HAIRS kept only the first six characters. Other code with the same six is found in seconds, so they no longer count for a release. [How to complete them](workflow.md#updating-from-six-characters)
+
+The fingerprint does not cover where a declaration stands. Two methods with the same text have the same one, even in different classes.
 
 ---
 
@@ -131,7 +135,7 @@ Each code unit exists in exactly one state, evaluated in strict guard order:
 | `STALE` | Human line explicitly records `STALE` | **Yes** |
 | `AI_ASSESSED` | Machine block is present, but fingerprint is unsealed (`TBF`) | **Yes** |
 | `HUMAN_PENDING` | Machine fingerprint is sealed, but human line is `PENDING` | **Yes** |
-| `HUMAN_APPROVED_PENDING_FINGERPRINT` | Human alias signed, but not yet sealed by generator | **Yes** |
+| `HUMAN_APPROVED_PENDING_FINGERPRINT` | Human alias signed, but not yet sealed by generator, or sealed with only six characters | **Yes** |
 | `VERIFIED` | Sealed human fingerprint exactly matches current AST fingerprint | **No** |
 | `STALE` | Sealed human fingerprint differs from current AST fingerprint | **Yes** |
 
@@ -161,10 +165,12 @@ The default predicate, `strict`, does not exempt a field, property initializer o
 ## In-Source Annotation Syntax
 
 ```csharp
-// Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=4A3BFD
+// Hairs-AI:           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=4A3BFD…
 // Hairs-Falsified-If: an unauthorized user can read protected memory
-// Hairs-Human:        EB; Fingerprint=4A3BFD
+// Hairs-Human:        EB; Fingerprint=4A3BFD…
 ```
+
+The fingerprints are shortened here. HAIRS writes all 64 characters, and shows 12 in its output for people.
 
 ### Rubric Fields
 
@@ -182,10 +188,10 @@ The default predicate, `strict`, does not exempt a field, property initializer o
 |---|---|---|
 | `PENDING` | Nobody has recorded a decision | `assurance insert` |
 | `EB` | A reviewer signed; the fingerprint is not filled in yet | A human |
-| `EB; Fingerprint=4A3BFD` | A decision bound to one version of the declaration | `generate` completing the line above, the review wizard after an approval, or a human |
-| `STALE; Previous=EB@4A3BFD` | The code moved after the decision | `generate` |
+| `EB; Fingerprint=4A3BFD…` | A decision bound to one version of the declaration | `generate` completing the line above, the review wizard after an approval, or a human |
+| `STALE; Previous=EB@4A3BFD…` | The code moved after the decision | `generate` |
 
-A reviewer can add their own `IP=`, `Security=`, `Resources=`, `CS=` or `CL=` after the alias to disagree with the machine assessment. An alias starts with a letter, has at most 64 characters, and cannot be a placeholder such as `TODO` or `REVIEWED`. HAIRS does not check who wrote it, so the repository has to make sure that only the reviewer can commit a signature ([roadmap](deterministic-verification-roadmap.md#3-secure-the-signature)).
+A reviewer can add their own `IP=`, `Security=`, `Resources=`, `CS=` or `CL=` after the alias to disagree with the machine assessment. An alias starts with a letter, has at most 64 characters, and cannot be a placeholder such as `TODO` or `REVIEWED`. Anybody can write a name there. With a [list of reviewers](workflow.md#who-wrote-a-signature), HAIRS asks GitHub who signed the commit that wrote it. Without one, the repository has to make sure that only the reviewer can commit a signature.
 
 ---
 

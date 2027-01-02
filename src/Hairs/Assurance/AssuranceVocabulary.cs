@@ -34,7 +34,14 @@ public static class AssuranceVocabulary
     public const string Pending = "PENDING";
     public const string Stale = "STALE";
     public const string ToBeFilled = "TBF";
-    public const int FingerprintWidth = 6;
+    /// <summary>The whole SHA-256 value, so that nobody can prepare another declaration with the same one.</summary>
+    public const int FingerprintWidth = 64;
+
+    /// <summary>What HAIRS wrote before: the first six characters. Another declaration that begins with them takes seconds to find.</summary>
+    public const int ShortFingerprintWidth = 6;
+
+    /// <summary>How much of a fingerprint a text for people shows.</summary>
+    private const int ShownFingerprintWidth = 12;
     public const string FingerprintField = "Fingerprint";
     public const string ExemptField = "EXEMPT";
     public const string TopLevelStatements = "<top-level statements>";
@@ -103,6 +110,31 @@ public static class AssuranceVocabulary
     public static bool IsWellFormedFingerprint(string? value) =>
         value is { Length: FingerprintWidth } &&
         AllHex(value);
+
+    /// <summary>A fingerprint of an older HAIRS version. It shows that code has changed, but not that it is the same.</summary>
+    public static bool IsShortFingerprint(string? value) =>
+        value is { Length: ShortFingerprintWidth } &&
+        AllHex(value);
+
+    /// <summary>Whether <paramref name="value"/> is what an older version would have written for <paramref name="fingerprint"/>.</summary>
+    public static bool IsShortFormOf(string? value, string? fingerprint) =>
+        IsShortFingerprint(value) && IsWellFormedFingerprint(fingerprint) &&
+        fingerprint!.StartsWith(value!, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The beginning of a fingerprint, for texts that people read, or all of it if
+    /// <paramref name="other"/> begins in the same way. Never for a comparison.
+    /// </summary>
+    public static string Shown(string fingerprint, string? other = null)
+    {
+        ArgumentNullException.ThrowIfNull(fingerprint);
+
+        if (fingerprint.Length <= ShownFingerprintWidth)
+            return fingerprint;
+
+        string shown = fingerprint[..ShownFingerprintWidth];
+        return other?.StartsWith(shown, StringComparison.Ordinal) == true ? fingerprint : shown;
+    }
 
     public const int MaxAliasLength = 64;
 

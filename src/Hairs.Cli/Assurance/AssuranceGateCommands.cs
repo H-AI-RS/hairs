@@ -110,10 +110,20 @@ internal static partial class AssuranceCommand
             error.WriteLine($"hairs assurance: {failure}");
 
         output.WriteLine(Invariant($"{changes.Count - failed.Count} written, {failed.Count} failed."));
+        if (ShortSignatures(plan.UnitsAfter) is > 0 and var shortened)
+        {
+            output.WriteLine($"{Plural(shortened, "signature")} with six characters. Run " +
+                $"'{AssuranceReportContext.Sibling(plan.Context.GenerateCommand, "migrate")}' to complete what the Git history proves.");
+        }
+
         return failed.Count == 0 ? Done : Refused;
     }
 
-    private static int Check(Options options, TextWriter output, TextWriter error)
+    /// <summary>The signatures that an older version bound to six characters.</summary>
+    private static int ShortSignatures(IEnumerable<AssuranceCorpusUnit> units) => units.Count(static unit =>
+        unit.IsRelevant && AssuranceVocabulary.IsShortFormOf(unit.Annotation?.HumanFingerprint, unit.Fingerprint));
+
+    private static int Check(Options options, TextWriter output, TextWriter error, CommitLookup lookup)
     {
         string root = RootOf(options);
         string? jsonPath = options.Value("--json");
@@ -146,8 +156,10 @@ internal static partial class AssuranceCommand
             DeterministicallyVerified = verification?.ReleaseCredits,
         };
 
+        bool asksWhoSigned = config.Reviewers.Count > 0 && !options.Has("--offline");
+        ReviewerCheck? reviewers = asksWhoSigned ? ReviewerCheck.Run(root, config, plan, verification?.Reviewer, lookup) : null;
         List<AssuranceViolation> violations =
-            [.. loaded.Problems, .. AssuranceChecks.Run(plan, config, checkOptions), .. verification?.Violations() ?? []];
+            [.. loaded.Problems, .. AssuranceChecks.Run(plan, config, checkOptions), .. verification?.Violations() ?? [], .. reviewers?.Violations ?? []];
         string component = ComponentName(root, config);
 
         TextWriter annotations = jsonPath == "-" ? error : output;
@@ -169,10 +181,15 @@ internal static partial class AssuranceCommand
                 annotations.WriteLine(Invariant($"{component}: {count - most} further {rule} violations are not shown as annotations (--annotation-limit {most})."));
         }
 
+        if (reviewers is not null)
+            annotations.WriteLine(Invariant($"{component}: the reviewers signed the commits of {reviewers.Confirmed} out of {reviewers.Results.Count} signatures."));
+        else if (config.Reviewers.Count > 0)
+            annotations.WriteLine($"{component}: not checked who wrote {Plural(ReviewerCheck.SignaturesOf(plan).Count, "signature")} (--offline).");
+
         annotations.WriteLine(Summary(component, violations, release, sourcesOnly));
 
         if (jsonPath is not null &&
-            !WriteOut(jsonPath, AssuranceJson.CheckReport(component, release, sourcesOnly, violations, verification), output, error))
+            !WriteOut(jsonPath, AssuranceJson.CheckReport(component, release, sourcesOnly, violations, verification, reviewers), output, error))
         {
             return Refused;
         }
@@ -204,7 +221,9 @@ internal static partial class AssuranceCommand
             Invariant($"{units.Count} code units, {summary.Relevant} relevant, {summary.Exempt} exempt"));
         output.WriteLine($"  Annotated:       {Portion(summary.Annotated, summary.Relevant)}");
         output.WriteLine($"  Human-reviewed:  {Portion(summary.Verified, summary.Relevant)}");
-        output.WriteLine(Invariant($"  Human line:      {pending} PENDING, {stale} STALE"));
+        int shortened = ShortSignatures(units);
+        output.WriteLine(Invariant($"  Human line:      {pending} PENDING, {stale} STALE") +
+            (shortened == 0 ? string.Empty : Invariant($", {shortened} signed with six characters ('migrate' completes them)")));
         output.WriteLine("  States:          " + string.Join(", ", AssuranceVocabulary.States.Select(state =>
             Invariant($"{AssuranceStateMachine.Name(state)} {units.Count(unit => unit.State == state)}"))));
         output.WriteLine("  Security:        " + string.Join(", ", AssuranceVocabulary.SecurityRiskValues.Select(value =>

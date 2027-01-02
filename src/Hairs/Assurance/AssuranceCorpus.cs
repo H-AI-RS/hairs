@@ -124,7 +124,7 @@ public sealed record AssuranceCorpusUnit(string File, string Assembly, Assurance
 /// One thing the check found wrong, or one reason the generator refused.
 /// </summary>
 /// <param name="Rule">
-/// The rule it breaks: <c>J1</c> to <c>J12</c>, or <c>IO</c> for a file the tool cannot read or cannot index by line.
+/// The rule it breaks: <c>J1</c> to <c>J13</c>, or <c>IO</c> for a file the tool cannot read or cannot index by line.
 /// </param>
 /// <param name="File">The root-relative file it is about, or null for the component.</param>
 /// <param name="Line">The 1-based line, when there is one.</param>

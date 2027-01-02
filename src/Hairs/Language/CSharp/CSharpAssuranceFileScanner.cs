@@ -98,8 +98,11 @@ public sealed class CSharpAssuranceFileScanner : IAssuranceFileScanner
             MemberDeclarationSyntax declaration = found.Declaration;
             AssuranceScannedUnit unit = found.Unit;
             TextLine line = source.Lines[unit.DeclarationLine];
-            string before = source.ToString(TextSpan.FromBounds(line.Start, declaration.SpanStart));
-            bool ownLine = IsBlank(before);
+
+            // Only the start of the line matters, and a line can be as long as the file.
+            int code = line.Start;
+            while (code < declaration.SpanStart && char.IsWhiteSpace(source[code]))
+                code++;
 
             int? annotationLine = null;
             var leading = new List<int>();
@@ -124,8 +127,8 @@ public sealed class CSharpAssuranceFileScanner : IAssuranceFileScanner
 
             units.Add(new AssuranceFileUnit(
                 unit,
-                ownLine ? before : IndentOf(source.ToString(line.Span)),
-                ownLine,
+                source.ToString(TextSpan.FromBounds(line.Start, code)),
+                code == declaration.SpanStart,
                 annotationLine,
                 leading,
                 LineOf(tree, HeaderEnd(declaration).Span)));
@@ -275,9 +278,4 @@ public sealed class CSharpAssuranceFileScanner : IAssuranceFileScanner
 
         return true;
     }
-
-    // Hairs-AI:           Origin=AI; IP=None; Security=Medium; Resources=3; Fingerprint=3088E2
-    // Hairs-Falsified-If: the indent returned for a declaration that shares its line with other code includes characters other than the line's leading whitespace
-    // Hairs-Human:        PENDING
-    private static string IndentOf(string line) => AssuranceLines.IndentOf(line);
 }

@@ -145,7 +145,7 @@ public static class AssuranceHumanReviewRecord
         record.Append(DecisionSection(units));
         record.Append(OutrunSection(units));
         record.Append(RequiredFirstSection(units));
-        record.Append(WhatThisRecordDoesNotSay(units));
+        record.Append(WhatThisRecordDoesNotSay(units, context.ChecksReviewers));
 
         return record.ToString();
     }
@@ -170,7 +170,7 @@ public static class AssuranceHumanReviewRecord
         "per-item checklist, and no list of permitted aliases exists to be added to.\n" +
         "\n" +
         "```csharp\n" +
-        AssuranceVocabulary.AiMarker + "           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=4A3BFD\n" +
+        AssuranceVocabulary.AiMarker + "           Origin=AI; IP=Low; Security=High; Resources=2; Fingerprint=4A3BFD...\n" +
         AssuranceVocabulary.FalsifiedIfMarker + " a negative value reaches the running total\n" +
         AssuranceVocabulary.HumanMarker + "        PENDING\n" +
         "```\n" +
@@ -182,7 +182,7 @@ public static class AssuranceHumanReviewRecord
         "|---|---|\n" +
         "| `PENDING` | Nobody has recorded a decision for this unit. The generator leaves it exactly as it stands. |\n" +
         "| `<alias>` | A human states their own alias and leaves the machine field to the generator, which fills it with the declaration's fingerprint at the next run. |\n" +
-        "| `<alias>; Fingerprint=<six hex>` | A decision bound to one exact version of one declaration. |\n" +
+        "| `<alias>; Fingerprint=<fingerprint>` | A decision bound to one exact version of one declaration. |\n" +
         "| `STALE; Previous=<alias>@<fingerprint>` | Written by the generator when the code moved after a decision. Only a human clears it, by stating their alias again. |\n" +
         "\n" +
         "A human may state their own `IP=`, `Security=`, `Resources=`, `CS=` and `CL=` assessment beside their alias,\n" +
@@ -198,7 +198,7 @@ public static class AssuranceHumanReviewRecord
     // Hairs-AI:           Origin=AI; IP=Low; Security=Medium; Resources=3; Fingerprint=5ADC21
     // Hairs-Falsified-If: a unit whose annotation states an EXEMPT reason is counted among the assessed units in the closing sentence
     // Hairs-Human:        PENDING
-    private static string WhatThisRecordDoesNotSay(IReadOnlyList<AssuranceCorpusUnit> units)
+    private static string WhatThisRecordDoesNotSay(IReadOnlyList<AssuranceCorpusUnit> units, bool checksReviewers)
     {
         AssuranceAnnotation[] assessed = [.. units
             .Where(static unit => unit.IsRelevant && unit.Annotation is { ExemptReason: null })
@@ -213,10 +213,12 @@ public static class AssuranceHumanReviewRecord
             "records which declarations somebody stated a decision about, and against which version of\n" +
             "each. It does not record what they read, how long they spent, or whether they were right.\n" +
             "\n" +
-            "A fingerprint is six hex characters of SHA-256 over a declaration's token texts. It answers\n" +
-            "whether a unit changed since a decision was recorded against it. It is not a collision-free\n" +
-            "identifier across units and it is not a cryptographic commitment, so it detects a change and\n" +
-            "does not resist a forger with commit access.\n" +
+            "A fingerprint is SHA-256 over a declaration's token texts, and this file shows its first 12\n" +
+            "characters where no human line states it. It answers whether a unit changed since a decision\n" +
+            "was recorded against it, and nobody can prepare other code with the same one. It does not\n" +
+            (checksReviewers
+                ? "say who wrote the decision. The check asks GitHub whose key signed the commit with the decision.\n"
+                : "say who wrote the decision, so somebody with commit access can still write the alias of\nanother person.\n") +
             "\n" +
             "An assessment is a comment, so changing one moves no fingerprint anywhere, and nothing\n" +
             "mechanical checks that it is right; the check holds its values to their vocabularies and no\n" +
@@ -331,7 +333,7 @@ public static class AssuranceHumanReviewRecord
         section.Append("recorded against are preserved rather than deleted, because that is more useful than a\n");
         section.Append("blank line. Only a human clears one.\n\n");
         foreach (AssuranceCorpusUnit unit in outrun)
-            section.Append($"- `{unit.Name}` in `{unit.File}` - {AssuranceHumanLine.Display(unit.Annotation)}, now `{unit.Fingerprint}`\n");
+            section.Append($"- `{unit.Name}` in `{unit.File}` - {AssuranceHumanLine.Display(unit.Annotation)}, now `{AssuranceVocabulary.Shown(unit.Fingerprint)}`\n");
 
         section.Append('\n');
         return section.ToString();
@@ -360,7 +362,7 @@ public static class AssuranceHumanReviewRecord
             AssuranceAnnotation annotation = unit.Annotation!;
             section.Append(
                 $"- `{unit.Name}` in `{unit.File}` - Security={annotation.Field("Security")}, " +
-                $"Spec={annotation.Field("Spec") ?? "none cited"}, `{unit.Fingerprint}`, " +
+                $"Spec={annotation.Field("Spec") ?? "none cited"}, `{AssuranceVocabulary.Shown(unit.Fingerprint)}`, " +
                 $"{AssuranceHumanLine.Display(annotation)}\n");
             section.Append($"  - Falsified if: {annotation.FalsifiedIf ?? "no criterion is stated"}\n");
         }

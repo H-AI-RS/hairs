@@ -62,7 +62,11 @@ public static class AssuranceHumanLine
             if (string.Equals(recorded, currentFingerprint, StringComparison.Ordinal))
                 return $"{reviewer}{assessment}; {FingerprintMarker}{currentFingerprint}";
 
-            if (AssuranceVocabulary.IsWellFormedFingerprint(recorded))
+            // The machine line is about to get the whole fingerprint. What the reviewer saw there has to stay.
+            if (AssuranceVocabulary.IsShortFormOf(recorded, currentFingerprint))
+                return $"{reviewer}{assessment}; {FingerprintMarker}{recorded}";
+
+            if (AssuranceVocabulary.IsWellFormedFingerprint(recorded) || AssuranceVocabulary.IsShortFingerprint(recorded))
                 return $"{AssuranceVocabulary.Stale}; {PreviousMarker}{reviewer}@{recorded}";
 
             throw new AssuranceRefusalException(
@@ -70,11 +74,14 @@ public static class AssuranceHumanLine
                 $"reads '{annotation.HumanBody}' and its machine line records " +
                 $"{(recorded is null ? "no Fingerprint" : $"Fingerprint={recorded}")}, so nothing says which " +
                 $"version {reviewer} approved. Run the generator before recording a decision, or state the " +
-                $"version approved as '{reviewer}; {FingerprintMarker}<six hex>'.");
+                $"version approved as '{reviewer}; {FingerprintMarker}<fingerprint>'.");
         }
 
-        if (string.Equals(approved, currentFingerprint, StringComparison.Ordinal))
+        if (string.Equals(approved, currentFingerprint, StringComparison.Ordinal) ||
+            AssuranceVocabulary.IsShortFormOf(approved, currentFingerprint))
+        {
             return $"{reviewer}{assessment}; {FingerprintMarker}{approved}";
+        }
 
         return $"{AssuranceVocabulary.Stale}; {PreviousMarker}{reviewer}@{approved}";
     }

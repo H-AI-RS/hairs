@@ -357,7 +357,7 @@ public sealed class AssuranceDiscoveryTests
         Assert.Equal("    ", run.GetProperty("indent").GetString());
         Assert.Equal(7, run.GetProperty("extent").GetProperty("startLine").GetInt32());
         Assert.Equal(11, run.GetProperty("extent").GetProperty("endLine").GetInt32());
-        Assert.Equal(6, run.GetProperty("fingerprint").GetString()!.Length);
+        Assert.Equal(64, run.GetProperty("fingerprint").GetString()!.Length);
         Assert.True(run.GetProperty("insertable").GetBoolean());
         Assert.Equal("none", run.GetProperty("reason").GetString());
         Assert.Equal("NEW", run.GetProperty("state").GetString());

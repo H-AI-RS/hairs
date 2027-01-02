@@ -129,8 +129,8 @@ public sealed class AssuranceCheckTests
         Assert.Equal(
             [
                 "x.cs(5): Probe.Folds still records the placeholder TBF, so no recorded fingerprint binds anything",
-                $"x.cs(9): Probe.Folds.Fold(int[]) records Fingerprint=ABCDEF and the current code computes {fold}",
-                $"x.cs(9): Probe.Folds.Fold(int[]) approves Fingerprint=112233, which is neither the current {fold} nor preserved as Previous",
+                $"x.cs(9): Probe.Folds.Fold(int[]) records Fingerprint=ABCDEF and the current code computes {fold[..12]}",
+                $"x.cs(9): Probe.Folds.Fold(int[]) approves Fingerprint=112233, which is neither the current {fold[..12]} nor preserved as Previous",
             ],
             found);
 
@@ -264,7 +264,7 @@ public sealed class AssuranceCheckTests
             tampered);
 
         Assert.Equal(
-            [$"x.cs: Probe.Folds.Fold(int[]) is recorded in hairs.manifest.json as 000000 and the current code computes {fold}"],
+            [$"x.cs: Probe.Folds.Fold(int[]) is recorded in hairs.manifest.json as 000000 and the current code computes {fold[..12]}"],
             found.Select(static violation => violation.Message));
 
         Assert.Equal(

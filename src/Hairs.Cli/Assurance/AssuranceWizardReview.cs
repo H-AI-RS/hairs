@@ -92,7 +92,7 @@ internal static partial class AssuranceCommand
 
                 var source = corpus.Sources[entry.File];
                 var lines = new AssuranceLines(source.Text.Text);
-                output.WriteLine($"[{index + 1}/{queue.Length}] {unit.Where} [{entry.State}, {entry.Fingerprint}]");
+                output.WriteLine($"[{index + 1}/{queue.Length}] {unit.Where} [{entry.State}, {AssuranceVocabulary.Shown(entry.Fingerprint)}]");
                 if (entry.Decision is { } prior)
                     output.WriteLine($"Previous decision: {prior.Outcome} by {prior.Reviewer}. {prior.Notes}");
                 if (unit.Annotation is { } annotation)
@@ -192,7 +192,12 @@ internal static partial class AssuranceCommand
     {
         WizardSession session = JsonSerializer.Deserialize<WizardSession>(File.ReadAllText(path))
             ?? throw new UsageException("the review session is empty");
-        if (session.Schema != 1 || session.Queue is null)
+        if (session.Schema == 1)
+        {
+            throw new UsageException("an older version of HAIRS prepared this session, with fingerprints of six characters; " +
+                "finalize it with that version, or move the session aside and prepare again");
+        }
+        if (session.Schema != WizardSchema || session.Queue is null)
             throw new UsageException("unsupported review session format; move the session aside and prepare again");
         if (session.Component != ComponentName(root, config))
             throw new UsageException("this session belongs to another component; move it aside and prepare again");
